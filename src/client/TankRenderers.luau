@@ -13,6 +13,8 @@ function Registry.sync(renderers, states, create)
 			renderer.generation = state.generation or 0
 			renderer:resetPose(state); renderers[id] = renderer
 		end
+		local renderer=renderers[id]
+		if renderer.setPaint then renderer:setPaint(state.paint) end
 	end
 end
 return Registry

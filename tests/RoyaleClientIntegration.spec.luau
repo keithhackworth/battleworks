@@ -21,8 +21,8 @@ local courseActions={}
 remotes.ProvingGroundsAction={FireServer=function(_,...)table.insert(courseActions,{...})end}
 local network={GetAttribute=function() return nil end,WaitForChild=function(_,name) return assert(remotes[name],name) end,FindFirstChild=function(_,name)return remotes[name]end,ChildAdded=signal()}
 remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
- table.insert(requests,{name=action,args={id,epoch}})
- if action=="SaveZone" then return {ok=true,draft=draft} end
+ table.insert(requests,{name=action,args={id,epoch,draft}})
+ if action=="SaveZone" then return {ok=true,draft=draft,paint=draft.paint} end
  return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",
   draft={allocations={drivetrain=25,turret=25,weapon=25,scanners=25},tuning={weapon=.5,scanners=.5}}}}}
 end}
@@ -336,9 +336,31 @@ local zoneGui=named("ZoneGarage")
 local zoneRequest=requests[#requests]
 check(zoneGui.Enabled and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"gear opens the existing Garage for the current lease")
 for _,widget in created do
+ if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#AA5032" end
+end
+named("Pick_secondary").Activated:Fire()
+local pickerPanel=named("TankColorPicker")
+check(pickerPanel.Visible,"Pick opens the visual color controls")
+local hue,plane=named("Hue"),named("SaturationValue")
+hue.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(hue.AbsoluteSize.X/2,0,0)})
+UIS.InputEnded:Fire({UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown})
+local touch={UserInputType=Enum.UserInputType.Touch,KeyCode=Enum.KeyCode.Unknown,Position=Vector3.new(plane.AbsoluteSize.X,0,0)}
+plane.InputBegan:Fire(touch)
+touch.Position=Vector3.new(plane.AbsoluteSize.X,plane.AbsoluteSize.Y/2,0)
+UIS.InputChanged:Fire(touch)
+UIS.InputEnded:Fire(touch)
+check(named("ColorPreview").Text=="#008080","hue click and touch drag update the displayed custom color")
+for _,widget in created do
+ if widget.Name=="Done" and widget.Parent==pickerPanel then widget.Activated:Fire() end
+end
+check(not pickerPanel.Visible,"Done collapses the picker before applying the configuration")
+for _,widget in created do
  if widget.Name=="SaveBus" and widget.Parent.Parent.Name=="Tank Configuration" then widget.Activated:Fire() end
 end
 check(requests[#requests].name=="SaveZone" and requests[#requests].args[2]==30,"Apply sends the draft through the live lease route")
+local customPaint=requests[#requests].args[3].paint
+check(customPaint and customPaint.primary=="AA5032" and customPaint.secondary=="008080" and customPaint.trim=="FFBD59",
+ "Apply sends all three validated cosmetic colors through the bay")
 local beforeAuto=#requests
 client.modeSwitch.Activated:Fire()
 check(#requests==beforeAuto,"Auto button is inhibited in the protected zone")

@@ -173,6 +173,7 @@ function R:release(member,reason,kill,silent,eject)
   Components.withComputer(tank.state,"Bunny");tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)
  end
  member.tank=nil;tank.occupant=nil;tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=nil
+ tank.state.paint=nil
  tank.hitbox:SetAttribute("OccupantUserId",nil)
  if tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
  member.revision+=1;self.options.select(member.player,nil,member)

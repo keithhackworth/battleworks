@@ -1,9 +1,11 @@
 local View=require(script.Parent.ShellView)
+local ColorPicker=require(script.Parent.TankColorPicker)
 local UIS=game:GetService("UserInputService")
 local Shared=game.ReplicatedStorage.Shared
 local Hardware=require(Shared.BWChassis)
 local Components=require(Shared.VehicleComponents)
 local Timing=require(Shared.WeaponTiming)
+local Paint=require(Shared.TankPaint)
 local Screen={}
 local labels={drivetrain="Drivetrain",turret="Turret",weapon="Weapon",scanners="Scanner array",retaliatorMesh=Hardware.RetaliatorMesh.DisplayName}
 local meshMinimum=Hardware.RetaliatorMesh.Properties.MinimumAllocation
@@ -65,6 +67,8 @@ function Screen.new(context)
   if inWorld then "Stop in the bay to swap equipment. Tune how this tank uses its shared bus." else "Allocate up to 100% of the bus. Save a setup before taking control.")
  local choices,index,draft,profile={},1,nil,nil
  local actual
+ local paintDraft,paintEdited
+ local paintCard,paintFields,colorPicker
  local selectedKind,selectedWeapon
  local drag,requesting
  local revision=0
@@ -81,6 +85,12 @@ function Screen.new(context)
  local function select(choice)
   draft=Hardware.categoryDraft(choice.draft)
   actual=choice.current
+  paintDraft=choice.paint
+  paintEdited=false
+  if colorPicker then colorPicker:close() end
+  if paintFields then
+   for role,field in paintFields do field.Text="#"..(paintDraft or Paint.Default)[role] end
+  end
   selectedKind,selectedWeapon=choice.kind,choice.weapon
   profile=if choice.assembly then Components.resolve(choice.assembly) else Components.forWeapon(choice.kind,choice.weapon)
  end
@@ -108,6 +118,46 @@ function Screen.new(context)
   end)
   weapon=view:button("ZoneWeapon","Weapon",function()
    preview(selectedKind,if selectedWeapon=="weapon.cannon" then "weapon.gatling" else "weapon.cannon")
+  end)
+ end
+ if inWorld then
+  view.order+=1
+  paintCard=Instance.new("Frame");paintCard.Name="TankPaint";paintCard.LayoutOrder=view.order
+  paintCard.Size=UDim2.new(1,-4,0,163);paintCard.BackgroundColor3=Color3.fromRGB(28,49,59);paintCard.Parent=view.content
+  local title=label(paintCard,"Tank and ammunition colors",.04,3,.88,21)
+  title.Font=Enum.Font.GothamBold
+  label(paintCard,"Open Pick, choose a swatch, or enter hex.",.04,24,.9,19)
+  paintFields={}
+  for index,role in ipairs(Paint.Roles) do
+   local y=44+(index-1)*39
+   label(paintCard,role:sub(1,1):upper()..role:sub(2),.04,y,.22,27)
+   local field=Instance.new("TextBox");field.Name=role;field.ClearTextOnFocus=false
+   field.Font=Enum.Font.Code;field.TextSize=13;field.TextColor3=Color3.fromRGB(242,241,222)
+   field.BackgroundColor3=Color3.fromRGB(13,30,46);field.BorderSizePixel=0
+   field.Position=UDim2.new(.24,0,0,y);field.Size=UDim2.new(.20,0,0,27);field.Parent=paintCard
+   paintFields[role]=field
+   local open=Instance.new("TextButton");open.Name="Pick_"..role;open.Text="Pick"
+   open.Font=Enum.Font.GothamMedium;open.TextSize=11;open.TextColor3=Color3.fromRGB(242,241,222)
+   open.BackgroundColor3=Color3.fromRGB(40,64,76);open.BorderSizePixel=0
+   open.Position=UDim2.new(.445,0,0,y);open.Size=UDim2.new(.095,0,0,27);open.Parent=paintCard
+   connect(open.Activated,function()
+    if not draft or requesting then return end
+    colorPicker:open(role,Paint.hex(field.Text) or (paintDraft or Paint.Default)[role])
+   end)
+   connect(field.FocusLost,function()
+    if field.Text~="#"..(paintDraft or Paint.Default)[role] then paintEdited=true end
+   end)
+   for swatchIndex,hex in ipairs(Paint.Swatches) do
+    local swatch=Instance.new("TextButton");swatch.Name=hex;swatch.Text=""
+    swatch.BackgroundColor3=Paint.color(hex);swatch.BorderSizePixel=0
+    swatch.Position=UDim2.new(.55+(swatchIndex-1)*.053,0,0,y+2)
+    swatch.Size=UDim2.new(.049,-1,0,23);swatch.Parent=paintCard
+    connect(swatch.Activated,function() colorPicker:close();field.Text="#"..hex;paintEdited=true end)
+   end
+  end
+  colorPicker=ColorPicker.new(paintCard,view.content,connect,function(role,hex)
+   paintFields[role].Text=hex
+   paintEdited=true
   end)
  end
  local total=view:paragraph("BusTotal","")
@@ -155,11 +205,22 @@ function Screen.new(context)
  status=view:paragraph("GarageStatus","")
  local save=view:button("SaveBus",if inWorld then "Apply to this tank" else "Save setup for this session",function()
   if not draft or requesting then return end
-  requesting=true
   local choice=choices[index]
   local version=revision
   local payload=table.clone(draft)
-  if inWorld then payload.kind=selectedKind;payload.weapon=selectedWeapon end
+  if inWorld then
+   payload.kind=selectedKind;payload.weapon=selectedWeapon
+   local entered={}
+   for role,field in paintFields do
+    entered[role]=field.Text
+    if field.Text~="#"..(paintDraft or Paint.Default)[role] then paintEdited=true end
+   end
+   if paintEdited then
+    payload.paint=Paint.normalize(entered)
+    if not payload.paint then status.Text="Enter three six-digit hex colors, such as #79968A.";return end
+   end
+  end
+  requesting=true
   local result=request("Save",choice.id,payload)
   if version~=revision then return end
   requesting=false
@@ -167,6 +228,10 @@ function Screen.new(context)
    actual=nil
    if result.kind then choice.kind=result.kind;choice.weapon=result.weapon;choice.assembly=result.assembly end
    choice.draft=result.draft;draft=Hardware.categoryDraft(result.draft)
+   if inWorld then
+    paintDraft=result.paint;choice.paint=paintDraft;paintEdited=false
+    for role,field in paintFields do field.Text="#"..(paintDraft or Paint.Default)[role] end
+   end
    refresh()
   end
   status.Text=if not result.ok then result.message elseif inWorld then "Applied to this tank and saved for this session." else "Saved. Applies when you take manual control."
@@ -174,6 +239,7 @@ function Screen.new(context)
  if inWorld then view:button("CloseConfiguration","Close",context.home) else view:back() end
  refresh=function()
   local choice=choices[index]
+  if paintCard then paintCard.Visible=choice~=nil and draft~=nil end
   if not choice or not draft then
    for _,row in rows do row.card.Visible=false end
    total.Text="";save.Visible=false;mesh.Visible=false
@@ -259,6 +325,7 @@ function Screen.new(context)
   if not draft then self:loadChoices() end
  end
  function view:exit()
+  if colorPicker then colorPicker:close() end
   revision+=1;requesting=false
   endDrag()
   View.exit(self)

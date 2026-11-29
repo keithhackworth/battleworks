@@ -43,7 +43,30 @@ local NumberSequenceKeypoint={new=function(t,v,e) return {Time=t,Value=v,Envelop
 local NumberSequence={new=function(points) return {Keypoints=points} end}
 local ColorSequence={new=function(a,b) return {Start=a,End=b} end}
 local TweenInfo = { new = function(...) return {...} end }
-local Color3 = { new = function(r,g,b) return {r or 0,g or 0,b or 0} end, fromRGB = function(r, g, b) return { r, g, b } end }
+local colorMethods = {}
+function colorMethods:ToHex()
+ return string.format("%02X%02X%02X",self[1],self[2],self[3])
+end
+function colorMethods:ToHSV()
+ local r,g,b=self[1]/255,self[2]/255,self[3]/255
+ local high,low=math.max(r,g,b),math.min(r,g,b)
+ local delta=high-low
+ local h=if delta==0 then 0 elseif high==r then (g-b)/delta
+  elseif high==g then 2+(b-r)/delta else 4+(r-g)/delta
+ return (h/6)%1,if high==0 then 0 else delta/high,high
+end
+local colorMeta={__index=colorMethods}
+local Color3 = {
+ new=function(r,g,b) return setmetatable({r or 0,g or 0,b or 0},colorMeta) end,
+ fromRGB=function(r,g,b) return setmetatable({r,g,b},colorMeta) end,
+}
+function Color3.fromHSV(h,s,v)
+ local function channel(offset)
+  local k=(offset+h*6)%6
+  return math.round(255*v*(1-s*math.max(0,math.min(k,4-k,1))))
+ end
+ return Color3.fromRGB(channel(5),channel(3),channel(1))
+end
 local Instance = {}
 local instanceEvents={__index=function(object,key)
  if key=="DescendantAdded" or key=="DescendantRemoving" then

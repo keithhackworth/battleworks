@@ -3,6 +3,7 @@ local Debris = game:GetService("Debris")
 local TweenService = game:GetService("TweenService")
 local TerrainEffects = require(script.Parent.TerrainEffects)
 local TankTrails = require(script.Parent.TankTrails)
+local Paint = require(game.ReplicatedStorage.Shared.TankPaint)
 local RattlerVisual = require(script.Parent.RattlerVisual)
 local BarrelAnimation = require(script.Parent.BarrelAnimation)
 local ScannerVisual = require(script.Parent.ScannerVisual)
@@ -24,6 +25,15 @@ local function part(parent, name, size, color)
 	p.Parent = parent
 	return p
 end
+-- Repeat paint colors across both assemblies, with trim reserved for hardware accents.
+local paintRoles={
+ FrontPanel="secondary", FenderSeam="trim", HatchBase="secondary", HoodPanel="secondary",
+ IvoryHoodBorder="trim", TopLatch="trim", DeckRib="secondary", CheekMount="secondary",
+ TurretStripe="trim", WheelGreenHub="secondary", WheelYellowHub="trim",
+ AmmoDrumCap="secondary", RotorBraceBolt="trim", BarrelBand="trim",
+}
+local keepFactory={FrontLight=true,Headlight=true,RearLamp=true,RearTailLight=true}
+
 function Renderer.new(id, tankType, weaponId)
 	local self = setmetatable({ recoil = 0, phase = 0, bounce = 0, bounceVelocity = 0, movement = 0, bounceClock = 0 }, Renderer)
 	self.tankType = tankType or "Boomer"
@@ -42,10 +52,15 @@ function Renderer.new(id, tankType, weaponId)
 	local rubber = Color3.fromRGB(43, 49, 60)
 	local steel = Color3.fromRGB(122, 132, 150)
 	self.details = {}
+	self.paintParts = {}
 	local function detail(name, size, color, anchor, offset, shape)
 		local p = part(self.model, name, size, color)
 		if shape then p.Shape = shape end
 		table.insert(self.details, { part = p, anchor = anchor, offset = offset })
+		local stem=name:gsub("Face[YZ]$",""):gsub("Edge[XYZ]$",""):gsub("Corner$","")
+		local role=if keepFactory[name] then nil else paintRoles[stem]
+			or (if color==orange then "primary" elseif color==deck then "secondary" elseif color==yellow then "trim" else nil)
+		if role then table.insert(self.paintParts,{part=p,role=role,factory=color}) end
 		return p
 	end
 	-- A solid rounded box: flat faces, twelve round edges and eight corner caps.
@@ -163,9 +178,32 @@ function Renderer.new(id, tankType, weaponId)
 			end
 		end
 	end
+	-- Narrow staggered stripes over the turret armor echo the contrasting deck panels.
+	for _,side in {-1,1} do
+		local y=if rattler then 1.16 else 1.51
+		for index,role in ipairs({"secondary","trim"}) do
+			local p=detail("PaintStripe",Vector3.new(if index==1 then .31 else .09,.035,1.65),steel,
+				"turret",CFrame.new(side*(1.17+(index-1)*.23),y,-.35)*CFrame.Angles(0,math.rad(side*13),0))
+			p.Transparency=1
+			table.insert(self.paintParts,{part=p,role=role,factory=steel,overlay=true})
+		end
+	end
 	ScannerVisual.build(self,detail)
 	CombatVisual.attach(self)
 	return self
+end
+function Renderer:setPaint(paint)
+ local key=paint and (paint.primary..paint.secondary..paint.trim)
+ if self.paintKey==key then return end
+ self.paintKey=key
+ local colors={}
+ if paint then for _,role in Paint.Roles do colors[role]=Paint.color(paint[role]) end end
+ for _,record in self.paintParts do
+  local part=record.part
+  local color=colors[record.role] or record.factory
+  if self.death and self.death.colors[part] then self.death.colors[part]=color else part.Color=color end
+  if record.overlay then part.Transparency=if paint then 0 else 1 end
+ end
 end
 function Renderer:fire(rock,windup)
 	if self.gatling then self.recoil=self.weapon.Visual.Recoil; RattlerVisual.jolt(self,rock); return end

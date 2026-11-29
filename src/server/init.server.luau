@@ -40,6 +40,7 @@ local WeaponWindup = require(Shared.WeaponWindup)
 local PracticeTargets = require(script.PracticeTargets)
 local VehicleContacts=require(Shared.VehicleContacts)
 local Projectiles = require(script.ProjectileSimulation)
+local Paint = require(Shared.TankPaint)
 local Debris = game:GetService("Debris")
 local storage=game:GetService("ServerStorage")
 local studioConfiguration=if storage then storage:FindFirstChild("BattleWorksStudio") else nil
@@ -625,7 +626,7 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   local weapon=vehicle.Installed.Weapon
   if action=="ReadZone" then
    return {ok=true,choices={{id=key,kind=tank.kind,weapon=weapon,tier=tier,assembly=tank.assembly,allowRetaliatorMesh=false,
-    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware)}}}
+    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware),paint=session.paint}}}
   end
   local kind=if type(draft)=="table" and draft.kind~=nil then draft.kind else tank.kind
   local nextWeapon=if type(draft)=="table" and draft.weapon~=nil then draft.weapon else weapon
@@ -639,6 +640,11 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     return {ok=false,message="Bring the tank to a complete stop before changing equipment."}
    end
    vehicle=Components.resolve(assembly)
+  end
+  local paint=session.paint
+  if type(draft)=="table" and draft.paint~=nil then
+   paint=Paint.normalize(draft.paint)
+   if not paint then return {ok=false,message="Enter three six-digit hex colors, such as #79968A."} end
   end
   local configuration,reason=saveGarage(session,kind.."/"..nextWeapon,draft,vehicle,tier)
   if not configuration then return {ok=false,message=reason} end
@@ -656,7 +662,8 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   end
   BWController.clearInputs(tank)
   applyGarageConfiguration(player,tank)
-  return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=tank.assembly}
+  session.paint=paint;tank.state.paint=paint
+  return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=tank.assembly,paint=paint}
  end
  if not session or battles[player.UserId] then return {ok=false,message="Open Garage from Main Menu."} end
  if action~="Read" and action~="Save" then return {ok=false,message="Invalid request."} end
@@ -794,13 +801,13 @@ local function poseShell(shell)
 	shell.nose.CFrame = frame
 	shell.band.CFrame = frame * CFrame.new(0,0,1.1*(shell.visualScale or 1)) * CFrame.Angles(0,math.pi/2,0)
 end
-local function addShellVisual(shell,id,small)
+local function addShellVisual(shell,id,small,paint)
  shell.visualScale=if small then .4 else 1
  local scale=shell.visualScale
  shell.model=Instance.new("Model");shell.model.Name="Shell_"..id;shell.model.Parent=shellFolder
- shell.body=shellPart(shell.model,"Body",Vector3.new(1.5,1.3,1.3)*scale,Color3.fromRGB(77,87,57),Enum.PartType.Cylinder)
- shell.nose=shellPart(shell.model,"Nose",Vector3.new(1.3,1.3,1.3)*scale,Color3.fromRGB(244,158,36),Enum.PartType.Ball)
- shell.band=shellPart(shell.model,"Band",Vector3.new(.3,1.4,1.4)*scale,Color3.fromRGB(255,215,64),Enum.PartType.Cylinder)
+ shell.body=shellPart(shell.model,"Body",Vector3.new(1.5,1.3,1.3)*scale,if paint then Paint.color(paint.primary) else Color3.fromRGB(77,87,57),Enum.PartType.Cylinder)
+ shell.nose=shellPart(shell.model,"Nose",Vector3.new(1.3,1.3,1.3)*scale,if paint then Paint.color(paint.secondary) else Color3.fromRGB(244,158,36),Enum.PartType.Ball)
+ shell.band=shellPart(shell.model,"Band",Vector3.new(.3,1.4,1.4)*scale,if paint then Paint.color(paint.trim) else Color3.fromRGB(255,215,64),Enum.PartType.Cylinder)
  poseShell(shell);table.insert(shells,shell)
 end
 local function launchShell(id, tank, origin, direction, deferEffects)
@@ -824,7 +831,7 @@ local function launchShell(id, tank, origin, direction, deferEffects)
 	shell.rangeShot=course and tank.course and course:fromFiringLine(tank.state.position)
 	shell.scoreOwner = if royale then royale:scoreActor(tank) else nil
 	shell.weaponType=Components.get(tank.state).Weapon.WeaponType
-	addShellVisual(shell,id,small)
+	addShellVisual(shell,id,small,tank.state.paint)
 	if not deferEffects then shot:FireAllClients(id,shell.position,direction,tank.state.tankType,tank.state.generation,nil,tank.state.weaponId) end
 	if arena:GetAttribute("DebugCombat") then
 		print("[BattleWorks shell launch]",id,"muzzle",shell.position,"direction",direction,"speed",shell.speed)
@@ -1073,6 +1080,7 @@ if isRoyale then
    local battle=battles[player.UserId];battle.tanks={};battle.selected=if tank then tank.id else nil;battle.controlRevision=member.revision
    if tank then
     battle.tanks[tank.id]=tank
+    if not isLab then tank.state.paint=sessions[player.UserId] and sessions[player.UserId].paint end
     if not preserveHardware and not isLab and tank.state.controlMode=="Manual" then applyGarageConfiguration(player,tank) end
    end
   end,

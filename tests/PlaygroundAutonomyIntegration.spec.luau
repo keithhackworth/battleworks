@@ -197,9 +197,15 @@ check(zoneReading.ok and zoneReading.choices[1].weapon==snapshots[b].weaponId an
 check(not garage.OnServerInvoke(first,"SaveZone",b,setup,zoneEpoch-1).ok,"stale leases cannot configure a tank")
 check(not garage.OnServerInvoke(first,"SaveZone",b,{allocations={drivetrain=100,turret=100,weapon=0,scanners=0},tuning={weapon=.5,scanners=.5}},zoneEpoch).ok,"zone applies the shared allocation cap")
 local updated={allocations={drivetrain=5,turret=0,weapon=90,scanners=5},tuning={weapon=1,scanners=1}}
+updated.paint={primary="#344e60",secondary="79968a",trim="ffbd59"}
+local badPaint=table.clone(updated);badPaint.paint={primary="bad",secondary="79968A",trim="FFBD59"}
+check(not garage.OnServerInvoke(first,"SaveZone",b,badPaint,zoneEpoch).ok and manual.state.paint==nil,"invalid paint is rejected before applying settings")
 check(garage.OnServerInvoke(first,"SaveZone",b,updated,zoneEpoch).ok,"valid zone settings apply without changing the lease")
 advance(4)
 check(controls[101].epoch==zoneEpoch and snapshots[b].weaponPerformance==.99 and snapshots[b].turretPerformance==0,"live weapon and turret state immediately reflect applied hardware")
+local palette=snapshots[b].paint
+check(palette and palette.primary=="344E60" and palette.secondary=="79968A" and palette.trim=="FFBD59","custom palette is normalized and replicated")
+check(garage.OnServerInvoke(first,"ReadZone",b,nil,zoneEpoch).choices[1].paint.trim=="FFBD59","bay reloads the session palette")
 bwRun.OnServerEvent:Fire(first,"fire()",1,b,zoneEpoch);advance(4)
 check(not snapshots[b].bwRunning and snapshots[b].controlMode=="Manual","BW cannot execute while the tank remains in a zone")
 wall+=1;remote.OnServerEvent:Fire(first,"Auto",12,b,zoneEpoch);advance(4)
@@ -212,9 +218,9 @@ wall+=1;input.OnServerEvent:Fire(first,move,b,zoneEpoch);local serial=manual.sta
 advance(20)
 check(manual.state.weaponShotSerial==serial and manual.pendingShot==nil and not manual.state.firing,"held fire cannot prepare or launch from the zone")
 wall+=1;remote.OnServerEvent:Fire(first,"Exit",13,b,zoneEpoch);advance(4)
-check(snapshots[b].controlMode=="Parked" and not snapshots[b].bwRunning,"vacating inside parks the tank without starting Auto")
+check(snapshots[b].controlMode=="Parked" and not snapshots[b].bwRunning and not snapshots[b].paint,"vacating inside parks the tank and clears occupant paint")
 wall+=1;enter(first,b,14)
-check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99,"a new manual lease recovers the same session setup")
+check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99 and snapshots[b].paint.trim=="FFBD59","a new manual lease recovers the same session setup and paint")
 manual.state.position=Vector3.new(westZone.x+westZone.halfX+12,westZone.y,westZone.z);require("VehicleMotion").setVelocity(manual.state,Vector3.zero);advance(4)
 check(not snapshots[b].configurationZone and not garage.OnServerInvoke(first,"SaveZone",b,updated,controls[101].epoch).ok,"leaving the zone revokes the live settings permission")
 check(require("LocalBattle").damage({multiplayer=true},manual,auto,25,"Cannon",manual.state.position),"the same damage path resumes once the tank exits")
@@ -237,6 +243,12 @@ wall+=1;input.OnServerEvent:Fire(first,fire,b,controls[101].epoch)
 serial=manual.state.weaponShotSerial or 0;advance(40)
 check((manual.state.weaponShotSerial or 0)>serial,"normal firing resumes with a fresh trigger after leaving")
 workspace.Spherecast=oldCast
+local rounds={}
+for _,part in created do
+ if part.Parent and part.Parent.Name=="Shell_"..b and part.Color then rounds[part.Name]=part.Color end
+end
+check(rounds.Body and rounds.Body[1]==52 and rounds.Nose and rounds.Nose[2]==150 and rounds.Band and rounds.Band[3]==89,
+ "replicated projectile body, nose and band use the firing player's three colors")
 check(impacted and targetHealth>0 and auto.state.health==targetHealth,"an actual in-flight shell hits and is consumed without harming the protected tank")
 check(snapshots[b].weaponPerformance==.99,"new bus tuning remains active in combat")
 os.clock=oldClock

@@ -23,6 +23,21 @@ local boomer=Renderer.new("restored-boomer","Boomer",snapshots[boomerId].weaponI
 local rattler=Renderer.new("restored-rattler","Rattler",snapshots[rattlerId].weaponId)
 check(not boomer.gatling and #named(boomer,"Cannon")==1 and #boomer.treads==56 and #named(boomer,"ChunkyTire")==0,"Boomer renders cannon and track belts")
 check(rattler.gatling and #named(rattler,"GatlingBarrel")==6 and #rattler.treads==0 and #named(rattler,"ChunkyTire")==4,"Rattler renders six-barrel Gatling and four tires")
+local paint={primary="344E60",secondary="79968A",trim="FFBD59"}
+local factory=boomer.chassis.Color
+for _,renderer in {boomer,rattler} do
+ renderer:setPaint(paint)
+ check(renderer.chassis.Color[1]==52 and renderer.turret.Color[1]==52,
+  "primary armor ties both assemblies together")
+ local secondary,trim=named(renderer,"PaintStripe")[1],named(renderer,"PaintStripe")[2]
+ check(secondary.Color[2]==150 and trim.Color[3]==89 and secondary.Transparency==0,
+  "secondary and trim repeat on turret stripes")
+end
+check(named(boomer,"Deck")[1].Color[2]==150 and named(rattler,"RattlerSlopingHood")[1].Color[2]==150,
+ "secondary repeats on both vehicle bodies")
+boomer:setPaint(nil);rattler:setPaint(nil)
+check(boomer.chassis.Color==factory and named(boomer,"PaintStripe")[1].Transparency==1,
+ "vacant tanks restore factory paint without rebuilding")
 tick(false)
 local shotsBefore,preparesBefore=#shots,#prepared
 for _=1,180 do tick(true)end
