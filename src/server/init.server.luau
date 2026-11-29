@@ -100,6 +100,54 @@ if diagnostics and network:GetAttribute("PlaygroundBWEnabled") then
 end
 network:SetAttribute("BuildRevision",RoyaleConfig.Revision)
 local sessions = {}
+local tankProfiles=if isRoyale and not isLab then require(script.PlayerTankPersistence).roblox(studio) else nil
+local function publishAssignedTank(player,profile)
+ local assignment=profile.record.starterAssignment
+ local tank=assignment and profile.record.tanks and profile.record.tanks[assignment.tankId]
+ player:SetAttribute("BattleWorksAssignedTank",tank and tank.name)
+end
+local function filterTankName(player,value)
+ if type(value)~="string" or #value>128 then return nil end
+ local name=value:match("^%s*(.-)%s*$")
+ local length=name and utf8.len(name)
+ if not length or length<1 or length>32 then return nil end
+ local ok,filtered=pcall(function()
+  return game:GetService("TextService"):FilterStringAsync(name,player.UserId,Enum.TextFilterContext.PublicChat):GetNonChatStringForBroadcastAsync()
+ end)
+ if ok and type(filtered)=="string" and filtered~="" and #filtered<=128 then return filtered end
+end
+local assignmentConfirmed="ASSIGNMENT CONFIRMED — Recruit, your new tank is available in the Motor Pool."
+local function finishStarterAssignment(player,session,profile,lease)
+ if sessions[player.UserId]~=session then return end
+ publishAssignedTank(player,profile)
+ local member=royale and royale.members[player.UserId]
+ local tank=lease and lease.tank
+ if tank and member and member.tank==tank and tank.occupant==player.UserId and tank.state.controlEpoch==lease.epoch then
+  royale:release(member,assignmentConfirmed)
+ end
+end
+local function loadAppearance(player,session)
+ if not tankProfiles or session.appearanceLoading then return end
+ if session.appearance and (session.appearance.saving or (not session.appearance.stale and not session.appearance.pending)) then return end
+ session.appearanceLoading=true
+ local profile=tankProfiles:load(player.UserId)
+ if sessions[player.UserId]~=session then return end
+ session.appearanceLoading=false
+ if not profile then return end
+ local pending=session.appearance and session.appearance.pending
+ local confirmed=profile.record.starterAssignment
+ session.appearance=profile
+ if pending and pending.kind=="starter" and confirmed and confirmed.transactionId==pending.id then
+  finishStarterAssignment(player,session,profile,session.assignmentLease)
+ else
+  publishAssignedTank(player,profile)
+ end
+ session.assignmentLease=nil
+ session.paint=profile.record.appearanceDefaults
+ local member=royale and royale.members[player.UserId]
+ local tank=member and member.tank
+ if tank and tank.occupant==player.UserId then tank.state.paint=session.paint end
+end
 local playerWorlds
 local bwOutput=remote("BWOutput")
 local bwHardware=remote("BWHardware")
@@ -489,6 +537,24 @@ local function resetOccupiedTank(tank,player)
  end
  return reset
 end
+local function restorePublicLoadout(tank)
+ local slot=tank.slot
+ if tank.kind==slot.kind and tank.assembly==slot.assembly then return end
+ local old=tank.state
+ local spawn,spawnYaw,query=tank.spawn,tank.spawnYaw,tank.hitbox.CanQuery
+ tank.kind,tank.assembly=slot.kind,slot.assembly
+ tank.hardware=nil
+ Battle.resetTank(tank,mapSize,tank.spawnIndex,"Training loadout restored.",old.position,old.yaw)
+ tank.spawn,tank.spawnYaw,tank.hitbox.CanQuery=spawn,spawnYaw,query
+ local state=tank.state
+ for _,key in {"public","publicRetired","controlEpoch","occupantUserId","configurationZone","damageByWeapon","fatalWeapon","personalityName","personalityId","personalityHash"} do
+  state[key]=old[key]
+ end
+ state.health=math.min(old.health,Components.get(state).Chassis.Health)
+ DamageEffects.severity(state)
+ slot.generation=state.generation
+end
+
 local function createTank(id,player,kind,index,assembly)
  local owner=if player then player.UserId else 0
 
@@ -583,6 +649,10 @@ local function registerPlayer(player)
  if not sessions[player.UserId] then sessions[player.UserId]={lastRequest=0,lastEnter=-math.huge,generation=0} end
  if playerWorlds then playerWorlds:register(player) end
  if royale then royale:register(player)end
+ if tankProfiles then
+  local session=sessions[player.UserId]
+  task.spawn(function() loadAppearance(player,session) end)
+ end
 end
 local function leaveBattle(player)
  local battle=battles[player.UserId]
@@ -603,20 +673,43 @@ Players.PlayerRemoving:Connect(function(player)
  if playerWorlds then playerWorlds:remove(player) end
 end)
 for _,player in Players:GetPlayers() do registerPlayer(player) end
-local function saveGarage(session,key,draft,vehicle,tier)
+local function garageConfiguration(draft,vehicle,tier)
  if isRoyale and type(draft)=="table" and type(draft.allocations)=="table" and draft.allocations.retaliatorMesh~=nil then
   return nil,"Retaliator Mesh is available in the Innovation Lab."
  end
- local configuration,reason=Hardware.fromCategories(draft,vehicle,tier)
- if not configuration then return nil,reason end
+ return Hardware.fromCategories(draft,vehicle,tier)
+end
+local function rememberGarage(session,key,configuration)
  session.garage=session.garage or {}
  session.garage[key]=configuration
- return configuration
 end
 garage.OnServerInvoke=function(player,action,key,draft,epoch)
  if isLab then return {ok=false,message="Lab equipment is set by the experiment."} end
  local session=sessions[player.UserId]
- if session and (action=="ReadZone" or action=="SaveZone") then
+ if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank") then
+  loadAppearance(player,session)
+  local profile=session.appearance
+  if sessions[player.UserId]~=session or not profile or profile.stale then
+   return {ok=false,message="Motor Pool records are unavailable. Reopen the page to retry."}
+  end
+  if action=="RenameTank" then
+   if type(key)~="string" or not (profile.record.tanks and profile.record.tanks[key]) then return {ok=false,message="Tank not found."} end
+   local name=filterTankName(player,draft)
+   if not name then return {ok=false,message="Enter a tank name of up to 32 characters. Name filtering must be available."} end
+   if sessions[player.UserId]~=session or session.appearance~=profile then return {ok=false,message="Reopen Motor Pool."} end
+   local saved=tankProfiles:renameTank(profile,key,name)
+   if not saved then return {ok=false,message="The rename could not be confirmed. Reopen Motor Pool and retry."} end
+   if sessions[player.UserId]==session then publishAssignedTank(player,profile) end
+  end
+  local roster={}
+  for id, tank in pairs(profile.record.tanks or {}) do
+   local weapon=tank.hardware.equipmentBySlot.Weapon
+   table.insert(roster,{id=id,name=tank.name,model=tank.model,weapon=weapon and profile.record.equipmentInventory[weapon].catalogId})
+  end
+  table.sort(roster,function(a,b)return a.id<b.id end)
+  return {ok=true,tanks=roster}
+ end
+ if session and (action=="ReadZone" or action=="SaveZone" or action=="AcceptAssignmentZone") then
   local tank=royale and royale:controlled(player,key,epoch)
   if not tank or tank.state.controlMode~="Manual" or BWController.running(tank) or not zoneAt(tank.state.position) then
    return {ok=false,message="Manually occupy a tank inside a configuration zone."}
@@ -625,9 +718,16 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   local tier=vehicle.Computer.Tier
   local weapon=vehicle.Installed.Weapon
   if action=="ReadZone" then
+   loadAppearance(player,session)
+   if sessions[player.UserId]~=session or royale:controlled(player,key,epoch)~=tank or not zoneAt(tank.state.position) then
+    return {ok=false,message="Reopen the configuration bay."}
+   end
    return {ok=true,choices={{id=key,kind=tank.kind,weapon=weapon,tier=tier,assembly=tank.assembly,allowRetaliatorMesh=false,
-    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware),paint=session.paint}}}
+    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware),paint=session.paint,
+    canAcceptAssignment=tank.public and session.appearance~=nil and not session.appearance.stale and not session.appearance.record.starterAssignment}},
+    message=if not session.appearance or session.appearance.stale then "Saved colors are unavailable. Reopen the bay to retry loading them." else nil}
   end
+  if session.configuring then return {ok=false,message="Wait for the current configuration save."} end
   local kind=if type(draft)=="table" and draft.kind~=nil then draft.kind else tank.kind
   local nextWeapon=if type(draft)=="table" and draft.weapon~=nil then draft.weapon else weapon
   local swapping=kind~=tank.kind or nextWeapon~=weapon
@@ -646,8 +746,72 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    paint=Paint.normalize(draft.paint)
    if not paint then return {ok=false,message="Enter three six-digit hex colors, such as #79968A."} end
   end
-  local configuration,reason=saveGarage(session,kind.."/"..nextWeapon,draft,vehicle,tier)
+  local configuration,reason=garageConfiguration(draft,vehicle,tier)
   if not configuration then return {ok=false,message=reason} end
+  if action=="AcceptAssignmentZone" then
+   local profile=session.appearance
+   if not tank.public or not profile or profile.stale or profile.record.starterAssignment then
+    return {ok=false,message="Starter assignment is unavailable. Check your Motor Pool or reopen the bay."}
+   end
+   session.configuring=true
+   local name=filterTankName(player,draft.name)
+   if not name or sessions[player.UserId]~=session or session.appearance~=profile or royale:controlled(player,key,epoch)~=tank
+    or tank.state.controlMode~="Manual" or BWController.running(tank) or not zoneAt(tank.state.position) then
+    session.configuring=false
+    return {ok=false,message=if name then "Reopen the bay and confirm again." else "Enter a tank name of up to 32 characters. Name filtering must be available."}
+   end
+   local source=if draft.source~=nil then draft.source else tank.occupantBWSource
+   if source~=nil and type(source)~="string" then
+    session.configuring=false
+    return {ok=false,message="Invalid Bunny program."}
+   end
+   session.assignmentLease={tank=tank,epoch=epoch}
+   local saved,code,details=tankProfiles:grantStarter(profile,kind,nextWeapon,draft,{name=name,source=source,paint=paint})
+   session.configuring=false
+   if not saved then
+    local reason=if code=="program_syntax" then details.message
+     elseif code=="program_incompatible" then (function()
+      local messages={}
+      for _,issue in ipairs(details) do table.insert(messages,issue.code:gsub("_"," ")..": "..issue.requirement) end
+      return "Bunny program incompatible: "..table.concat(messages,"; ")
+     end)()
+     else "Assignment could not be confirmed. Retry with the same selections, or reopen the bay."
+    return {ok=false,message=reason,issues=if code=="program_incompatible" then details else nil}
+   end
+   finishStarterAssignment(player,session,profile,session.assignmentLease)
+   session.assignmentLease=nil
+   return {ok=true,assigned=true,message=assignmentConfirmed}
+  end
+  local savedPaint=false
+  if type(draft)=="table" and draft.paint~=nil then
+   if not session.appearance then return {ok=false,message="Saved colors were not loaded. Reopen the bay to retry."} end
+   session.configuring=true
+   local saved,code=tankProfiles:saveAppearance(session.appearance,paint)
+   session.configuring=false
+   if not saved then
+    local failures={
+     reload_required="Your saved colors changed elsewhere. Reopen the bay to load them before applying.",
+     save_unconfirmed="Could not confirm the color save. Retry Apply with the same colors.",
+     retry_previous="Retry the previous colors, or reopen the bay after the save resolves.",
+    }
+    return {ok=false,message=failures[code] or "Colors could not be saved. Retry Apply."}
+   end
+   paint=saved.appearanceDefaults
+   session.paint=paint
+   savedPaint=true
+   if sessions[player.UserId]~=session or royale:controlled(player,key,epoch)~=tank
+    or tank.state.controlMode~="Manual" or BWController.running(tank) or not zoneAt(tank.state.position) then
+    return {ok=false,message="Default colors saved. Reopen the bay to apply the equipment changes."}
+   end
+   if swapping then
+    local state=tank.state
+    if not state.linearVelocity or state.linearVelocity.Magnitude>.5 or (state.angularVelocity and state.angularVelocity.Magnitude>.1) or (state.lift or 0)>.05 then
+     tank.state.paint=paint
+     return {ok=false,message="Default colors saved. Stop the tank before changing equipment."}
+    end
+   end
+  end
+  rememberGarage(session,kind.."/"..nextWeapon,configuration)
   if swapping then
    local previous=tank.state
    tank.assembly=assembly;tank.kind=kind;tank.hardware=configuration
@@ -663,7 +827,7 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   BWController.clearInputs(tank)
   applyGarageConfiguration(player,tank)
   session.paint=paint;tank.state.paint=paint
-  return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=tank.assembly,paint=paint}
+  return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=tank.assembly,paint=paint,paintSaved=savedPaint}
  end
  if not session or battles[player.UserId] then return {ok=false,message="Open Garage from Main Menu."} end
  if action~="Read" and action~="Save" then return {ok=false,message="Invalid request."} end
@@ -677,8 +841,9 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    local vehicle=Components.forWeapon(kind,weapon)
    local tier=if isRoyale then "Bunny" else vehicle.Computer.Tier
    if action=="Save" and key==id then
-    local configuration,reason=saveGarage(session,id,draft,vehicle,tier)
+    local configuration,reason=garageConfiguration(draft,vehicle,tier)
     if not configuration then return {ok=false,message=reason} end
+    rememberGarage(session,id,configuration)
     return {ok=true,draft=Hardware.categoryDraft(configuration)}
    elseif action=="Read" then
     local saved=session.garage and session.garage[id]
@@ -757,8 +922,8 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
 	end
 	tank.lastBWRun=now
  local ok=BWController.start(tank,source)
+ if tank.public and ok then tank.occupantBWSource=source end
  if tank.personality and ok then
-  tank.occupantBWSource=source
   tank.state.controlMode="Auto"
  end
 end)
@@ -1074,6 +1239,7 @@ if isRoyale then
   autonomyClock=if diagnostics then function()return diagnostics.clock end else nil,
   create=function(id,kind,index,assembly)return createTank(id,nil,kind,index,assembly)end,remove=removeTank,
   respawn=if lab then nil else resetOccupiedTank,
+  restoreLoadout=if lab then nil else restorePublicLoadout,
   admit=function(player,member)battles[player.UserId]={owner=player.UserId,index=player.UserId,tanks={},multiplayer=true,royale=true,controlRevision=member.revision}end,
   depart=function(player)battles[player.UserId]=nil end,
   select=function(player,tank,member,preserveHardware)

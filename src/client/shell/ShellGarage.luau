@@ -234,12 +234,69 @@ function Screen.new(context)
    end
    refresh()
   end
-  status.Text=if not result.ok then result.message elseif inWorld then "Applied to this tank and saved for this session." else "Saved. Applies when you take manual control."
+  status.Text=if not result.ok then result.message elseif result.paintSaved then "Applied to this tank. Your default colors are saved." elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
  end,true)
+ local assignment,assignmentName,confirmAssignment,cancelAssignment,assignmentSummary
+ local confirming=false
+ if inWorld then
+  assignment=view:button("AcceptTankAssignment","Accept Tank Assignment",function()
+   if requesting or not choices[index] or not choices[index].canAcceptAssignment then return end
+   confirming=true
+   assignmentName.Text=selectedKind
+   refresh()
+  end)
+  assignmentSummary=view:paragraph("AssignmentConfirmation","")
+  view.order+=1
+  assignmentName=Instance.new("TextBox");assignmentName.Name="TankAssignmentName";assignmentName.LayoutOrder=view.order
+  assignmentName.Size=UDim2.new(1,-4,0,36);assignmentName.PlaceholderText="Tank name"
+  assignmentName.ClearTextOnFocus=false;assignmentName.Font=Enum.Font.GothamMedium;assignmentName.TextSize=16
+  assignmentName.TextColor3=Color3.fromRGB(242,241,222);assignmentName.BackgroundColor3=Color3.fromRGB(32,47,52)
+  assignmentName.Parent=view.content
+  confirmAssignment=view:button("ConfirmTankAssignment","Confirm permanent assignment",function()
+   if not confirming or requesting then return end
+   local payload=table.clone(draft)
+   payload.kind=selectedKind;payload.weapon=selectedWeapon;payload.name=assignmentName.Text
+   local entered={}
+   local changed=paintEdited
+   for role,field in paintFields do
+    entered[role]=field.Text
+    changed=changed or field.Text~="#"..(paintDraft or Paint.Default)[role]
+   end
+   if changed then
+    payload.paint=Paint.normalize(entered)
+    if not payload.paint then status.Text="Enter three six-digit hex colors."; return end
+   end
+   requesting=true
+   local version=revision
+   local result=request("AcceptAssignment",choices[index].id,payload)
+   if version~=revision then return end
+   requesting=false
+   status.Text=result.message or ""
+   if result.ok and result.assigned then
+    choices[index].canAcceptAssignment=false;confirming=false
+    refresh()
+   end
+  end,true)
+  cancelAssignment=view:button("CancelTankAssignment","Cancel assignment",function()
+   if requesting then return end
+   confirming=false;refresh()
+  end)
+ end
  if inWorld then view:button("CloseConfiguration","Close",context.home) else view:back() end
  refresh=function()
   local choice=choices[index]
   if paintCard then paintCard.Visible=choice~=nil and draft~=nil end
+  if assignment then
+   local eligible=choice~=nil and choice.canAcceptAssignment==true
+   assignment.Visible=eligible and not confirming
+   local visible=eligible and confirming
+   assignmentName.Visible=visible;assignmentSummary.Visible=visible;confirmAssignment.Visible=visible;cancelAssignment.Visible=visible
+   if visible then
+    local drive=if selectedKind=="Boomer" then "Tracks" else "Wheels"
+    assignmentSummary.Text="YOUR FIRST TANK — Recruit, this is your permanent starter tank. Accepting consumes your one-time assignment. "
+     ..drive.." / "..profile.Weapon.WeaponType..". Once assigned, equipment changes require upgrades."
+   end
+  end
   if not choice or not draft then
    for _,row in rows do row.card.Visible=false end
    total.Text="";save.Visible=false;mesh.Visible=false
@@ -312,7 +369,7 @@ function Screen.new(context)
   if result.ok and #result.choices>0 then
    choices=result.choices;index=math.min(index,#choices)
    select(choices[index])
-   status.Text=""
+   status.Text=result.message or ""
   else
    status.Text=result.message or "No loadouts available."
    picker.Text="Retry loading loadouts"
@@ -321,7 +378,7 @@ function Screen.new(context)
  end
  function view:enter()
   View.enter(self)
-  if inWorld then draft=nil;choices={};index=1;picker.Text="Loading tank…";refresh() end
+  if inWorld then confirming=false;draft=nil;choices={};index=1;picker.Text="Loading tank…";refresh() end
   if not draft then self:loadChoices() end
  end
  function view:exit()

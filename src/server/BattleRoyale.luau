@@ -168,6 +168,8 @@ function R:release(member,reason,kill,silent,eject)
  clearControl(tank,reason)
  tank.course=nil;tank.state.course=nil
  tank.occupantBWSource=nil
+ tank.bwSource=tank.personality and tank.personality.source or nil
+ if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
  if tank.personality then self.options.autonomy.hardware(tank)
  else
   Components.withComputer(tank.state,"Bunny");tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)

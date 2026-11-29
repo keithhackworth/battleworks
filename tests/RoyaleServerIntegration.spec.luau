@@ -37,6 +37,11 @@ Instance.new=function(class)
  return node
 end
 local function character(player)
+ local attributes={}
+ if not player.SetAttribute then
+  function player:SetAttribute(name,value) attributes[name]=value end
+  function player:GetAttribute(name) return attributes[name] end
+ end
  local root={Name="HumanoidRootPart",CFrame=CFrame.new(0,3,90),Transparency=0,CanCollide=true,CanTouch=true,CanQuery=true,Anchored=false}
  setmetatable(root,{__index=function(self,key)if key=="Position"then return self.CFrame.Position end end})
  function root:IsA(kind)return kind=="BasePart"end
@@ -55,6 +60,26 @@ local roots,humanoids={},{}
 roots[101],humanoids[101]=character(first);roots[102],humanoids[102]=character(second)
 local roster=players.GetPlayers
 if headlessStartup then players.GetPlayers=function()return {}end end
+local profileMemory=require("PlayerTankPersistence").memory()
+local profileGuid=0
+local services=game.GetService
+game.GetService=function(self,name)
+ if name=="DataStoreService" then
+  return {GetDataStore=function()
+   return {GetAsync=function(_,key,options)
+    check(options and options.UseCache==false,"tank profile reads bypass local cache")
+    return profileMemory:read(key)
+   end,UpdateAsync=function(_,key,transform) return profileMemory:update(key,transform) end}
+  end}
+ elseif name=="TextService" then
+  return {FilterStringAsync=function(_,name) return {GetNonChatStringForBroadcastAsync=function()return name end} end}
+ elseif name=="HttpService" then
+  local http=services(self,name) or {}
+  http.GenerateGUID=function() profileGuid+=1;return "paint-"..profileGuid end
+  return http
+ end
+ return services(self,name)
+end
 require("ServerEntrypoint")
 Royale.new=newRoyale
 if headlessStartup then

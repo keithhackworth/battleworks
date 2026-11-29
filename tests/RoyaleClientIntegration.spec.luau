@@ -23,7 +23,8 @@ local network={GetAttribute=function() return nil end,WaitForChild=function(_,na
 remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
  table.insert(requests,{name=action,args={id,epoch,draft}})
  if action=="SaveZone" then return {ok=true,draft=draft,paint=draft.paint} end
- return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",
+ if action=="AcceptAssignmentZone" then return {ok=true,assigned=true,message="Assignment confirmed."} end
+ return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=true,
   draft={allocations={drivetrain=25,turret=25,weapon=25,scanners=25},tuning={weapon=.5,scanners=.5}}}}}
 end}
 local arena=Instance.new("Folder")
@@ -361,6 +362,16 @@ check(requests[#requests].name=="SaveZone" and requests[#requests].args[2]==30,"
 local customPaint=requests[#requests].args[3].paint
 check(customPaint and customPaint.primary=="AA5032" and customPaint.secondary=="008080" and customPaint.trim=="FFBD59",
  "Apply sends all three validated cosmetic colors through the bay")
+local beforeConfirm=#requests
+named("AcceptTankAssignment").Activated:Fire()
+check(named("AssignmentConfirmation").Visible and named("AssignmentConfirmation").Text:find("one%-time"),"starter selection opens a permanent assignment confirmation")
+named("CancelTankAssignment").Activated:Fire()
+check(#requests==beforeConfirm and named("AcceptTankAssignment").Visible,"cancel leaves the starter entitlement untouched")
+named("AcceptTankAssignment").Activated:Fire()
+named("TankAssignmentName").Text="Merlin"
+named("ConfirmTankAssignment").Activated:Fire()
+check(requests[#requests].name=="AcceptAssignmentZone" and requests[#requests].args[3].name=="Merlin"
+ and not named("AcceptTankAssignment").Visible,"confirm sends the name and hides the consumed assignment action")
 local beforeAuto=#requests
 client.modeSwitch.Activated:Fire()
 check(#requests==beforeAuto,"Auto button is inhibited in the protected zone")

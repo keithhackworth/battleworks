@@ -1,0 +1,260 @@
+-- Server-owned player tank data. Runtime tanks and world storage have separate lifecycles.
+local Shared = game.ReplicatedStorage.Shared
+local Paint = require(Shared.TankPaint)
+local Components = require(Shared.VehicleComponents)
+local Hardware = require(Shared.BWChassis)
+local Compatibility = require(script.Parent.BWProgramCompatibility)
+local Persistence = {}
+Persistence.__index = Persistence
+
+local VERSION = 1
+local migrations = {
+	[0] = function(record)
+		record.appearanceDefaults = record.paint
+		record.paint = nil
+		record.schemaVersion = 1
+	end,
+}
+
+local function copy(value)
+	if type(value) ~= "table" then return value end
+	local result = {}
+	for key, child in pairs(value) do result[key] = copy(child) end
+	return result
+end
+
+local function decode(raw, playerId)
+	if raw == nil then
+		return {schemaVersion = VERSION, playerId = playerId, revision = 0}
+	end
+	assert(type(raw) == "table" and raw.playerId == playerId, "Invalid player tank record")
+	local record = table.clone(raw)
+	while record.schemaVersion ~= VERSION do
+		local migrate = migrations[record.schemaVersion]
+		assert(migrate, "Unsupported player tank schema")
+		migrate(record)
+	end
+	local revision = record.revision
+	assert(type(revision) == "number" and revision >= 0 and revision < 9007199254740991
+		and revision % 1 == 0, "Invalid player tank revision")
+	if record.appearanceDefaults ~= nil then
+		record.appearanceDefaults = assert(Paint.normalize(record.appearanceDefaults), "Invalid player appearance defaults")
+	end
+	return record
+end
+
+local function equalPaint(a, b)
+	return a ~= nil and a.primary == b.primary and a.secondary == b.secondary and a.trim == b.trim
+end
+
+function Persistence.new(adapter, newTransactionId)
+	return setmetatable({adapter = adapter, newTransactionId = newTransactionId}, Persistence)
+end
+
+function Persistence.roblox(studio)
+	local dataStore
+	local uncached
+	local function store()
+		if not dataStore then
+			dataStore = game:GetService("DataStoreService"):GetDataStore(
+				if studio then "BattleWorksStudioTankProfiles" else "BattleWorksTankProfiles")
+		end
+		return dataStore
+	end
+	return Persistence.new({
+		read = function(_, key)
+			if not uncached then
+				uncached = Instance.new("DataStoreGetOptions")
+				uncached.UseCache = false
+			end
+			return store():GetAsync(key, uncached)
+		end,
+		update = function(_, key, transform) return store():UpdateAsync(key, transform) end,
+	}, function() return game:GetService("HttpService"):GenerateGUID(false) end)
+end
+
+function Persistence.memory(seed)
+	local records = copy(seed or {})
+	return {
+		read = function(_, key) return copy(records[key]) end,
+		update = function(_, key, transform)
+			local nextRecord = transform(copy(records[key]))
+			if nextRecord == nil then return nil end
+			records[key] = copy(nextRecord)
+			return copy(nextRecord)
+		end,
+	}
+end
+
+local function read(adapter, key, playerId)
+	local ok, raw = pcall(adapter.read, adapter, key)
+	if not ok then return nil end
+	local valid, record = pcall(decode, raw, playerId)
+	if not valid then return nil end
+	return record, raw ~= nil
+end
+
+function Persistence:load(userId)
+	local playerId = tostring(userId)
+	local key = "player:" .. playerId
+	local record, exists = read(self.adapter, key, playerId)
+	if not record then return nil, "load_failed" end
+	return {key = key, record = record, exists = exists}
+end
+
+local function commit(self, session, kind, value, matches, apply, confirmed)
+	local pending = session.pending
+	if pending and (pending.kind ~= kind or not matches(pending.value, value)) then return nil, "retry_previous" end
+	if not pending then
+		local ok, id = pcall(self.newTransactionId)
+		if not ok or type(id) ~= "string" or id == "" then return nil, "save_failed" end
+		pending = {id = id, kind = kind, value = value}
+		session.pending = pending
+	end
+	session.saving = true
+	local base = session.record
+	local conflict = false
+	local ok, committed = pcall(self.adapter.update, self.adapter, session.key, function(raw)
+		local current = decode(raw, base.playerId)
+		conflict = (raw ~= nil) ~= session.exists or current.revision ~= base.revision
+		if current.lastMutation == pending.id or conflict then return nil end
+		current.revision += 1
+		current.lastMutation = pending.id
+		apply(current, pending.value, pending.id)
+		return current
+	end)
+	if not ok or not committed then
+		-- A write can commit before transport fails. Confirm with an uncached read.
+		local current, exists = read(self.adapter, session.key, base.playerId)
+		if current and (current.lastMutation == pending.id or (confirmed and confirmed(current, pending.id))) then
+			committed = current
+		else
+			session.saving = false
+			if current then
+				conflict = exists ~= session.exists or current.revision ~= base.revision
+				session.pending = nil
+			end
+			if conflict then
+				session.stale = true
+				return nil, "reload_required"
+			end
+			return nil, if current then "save_failed" else "save_unconfirmed"
+		end
+	end
+	session.record = committed
+	session.exists = true
+	session.pending = nil
+	session.saving = false
+	return committed
+end
+
+function Persistence:saveAppearance(session, value)
+	if not session or session.stale then return nil, "reload_required" end
+	if session.saving then return nil, "busy" end
+	local palette = Paint.normalize(value)
+	if not palette then return nil, "invalid_palette" end
+	if equalPaint(session.record.appearanceDefaults, palette) and not session.pending then
+		session.saving = true
+		local current, exists = read(self.adapter, session.key, session.record.playerId)
+		session.saving = false
+		if not current then return nil, "save_unconfirmed" end
+		if exists ~= session.exists or current.revision ~= session.record.revision then
+			session.stale = true
+			return nil, "reload_required"
+		end
+		return current
+	end
+	return commit(self, session, "appearance", palette, equalPaint, function(record, colors)
+		record.appearanceDefaults = colors
+	end)
+end
+
+-- The bay must authorize the operator and source before calling this server-only grant.
+-- Every installed slot is issued a distinct physical instance, even for identical sensors.
+function Persistence:grantStarter(session, kind, weapon, draft, details)
+	if not session or session.stale then return nil, "reload_required" end
+	if session.saving then return nil, "busy" end
+	if session.record.starterAssignment then return nil, "already_assigned" end
+	local assembly = Components.zoneAssembly({Chassis = "chassis.standard", Turret = "turret.standard",
+		Sensor = "sensor.standard", Computer = "computer.Bunny", Bus = "bus.standard"}, kind, weapon)
+	if not assembly or (type(draft) == "table" and type(draft.allocations) == "table"
+		and draft.allocations.retaliatorMesh ~= nil) then return nil, "invalid_starter" end
+	local vehicle = Components.resolve(assembly)
+	local bus = Hardware.fromCategories(draft, vehicle, "Bunny")
+	if not bus then return nil, "invalid_starter" end
+	details = details or {}
+	local name = details.name or kind
+	local source, paint = details.source, details.paint
+	if type(name) ~= "string" or #name == 0 or #name > 128 then return nil, "invalid_name" end
+	if paint ~= nil then
+		paint = Paint.normalize(paint)
+		if not paint then return nil, "invalid_palette" end
+	end
+	if source ~= nil and source ~= "" then
+		local program, syntax = Compatibility.parse(source)
+		if not program then return nil, "program_syntax", syntax end
+		local result = Compatibility.validate(program, vehicle, bus)
+		if not result.ok then return nil, "program_incompatible", result.issues end
+	else source = nil end
+	local value = {kind = kind, name = name, installed = vehicle.Installed, bus = Hardware.categoryDraft(bus),
+		source = source, paint = paint}
+	local function equal(a, b)
+		if type(a) ~= type(b) then return false end
+		if type(a) ~= "table" then return a == b end
+		for key, child in pairs(a) do if not equal(child, b[key]) then return false end end
+		for key in pairs(b) do if a[key] == nil then return false end end
+		return true
+	end
+	return commit(self, session, "starter", value, equal, function(record, starter, id)
+		assert(not record.starterAssignment, "Starter assignment already consumed")
+		local tankId = "tank-" .. id
+		local inventory = table.clone(record.equipmentInventory or {})
+		local tanks = table.clone(record.tanks or {})
+		local equipment = {}
+		for slot, catalogId in pairs(starter.installed) do
+			if slot == "Sensor" then continue end -- The resolved template expands into the physical sensor slots.
+			local itemId = "equipment-" .. id .. "-" .. slot
+			assert(not inventory[itemId], "Equipment instance already exists")
+			inventory[itemId] = {catalogId = catalogId}
+			equipment[slot] = itemId
+		end
+		assert(not tanks[tankId], "Owned tank already exists")
+		local programId
+		if starter.source then
+			local programs = table.clone(record.programLibrary or {})
+			programId = "program-" .. id
+			assert(not programs[programId], "Owned program already exists")
+			programs[programId] = {name = "Starter program", source = starter.source, revision = 1}
+			record.programLibrary = programs
+		end
+		tanks[tankId] = {
+			name = starter.name, model = starter.kind, revision = 1,
+			hardware = {equipmentBySlot = equipment}, configuration = {bus = starter.bus},
+			software = {programId = programId}, appearance = {colorOverrides = starter.paint},
+		}
+		record.tanks = tanks
+		record.equipmentInventory = inventory
+		record.starterAssignment = {tankId = tankId, transactionId = id}
+	end, function(record, id)
+		return record.starterAssignment and record.starterAssignment.transactionId == id
+	end)
+end
+
+function Persistence:renameTank(session, tankId, name)
+	if not session or session.stale then return nil, "reload_required" end
+	if session.saving then return nil, "busy" end
+	if type(tankId) ~= "string" or not (session.record.tanks and session.record.tanks[tankId])
+		or type(name) ~= "string" or #name == 0 or #name > 128 then return nil, "invalid_tank" end
+	return commit(self, session, "rename", {tankId=tankId,name=name}, function(a,b)
+		return a.tankId==b.tankId and a.name==b.name
+	end, function(record, value)
+		local tanks=table.clone(record.tanks)
+		local tank=table.clone(tanks[value.tankId])
+		tank.name=value.name
+		tank.revision+=1
+		tanks[value.tankId]=tank
+		record.tanks=tanks
+	end)
+end
+
+return Persistence

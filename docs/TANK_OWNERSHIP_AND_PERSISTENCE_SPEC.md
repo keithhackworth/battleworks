@@ -83,7 +83,7 @@ Suggested copy:
 > **YOUR FIRST TANK**  
 > Listen up, Recruit! You are authorized one starter tank. Test your equipment and choose carefully. This is a one-time assignment. Once accepted, your drivetrain and weapon can only be changed through upgrades.
 
-Show a confirmation with the actual selected drivetrain and weapon and the one-time restriction. Allow cancellation without side effects. On confirmation, validate eligibility, current operator, valid blue bay, source tank eligibility, equipment and bus configuration. Atomically create the owned tank and consume the starter entitlement. Preserve the selected valid configuration and program subject to the source eligibility rules below. Transition seamlessly to the owned tank without forcing the player to leave Training Grounds.
+Show a confirmation with the actual selected drivetrain and weapon and the one-time restriction. Allow cancellation without side effects. On confirmation, validate eligibility, current operator, valid blue bay, source tank eligibility, equipment and bus configuration. Atomically create the owned tank and consume the starter entitlement. Preserve the selected valid configuration and program subject to the source eligibility rules below. After confirmation, return the Recruit to Training Grounds on foot. Restore the original configuration of the same public tank through the shared vacate path so it is immediately available again. A failed or unconfirmed grant leaves the Recruit in control.
 
 Success message: **ASSIGNMENT CONFIRMED** — Congratulations, Recruit! Your first tank has been assigned to you and added to your Motor Pool. Report to the Motor Pool for your next orders.
 
@@ -230,3 +230,16 @@ The following are proposed details, not silently finalized requirements: exact s
 
 Out of scope: economy, acquisition UI, trading, selling, scrapping, rank progression, new cosmetic effects, and new campaign/competition content. Preserve extensibility without implementing speculative features.
 
+
+## Approved persistence increment
+
+Store a versioned document per player in a dedicated Roblox DataStore. Use separate Studio and production stores. The first saved field is `appearanceDefaults`, with three uppercase RGB hex strings and the existing runtime key `trim` for accent. Future per-tank overrides belong to each tank's appearance record. A blue-bay Apply saves the player default and continues to use the existing temporary tank cosmetics. Unoccupied training tanks retain factory paint. Equipment settings continue to use their existing session storage.
+
+A missing record is read-only until the first confirmed change. A failed read, malformed document, or unsupported schema blocks appearance writes until the profile can be loaded. Updates compare revisions atomically and record a server-issued mutation ID. After an ambiguous write, verify the latest stored record before reporting success. Reload a conflicted profile before allowing another edit. Schema migrations run on a copy and persist with the next confirmed write. Version 0 migration support covers a document with a top-level `paint` palette. There is no existing durable player tank data to backfill.
+
+Starter entitlement, assignment, inventory, exchange, borrowing and deployment remain outside this increment.
+
+
+## Approved public training starter increment
+
+An occupied public training tank is an eligible source. Store the selected stock drivetrain, weapon, bus and current palette in the same transaction as the tank, physical equipment, and starter entitlement. If a player has current Bunny code, create a separate player-owned program containing the exact source. Validate syntax independently from compatibility, then check the parsed instructions against the resolved starter configuration. Unresolved dynamic device selectors and events without verified runtime dispatch block assignment. The public tank stays on the map and returns to its original configuration whenever vacated. Motor Pool lists starter tanks and supports renaming through server-side name filtering.

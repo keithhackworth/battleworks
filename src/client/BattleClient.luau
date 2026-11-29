@@ -143,6 +143,9 @@ if garageRemote then
     home=function() closeConfiguration();updateInput(states[selectedId]) end,
     garageRequest=function(action,_,draft)
      local lease=zoneLease
+     if action=="AcceptAssignment" and ide.tankId==lease.id and ide.dirtyDrafts[lease.id] then
+      draft.source=ide.editor.Text
+     end
      return garageRemote:InvokeServer(action.."Zone",lease.id,draft,lease.epoch)
     end})
   end

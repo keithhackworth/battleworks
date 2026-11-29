@@ -251,6 +251,45 @@ check(rounds.Body and rounds.Body[1]==52 and rounds.Nose and rounds.Nose[2]==150
  "replicated projectile body, nose and band use the firing player's three colors")
 check(impacted and targetHealth>0 and auto.state.health==targetHealth,"an actual in-flight shell hits and is consumed without harming the protected tank")
 check(snapshots[b].weaponPerformance==.99,"new bus tuning remains active in combat")
+players.PlayerRemoving:Fire(first);advance(4)
+check(not snapshots[b].paint,"disconnect clears paint from the temporary training tank")
+roots[101],humanoids[101]=character(first)
+players.PlayerAdded:Fire(first);enterPlayground(first);advance(4)
+wall+=1;enter(first,b,1)
+check(snapshots[b].paint and snapshots[b].paint.trim=="FFBD59","a new player session reloads saved paint when entering a training tank")
+manual.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+require("VehicleMotion").setVelocity(manual.state,Vector3.zero)
+advance(4)
+local assignmentEpoch=controls[101].epoch
+local assignmentBay=garage.OnServerInvoke(first,"ReadZone",b,nil,assignmentEpoch)
+check(assignmentBay.ok and assignmentBay.choices[1].canAcceptAssignment,"eligible recruit sees starter assignment in the bay")
+local swap=assignmentBay.choices[1].draft
+swap.kind=if manual.kind=="Boomer" then "Rattler" else "Boomer"
+swap.weapon=if manual.state.weaponId=="weapon.cannon" then "weapon.gatling" else "weapon.cannon"
+check(garage.OnServerInvoke(first,"SaveZone",b,swap,assignmentEpoch).ok and manual.kind==swap.kind,
+ "training fixture changes the public tank's equipment before assignment")
+assignmentBay=garage.OnServerInvoke(first,"ReadZone",b,nil,assignmentEpoch)
+local assignment=assignmentBay.choices[1].draft
+assignment.name="Merlin"
+assignment.source="with thread(2):\n    fire()"
+check(not garage.OnServerInvoke(first,"AcceptAssignmentZone",b,assignment,assignmentEpoch).ok
+ and royale.members[101].tank==manual,"incompatible code fails before consuming ownership or releasing control")
+assignment.source='print("Merlin ready")'
+local hitbox=manual.hitbox
+local originalKind,originalWeapon=manual.slot.kind,manual.slot.assembly.Weapon
+local accepted=garage.OnServerInvoke(first,"AcceptAssignmentZone",b,assignment,assignmentEpoch)
+check(accepted.ok and accepted.assigned and controls[101].mode=="OnFoot" and not royale.members[101].tank,"confirmed assignment releases the recruit to Training Grounds on foot")
+check(manual.hitbox==hitbox and manual.slot.tank==manual and manual.kind==originalKind
+ and manual.state.weaponId==originalWeapon and not manual.state.paint and not manual.occupantBWSource,"same public tank resets to its original configuration")
+local stored=profileMemory:read("player:101")
+local ownedId=stored.starterAssignment.tankId
+local ownedTank=stored.tanks[ownedId]
+check(ownedTank.name=="Merlin" and ownedTank.model==swap.kind and stored.programLibrary[ownedTank.software.programId].source==assignment.source
+ and ownedTank.appearance.colorOverrides.trim=="FFBD59","owned tank, exact source and current paint are saved atomically")
+local roster=garage.OnServerInvoke(first,"ReadMotorPool")
+check(roster.ok and roster.tanks[1].id==ownedId,"assigned tank appears in Motor Pool")
+check(garage.OnServerInvoke(first,"RenameTank",ownedId,"Merlin II").ok
+ and profileMemory:read("player:101").tanks[ownedId].name=="Merlin II","Motor Pool renames the same permanent tank")
 os.clock=oldClock
 print("Playground fifteen-personality integration passed: "..count.." assertions")
 end
