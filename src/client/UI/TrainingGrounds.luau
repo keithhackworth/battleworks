@@ -5,9 +5,9 @@ function TrainingGrounds.register(enter, leave)
 	admission, departure = enter, leave
 end
 
-function TrainingGrounds.enter()
+function TrainingGrounds.enter(tankId)
 	if not admission then return false, "The Playground is available in Battle Royale mode." end
-	return admission()
+	return admission(tankId)
 end
 
 function TrainingGrounds.leave()

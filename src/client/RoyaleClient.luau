@@ -14,11 +14,11 @@ function Client.start(inLab)
  local labRemote=network:FindFirstChild("InnovationLabTravel")
  local arena=workspace:WaitForChild("Arena")
  if not inLab then require(script.Parent.PlaygroundPresentation).start(arena) end
- local reading,shell,gameplay,experiment
+ local reading,shell,gameplay,experiment,ownedSelection
  local session=require(script.Parent.shell.GameplaySession).new(function(action,requestId)
   local joining=action=="Enter"
   remote:FireServer(if joining then "Join"else "Menu",requestId,
-   if joining and inLab then experiment else reading and reading.selected,reading and reading.epoch)
+   if joining then (if inLab then experiment else ownedSelection) else reading and reading.selected,reading and reading.epoch)
  end)
  if not inLab and not startsAtHome then session.mode="Battle" end -- Compatibility with older arena servers.
  local function request(action)
@@ -250,8 +250,12 @@ local function worldRequest(action,payload)
  end,false,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
  request("Sync")
  if grounds then
-  grounds.register(function()
-   if session.mode=="Menu" then session:join() end
+  grounds.register(function(tankId)
+   if session.mode=="Menu" then
+    ownedSelection=tankId
+    session:join()
+    ownedSelection=nil
+   end
    return true
   end, if startsAtHome then function()
    if session.mode~="Menu" then

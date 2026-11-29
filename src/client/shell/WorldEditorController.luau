@@ -204,7 +204,7 @@ function Controller.new(context)
    self.state.selection={};self.state.pins={}
   end,"New world. Undo restores the previous draft.") then self:frameWorld() end
  end)
- action(view.openWorld.Activated,function() self:cancel();self.library:open(self.state.document) end)
+ action(view.openWorld.Activated,function() self:cancel();self.library:open(self.state.document,"open") end)
  action(view.openPlayground.Activated,function()
   self:cancel()
   self.library:open(self.state.document,"playground")

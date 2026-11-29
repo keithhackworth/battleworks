@@ -1,5 +1,6 @@
 -- Private saved-world UI. All network waits are cancellable from this screen.
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
+local Skin=require(script.Parent.WorldEditorSkin)
 local Library={};Library.__index=Library
 local function make(class,parent,props)
  local node=Instance.new(class);for k,v in props do node[k]=v end;node.Parent=parent;return node
@@ -32,6 +33,7 @@ function Library.new(parent,request,onLoad,onPlay)
  self.save.Activated:Connect(function() self:saveWorld(false) end)
  self.play.Activated:Connect(function() self:saveWorld(true) end)
  self.refresh.Activated:Connect(function() self:run(function(epoch) self:fetch(epoch) end) end)
+ self:buildPicker()
  return self
 end
 function Library:current(epoch) return self.frame.Visible and self.epoch==epoch end
@@ -45,21 +47,179 @@ function Library:run(fn)
  if self.busy or not self.frame.Visible then return end
  self:cancelDelete()
  self.busy=true;local epoch=self.epoch
- self.status.Text="Working…"
+ local status=if self.picker.Visible then self.pickerStatus else self.status
+ status.Text="Working…"
  task.spawn(function()
   local ok,err=pcall(fn,epoch)
   if not self:current(epoch) then return end
   self.busy=false
   if not ok then
    local message=tostring(err)
-   self.status.Text=if message:match("^%[[a-z_]+%]") then message else message:gsub("^.-:%d+:%s*","")
-   if self.onStatus then self.onStatus(self.status.Text) end
+   status.Text=if message:match("^%[[a-z_]+%]") then message else message:gsub("^.-:%d+:%s*","")
+   if self.onStatus then self.onStatus(status.Text) end
   end
  end)
 end
-function Library:fetch(epoch)
- local result=self:call("List")
+function Library:buildPicker()
+ self.legacy=self.frame:GetChildren()
+ local picker=Skin.inset(self.frame,"OpenWorldPicker")
+ picker.Size=UDim2.fromScale(1,1);picker.Visible=false
+ self.picker=picker
+ local header=Skin.header(picker,"OPEN WORLD  /  MY WORLDS")
+ header.Position=UDim2.fromOffset(10,8);header.Size=UDim2.new(1,-20,0,28)
+ self.search=make("TextBox",picker,{Name="SearchWorlds",Text="",PlaceholderText="Search by name or world ID",ClearTextOnFocus=false,
+  Position=UDim2.fromOffset(12,45),Size=UDim2.new(1,-116,0,30),Font=Skin.font})
+ self.pickerStatus=make("TextLabel",picker,{Name="PickerStatus",Text="",Position=UDim2.new(0,12,1,-85),
+  Size=UDim2.new(1,-24,0,38),BackgroundTransparency=1,TextColor3=Skin.ink,TextWrapped=true,TextSize=12,
+  TextXAlignment=Enum.TextXAlignment.Left,Font=Skin.font})
+ local style={on=function(_,signal,callback) signal:Connect(callback) end}
+ self.pickerStyle=style
+ Skin.field(style,self.search)
+ local refresh=button(picker,"Refresh",0,45,88);refresh.Position=UDim2.new(1,-96,0,44)
+ local columns=make("Frame",picker,{BackgroundTransparency=1,Position=UDim2.fromOffset(12,83),Size=UDim2.new(1,-24,0,26)})
+ local function column(caption,x,width,key)
+  local control=button(columns,caption,0,0,0)
+  control.Position=UDim2.new(x,1,0,0);control.Size=UDim2.new(width,-2,1,0)
+  Skin.button(style,control)
+  control.Activated:Connect(function()
+   self.ascending=if self.sortKey==key then not self.ascending else true
+   self.sortKey=key
+   self:renderPicker()
+  end)
+ end
+ column("World name",0,.48,"name");column("World ID",.48,.34,"id");column("Revision",.82,.18,"revision")
+ self.pickerList=make("ScrollingFrame",picker,{Name="WorldResults",Position=UDim2.fromOffset(12,112),Size=UDim2.new(1,-24,1,-202),
+  BackgroundColor3=Skin.recess,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
+  ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4})
+ make("UIListLayout",self.pickerList,{SortOrder=Enum.SortOrder.LayoutOrder})
+ local cancel=button(picker,"Cancel",0,0,72);cancel.Position=UDim2.new(1,-84,1,-40)
+ self.pickerOpen=button(picker,"Open",0,0,72);self.pickerOpen.Position=UDim2.new(1,-164,1,-40)
+ self.pickerDelete=button(picker,"Delete",12,0,112);self.pickerDelete.Position=UDim2.new(0,12,1,-40)
+ for _,control in {refresh,cancel,self.pickerOpen,self.pickerDelete} do Skin.button(style,control) end
+ self.pickerOpen.Activated:Connect(function() self:openSelected() end)
+ cancel.Activated:Connect(function() self:hide() end)
+ refresh.Activated:Connect(function() self:run(function(epoch) self:fetch(epoch) end) end)
+ self.search:GetPropertyChangedSignal("Text"):Connect(function() if picker.Visible then self:renderPicker() end end)
+ self.search.FocusLost:Connect(function(enter) if enter and picker.Visible then self:openSelected() end end)
+ self.pickerDelete.Activated:Connect(function()
+  local world=self.selectedWorld
+  if not world or self.busy then return end
+  if self.confirmDelete~=self.pickerDelete then
+   self.confirmDelete=self.pickerDelete;self.pickerDelete.Text="Confirm Delete"
+   self.pickerStatus.Text="Delete the saved world “"..world.name.."”? Select Confirm Delete to continue."
+   return
+  end
+  self:run(function(epoch)
+   self:call("Delete",{id=world.id,revision=self.revisions[world.id] or world.revision})
+   if not self:current(epoch) then return end
+   self.revisions[world.id]=nil;self.saved[world.id]=nil
+   self.selectedWorld=nil
+   self:fetch(epoch)
+  end)
+ end)
+end
+function Library:selectWorld(world)
+ if self.selectedWorld~=world then self:cancelDelete() end
+ self.selectedWorld=world
+ for item,row in pairs(self.pickerRows or {}) do
+  row.BackgroundColor3=if item==world then Skin.active else Skin.recess
+ end
+ self.pickerOpen.Interactable=world~=nil
+ self.pickerDelete.Interactable=world~=nil
+ Skin.refresh(self.pickerOpen);Skin.refresh(self.pickerDelete)
+end
+function Library:renderPicker()
+ for _,row in self.pickerList:GetChildren() do if row:IsA("GuiObject") then row:Destroy() end end
+ self.pickerRows={}
+ self.lastClick=nil
+ local query=self.search.Text:lower()
+ local worlds={}
+ for _,world in ipairs(self.worlds or {}) do
+  if world.name:lower():find(query,1,true) or world.id:lower():find(query,1,true) then table.insert(worlds,world) end
+ end
+ local key=self.sortKey or "name"
+ table.sort(worlds,function(a,b)
+  local x,y=a[key],b[key]
+  if type(x)=="string" then x,y=x:lower(),y:lower() end
+  if x==y then return a.id<b.id end
+  if self.ascending==false then return x>y end
+  return x<y
+ end)
+ local selected
+ local id=self.selectedWorld and self.selectedWorld.id
+ for index,world in ipairs(worlds) do
+  local row=button(self.pickerList,"",0,0,0)
+  row.Name="SavedWorldRow";row.Size=UDim2.new(1,-5,0,30);row.LayoutOrder=index
+  self.pickerRows[world]=row
+  if world.id==id then selected=world end
+  for _,field in {{world.name,0,.48},{world.id,.48,.34},{tostring(world.revision),.82,.18}} do
+   make("TextLabel",row,{Text=field[1],Position=UDim2.new(field[2],5,0,0),Size=UDim2.new(field[3],-10,1,0),
+    BackgroundTransparency=1,TextColor3=Skin.ink,Font=Skin.font,TextSize=13,
+    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+  end
+  row.Activated:Connect(function()
+   if self.busy then return end
+   local now=os.clock()
+   local double=self.selectedWorld==world and self.lastClick and now-self.lastClick<=.35
+   self:selectWorld(world)
+   self.lastClick=now
+   if double then self:openSelected() end
+  end)
+ end
+ self:selectWorld(selected)
+ if not self.busy then
+  local prompt=if #worlds==0 then (if query=="" then "No saved worlds." else "No worlds match your search.")
+   else string.format("%d saved worlds shown. Opening replaces the current draft.",#worlds)
+  self.pickerStatus.Text=(self.pickerStorage or "")..prompt
+ end
+end
+function Library:loadWorld(world,epoch)
+ local saved=self:call("Load",world.id)
  if not self:current(epoch) then return end
+ self.document=self.onLoad(saved.document)
+ self.revisions[world.id]=saved.revision
+ self.saved[world.id]=State.copy(self.document)
+ self.copyMode=false
+ self.name.Text=saved.document.name;self.id.Text=saved.document.id
+end
+function Library:openSelected()
+ local world=self.selectedWorld
+ if not world then return end
+ self:run(function(epoch)
+  self:loadWorld(world,epoch)
+  if self:current(epoch) then self:hide() end
+ end)
+end
+function Library:fetch(epoch, retryBusy)
+ local result
+ if retryBusy then
+  -- A recent save or list can still occupy the per-player world service.
+  for attempt=1,3 do
+   local response=self.request and self.request("List")
+   if not self:current(epoch) then return end
+   if response and response.ok then result=response;break end
+   local message=response and response.message or "Saved worlds are unavailable."
+   if message~="Please wait a moment and try again." or attempt==3 then error(message,0) end
+   self.pickerStatus.Text="Waiting for the world service…"
+   task.wait(1)
+   if not self:current(epoch) then return end
+  end
+ else
+  result=self:call("List")
+ end
+ if not self:current(epoch) then return end
+ if self.picker.Visible then
+  local listed={}
+  for _,world in ipairs(result.worlds) do listed[world.id]=world.revision end
+  for id,revision in pairs(self.revisions) do
+   if listed[id]~=revision then self.revisions[id]=nil;self.saved[id]=nil end
+  end
+  self.pickerStorage=if result.teamTest then "TEAM TEST • Your Studio saves. " elseif result.temporary then "STUDIO SESSION ONLY • " else ""
+  self.worlds=result.worlds
+  self.busy=false
+  self:renderPicker()
+  return
+ end
  for _,node in self.list:GetChildren() do if node:IsA("GuiObject") then node:Destroy() end end
  local listed={}
  for index,world in result.worlds do
@@ -72,14 +232,8 @@ function Library:fetch(epoch)
   delete.BackgroundColor3=Color3.fromRGB(110,48,48)
   open.Activated:Connect(function()
    self:run(function(token)
-    local saved=self:call("Load",world.id)
-    if not self:current(token) then return end
-    self.revisions[world.id]=saved.revision
-    self.document=self.onLoad(saved.document)
-    self.saved[world.id]=State.copy(self.document)
-    self.copyMode=false
-    self.name.Text=saved.document.name;self.id.Text=saved.document.id
-    self.status.Text="Opened revision "..saved.revision..". Return to editing, or Save & Play."
+    self:loadWorld(world,token)
+    if self:current(token) then self.status.Text="Opened revision "..self.revisions[world.id]..". Return to editing, or Save & Play." end
    end)
   end)
   delete.Activated:Connect(function()
@@ -114,6 +268,19 @@ function Library:open(document,mode)
  self.epoch+=1;self.busy=false;self.document=document
  self.name.Text=document.name;self.id.Text=if mode=="copy" then "" else document.id;self.frame.Visible=true
  self.copyMode=mode=="copy"
+ self.picker.Visible=mode=="open"
+ for _,control in ipairs(self.legacy) do if control:IsA("GuiObject") then control.Visible=mode~="open" end end
+ if self.picker.Visible then
+  self.busy=true
+  self.selectedWorld=nil;self.worlds=nil;self.pickerStorage=nil;self.search.Text=""
+  self:renderPicker()
+  self.busy=false
+  self:run(function(epoch)
+   self.pickerStatus.Text="Loading saved worlds…"
+   self:fetch(epoch,true)
+  end)
+  return
+ end
  if mode=="playground" then
   self:run(function(epoch)
    local saved=self:call("Playground")
@@ -160,6 +327,6 @@ function Library:saveWorld(play)
   end
  end)
 end
-function Library:hide() self:cancelDelete();self.frame.Visible=false;self.epoch+=1;self.busy=false end
-function Library:destroy() self:hide();self.frame:Destroy() end
+function Library:hide() self:cancelDelete();if self.picker.Visible then self.search:ReleaseFocus() end;self.picker.Visible=false;self.frame.Visible=false;self.epoch+=1;self.busy=false end
+function Library:destroy() self:hide();Skin.release(self.pickerStyle);self.frame:Destroy() end
 return Library

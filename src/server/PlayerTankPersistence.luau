@@ -169,6 +169,31 @@ function Persistence:saveAppearance(session, value)
 	end)
 end
 
+local function equal(a, b)
+	if type(a) ~= type(b) then return false end
+	if type(a) ~= "table" then return a == b end
+	for key, child in pairs(a) do if not equal(child, b[key]) then return false end end
+	for key in pairs(b) do if a[key] == nil then return false end end
+	return true
+end
+
+function Persistence:saveOwnedConfiguration(session, tankId, bus, paint)
+	if not session or session.stale then return nil, "reload_required" end
+	if session.saving then return nil, "busy" end
+	if not (session.record.tanks and session.record.tanks[tankId]) then return nil, "invalid_tank" end
+	return commit(self, session, "owned_configuration", {tankId = tankId, bus = bus, paint = paint}, equal, function(record, value)
+		local tanks = table.clone(record.tanks)
+		local tank = table.clone(tanks[value.tankId])
+		tank.configuration = table.clone(tank.configuration)
+		tank.configuration.bus = value.bus
+		tank.appearance = table.clone(tank.appearance or {})
+		tank.appearance.colorOverrides = value.paint
+		tank.revision += 1
+		tanks[value.tankId] = tank
+		record.tanks = tanks
+	end)
+end
+
 -- The bay must authorize the operator and source before calling this server-only grant.
 -- Every installed slot is issued a distinct physical instance, even for identical sensors.
 function Persistence:grantStarter(session, kind, weapon, draft, details)
@@ -198,13 +223,7 @@ function Persistence:grantStarter(session, kind, weapon, draft, details)
 	else source = nil end
 	local value = {kind = kind, name = name, installed = vehicle.Installed, bus = Hardware.categoryDraft(bus),
 		source = source, paint = paint}
-	local function equal(a, b)
-		if type(a) ~= type(b) then return false end
-		if type(a) ~= "table" then return a == b end
-		for key, child in pairs(a) do if not equal(child, b[key]) then return false end end
-		for key in pairs(b) do if a[key] == nil then return false end end
-		return true
-	end
+
 	return commit(self, session, "starter", value, equal, function(record, starter, id)
 		assert(not record.starterAssignment, "Starter assignment already consumed")
 		local tankId = "tank-" .. id

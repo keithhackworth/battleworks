@@ -13,6 +13,21 @@ local function copy(v)
  local out={}; for k,item in v do out[k]=copy(item) end; return out
 end
 C.copy=copy
+-- Remote payload dictionaries require string keys; simulation uses numeric angles.
+function C.encodeAssembly(assembly)
+ if not assembly.Sensors then return assembly end
+ local encoded=table.clone(assembly)
+ encoded.Sensors={}
+ for angle,id in assembly.Sensors do encoded.Sensors[tostring(angle)]=id end
+ return encoded
+end
+function C.decodeAssembly(assembly)
+ if not assembly.Sensors then return assembly end
+ local decoded=table.clone(assembly)
+ decoded.Sensors={}
+ for angle,id in assembly.Sensors do decoded.Sensors[assert(tonumber(angle),"Invalid sensor mounting angle")]=id end
+ return decoded
+end
 local function freeze(v)
  if type(v)=="table" and not table.isfrozen(v) then for _,item in v do freeze(item) end; table.freeze(v) end
  return v

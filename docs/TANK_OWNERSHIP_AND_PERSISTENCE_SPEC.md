@@ -83,7 +83,7 @@ Suggested copy:
 > **YOUR FIRST TANK**  
 > Listen up, Recruit! You are authorized one starter tank. Test your equipment and choose carefully. This is a one-time assignment. Once accepted, your drivetrain and weapon can only be changed through upgrades.
 
-Show a confirmation with the actual selected drivetrain and weapon and the one-time restriction. Allow cancellation without side effects. On confirmation, validate eligibility, current operator, valid blue bay, source tank eligibility, equipment and bus configuration. Atomically create the owned tank and consume the starter entitlement. Preserve the selected valid configuration and program subject to the source eligibility rules below. After confirmation, return the Recruit to Training Grounds on foot. Restore the original configuration of the same public tank through the shared vacate path so it is immediately available again. A failed or unconfirmed grant leaves the Recruit in control.
+Show a confirmation with the actual selected drivetrain and weapon and the one-time restriction. Allow cancellation without side effects. On confirmation, validate eligibility, current operator, valid blue bay, source tank eligibility, equipment and bus configuration. Atomically create the owned tank and consume the starter entitlement. Preserve the selected valid configuration and program subject to the source eligibility rules below. After confirmation, seat the Recruit in a separate runtime instance of the new owned tank. Restore the original configuration of the same public tank through the shared vacate path so it is immediately available again. A failed or unconfirmed grant leaves the Recruit in control.
 
 Success message: **ASSIGNMENT CONFIRMED** — Congratulations, Recruit! Your first tank has been assigned to you and added to your Motor Pool. Report to the Motor Pool for your next orders.
 
@@ -101,7 +101,7 @@ Proposed eligibility pending explicit approval: original starter tank, no equipm
 
 ## 5. Training Grounds lifecycle
 
-After assignment, every entry to Training Grounds presents a tank selection screen from the player's Motor Pool. Preselect the sole tank when only one exists; the player confirms deployment. Spawn the player already seated in the selected owned tank with its validated configuration.
+After assignment, a player with exactly one owned tank enters Training Grounds seated in that tank automatically. Players with multiple tanks select one in the Training Grounds picker before deployment. Spawn the player seated in the selected owned tank with its validated configuration. Stepping out leaves the owned tank and its saved paint in the world. The public source tank retains its own independent vacate and reset behavior.
 
 Players may exit their own tank, enter other available training or owned tanks, and return to their own tank when it is unoccupied. Owned tanks remain in the world when exited. Use tank colors to help players recognize their vehicles; an additional ownership indicator is optional and not a requirement.
 

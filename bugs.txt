@@ -1,0 +1,21 @@
+fixed 1. When I exit my custom colored tank, it doesn't preserve its color when I run around.  When I jump back in, my colors return.
+
+fixed 2. When I accept my tank assignment, I get kicked out of it, and my tank is gone.
+
+fixed 3. When I revisit the training grounds after claiming a tank, I don't start wtih my tank.  I should start inside my own tank.
+
+fixed 4. If I own a tank and go to the configuration page, it says "Loading tank" and it never loads
+
+fixed 5. I tried to save a saved tank, and it failed with a nil error.
+
+6. Edit a world.  Go back to the training grounds - it plays the world I was editing, not the training grounds
+
+7. A moving platform - as a running character, I have to run wiht the platform.  I don't "ride" it like you would expect.
+
+8. In the training grounds, if I own my own tank, the auto/manual button is gone.  I should still be able to run my tank in autonomous mode.
+
+9. My tank name should appear above my tank if it's my tank, not the default rattler/boomer.
+
+10. When I jump into another tank that's not mine, the colors swap. The colors are for my tanks only.
+
+11. When I have my own tank and try a different tank and go to the configuration, let's hide the color pickers.

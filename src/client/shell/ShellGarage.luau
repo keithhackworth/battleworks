@@ -226,7 +226,10 @@ function Screen.new(context)
   requesting=false
   if result.ok then
    actual=nil
-   if result.kind then choice.kind=result.kind;choice.weapon=result.weapon;choice.assembly=result.assembly end
+   if result.kind then
+    choice.kind=result.kind;choice.weapon=result.weapon
+    choice.assembly=result.assembly and Components.decodeAssembly(result.assembly)
+   end
    choice.draft=result.draft;draft=Hardware.categoryDraft(result.draft)
    if inWorld then
     paintDraft=result.paint;choice.paint=paintDraft;paintEdited=false
@@ -234,7 +237,7 @@ function Screen.new(context)
    end
    refresh()
   end
-  status.Text=if not result.ok then result.message elseif result.paintSaved then "Applied to this tank. Your default colors are saved." elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
+  status.Text=if not result.ok then result.message elseif result.ownedSaved then "Saved to your owned tank." elseif result.paintSaved then "Applied to this tank. Your default colors are saved." elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
  end,true)
  local assignment,assignmentName,confirmAssignment,cancelAssignment,assignmentSummary
  local confirming=false
@@ -306,7 +309,7 @@ function Screen.new(context)
   local config=actual or assert(Hardware.fromCategories(draft,profile,choice.tier))
   picker.Text=if inWorld then "CONFIGURATION BAY" else choice.kind.." / "..profile.Weapon.WeaponType.."  ›"
   if mobility then
-   mobility.Visible=true;weapon.Visible=true
+   mobility.Visible=not choice.owned;weapon.Visible=not choice.owned
    mobility.Text="Drivetrain  ·  "..(if selectedKind=="Boomer" then "Tracks" else "Wheels").."  ›"
    weapon.Text="Weapon  ·  "..profile.Weapon.WeaponType.."  ›"
   end
@@ -367,6 +370,9 @@ function Screen.new(context)
   if version~=revision then return end
   requesting=false
   if result.ok and #result.choices>0 then
+   for _,choice in result.choices do
+    if choice.assembly then choice.assembly=Components.decodeAssembly(choice.assembly) end
+   end
    choices=result.choices;index=math.min(index,#choices)
    select(choices[index])
    status.Text=result.message or ""

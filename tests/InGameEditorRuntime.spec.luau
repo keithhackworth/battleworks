@@ -478,15 +478,41 @@ controller.library.request=function(action,payload)
  error("Unexpected world action")
 end
 controller.view.openWorld.Activated:Fire()
-check(controller.library.frame.Visible and controller.library.status.Text:find("STUDIO",1,true),"world library opens with explicit temporary-save labeling")
+check(controller.library.picker.Visible and controller.library.pickerStatus.Text:find("STUDIO",1,true),"world picker identifies temporary Studio saves")
+controller.library:hide()
+controller.library:open(controller.state.document,"copy")
 controller.library.id.Text="my_oaks";controller.library.name.Text="My oaks"
 controller.library.save.Activated:Fire()
 check(savedEntry and savedEntry.document.objects[1].asset=="Trees/Oak" and controller.state.document.id=="my_oaks","save UI sends actual document with hierarchical paths and updates metadata only after success")
-controller.library.refresh.Activated:Fire()
+local originalRequest=controller.library.request
+local attemptedList=0
+controller.library.request=function(action,payload)
+ if action=="List" then
+  attemptedList+=1
+  if attemptedList==1 then return {ok=false,message="Please wait a moment and try again."} end
+ end
+ return originalRequest(action,payload)
+end
+local previousWait=task.wait
+task.wait=function() end
+controller.view.openWorld.Activated:Fire()
+task.wait=previousWait
+controller.library.request=originalRequest
+local picker=controller.library
+check(attemptedList==2 and #picker.worlds==1,"Open World automatically retries a busy service and shows saved worlds")
+picker.search.Text="no match";picker.search:GetPropertyChangedSignal("Text"):Fire()
+check(not picker.pickerOpen.Interactable and picker.pickerStatus.Text:find("No worlds match",1,true),"search filters the picker and disables Open with no match")
+picker.search.Text="oaks";picker.search:GetPropertyChangedSignal("Text"):Fire()
 local row
-for _,node in controller.library.list:GetChildren()do if node:IsA("Frame")then row=node:GetChildren()[1] end end
-controller.state.document.objects={};row.Activated:Fire()
-check(#controller.state.document.objects==countBefore and controller.library.document==controller.state.document,"open UI restores a saved world and replaces its history/state")
+for _,node in picker.pickerList:GetChildren() do if node.Name=="SavedWorldRow" then row=node end end
+controller.state.document.objects={}
+local beforeSelect=#calls
+row.Activated:Fire()
+check(#calls==beforeSelect and picker.pickerOpen.Interactable,"single click selects without loading a world")
+picker.pickerOpen.Activated:Fire()
+check(#controller.state.document.objects==countBefore and picker.document==controller.state.document and not picker.frame.Visible,
+ "Open restores the saved world and closes the picker")
+controller.library:open(controller.state.document)
 local beforeBlocked=#calls
 controller.library.play.Activated:Fire()
 check(joinCount==0 and #calls==beforeBlocked and controller.library.frame.Visible,"incomplete world is blocked before saving or requesting Play")

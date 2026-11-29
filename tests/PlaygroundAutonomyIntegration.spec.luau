@@ -278,7 +278,9 @@ assignment.source='print("Merlin ready")'
 local hitbox=manual.hitbox
 local originalKind,originalWeapon=manual.slot.kind,manual.slot.assembly.Weapon
 local accepted=garage.OnServerInvoke(first,"AcceptAssignmentZone",b,assignment,assignmentEpoch)
-check(accepted.ok and accepted.assigned and controls[101].mode=="OnFoot" and not royale.members[101].tank,"confirmed assignment releases the recruit to Training Grounds on foot")
+local ownedRuntime=royale.members[101].tank
+check(accepted.ok and accepted.assigned and controls[101].mode=="Tank" and ownedRuntime and ownedRuntime~=manual
+ and ownedRuntime.ownedTankId,"confirmed assignment transfers the recruit to their separate owned tank")
 check(manual.hitbox==hitbox and manual.slot.tank==manual and manual.kind==originalKind
  and manual.state.weaponId==originalWeapon and not manual.state.paint and not manual.occupantBWSource,"same public tank resets to its original configuration")
 local stored=profileMemory:read("player:101")
@@ -290,6 +292,43 @@ local roster=garage.OnServerInvoke(first,"ReadMotorPool")
 check(roster.ok and roster.tanks[1].id==ownedId,"assigned tank appears in Motor Pool")
 check(garage.OnServerInvoke(first,"RenameTank",ownedId,"Merlin II").ok
  and profileMemory:read("player:101").tanks[ownedId].name=="Merlin II","Motor Pool renames the same permanent tank")
+royale:release(royale.members[101],"Exited owned tank.")
+check(ownedRuntime.state.paint.trim=="FFBD59" and ownedRuntime.prompt.Enabled and not ownedRuntime.occupant,
+ "stepping out preserves the paint and leaves the owned tank available")
+advance(4)
+wall+=1;enter(first,ownedRuntime.id,2)
+check(royale.members[101].tank==ownedRuntime,"owner can re-enter the same parked tank")
+royale:menu(royale.members[101])
+wall+=1;enterPlayground(first);advance(4)
+local redeployed=royale.members[101].tank
+check(redeployed and redeployed.ownedTankId==ownedId and redeployed.state.paint.trim=="FFBD59",
+ "revisiting Training Grounds starts seated in the sole owned tank")
+redeployed.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+require("VehicleMotion").setVelocity(redeployed.state,Vector3.zero)
+advance(4)
+local ownedBay=garage.OnServerInvoke(first,"ReadZone",redeployed.id,nil,controls[101].epoch)
+local choice=ownedBay.ok and ownedBay.choices[1]
+check(choice and choice.owned and not choice.canAcceptAssignment and choice.paint.trim=="FFBD59",
+ "the owned tank configuration bay loads its saved paint and hides starter assignment")
+local mounts=choice.assembly.Sensors
+check(next(mounts)~=nil,"owned bay includes mounted sensors")
+for angle in mounts do check(type(angle)=="string","sensor mount keys survive Roblox remote serialization") end
+local resolved=Components.resolve(Components.decodeAssembly(choice.assembly))
+for angle,id in mounts do check(resolved.Installed["sensor"..angle]==id,"client resolves each mounted sensor at its original angle") end
+local palette={primary="A8393D",secondary="394D2F",trim="D8C8A2"}
+local colorDraft=table.clone(choice.draft)
+colorDraft.paint=palette
+local Persistence=require("PlayerTankPersistence")
+local saveOwnedConfiguration=Persistence.saveOwnedConfiguration
+Persistence.saveOwnedConfiguration=function() error("injected owned save failure") end
+local failed=garage.OnServerInvoke(first,"SaveZone",redeployed.id,colorDraft,controls[101].epoch)
+Persistence.saveOwnedConfiguration=saveOwnedConfiguration
+check(not failed.ok and redeployed.state.paint.trim=="FFBD59","failed owned save leaves live paint unchanged")
+local applied=garage.OnServerInvoke(first,"SaveZone",redeployed.id,colorDraft,controls[101].epoch)
+local recolored=profileMemory:read("player:101")
+check(applied.ok and applied.ownedSaved and redeployed.state.paint.trim==palette.trim
+ and recolored.tanks[ownedId].appearance.colorOverrides.trim==palette.trim
+ and recolored.appearanceDefaults.trim=="FFBD59","retry applies and persists only the owned tank's colors")
 os.clock=oldClock
 print("Playground fifteen-personality integration passed: "..count.." assertions")
 end

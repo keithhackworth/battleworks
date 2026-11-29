@@ -168,14 +168,20 @@ function R:release(member,reason,kill,silent,eject)
  clearControl(tank,reason)
  tank.course=nil;tank.state.course=nil
  tank.occupantBWSource=nil
- tank.bwSource=tank.personality and tank.personality.source or nil
- if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
- if tank.personality then self.options.autonomy.hardware(tank)
+ if tank.ownedTankId then
+  tank.hardware=Hardware.copy(tank.ownedHardware)
+  BW.applyHardware(tank)
+  tank.bwSource=tank.ownedSource
  else
-  Components.withComputer(tank.state,"Bunny");tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)
+  tank.bwSource=tank.personality and tank.personality.source or nil
+  if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
+  if tank.personality then self.options.autonomy.hardware(tank)
+  else
+   Components.withComputer(tank.state,"Bunny");tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)
+  end
  end
  member.tank=nil;tank.occupant=nil;tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=nil
- tank.state.paint=nil
+ tank.state.paint=if tank.ownedTankId then tank.ownedPaint else nil
  tank.hitbox:SetAttribute("OccupantUserId",nil)
  if tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
  member.revision+=1;self.options.select(member.player,nil,member)
@@ -184,6 +190,7 @@ function R:release(member,reason,kill,silent,eject)
   tank.state.controlMode="Parked"
  elseif tank.personality and tank.state.health>0 and not tank.state.publicRetired then self:startAutonomy(tank)
  else tank.state.controlMode=nil end
+ if self.options.onVacated then self.options.onVacated(tank) end
  if not silent then self:notify(member,reason)end;return true
 end
 function R:park(member)
@@ -219,6 +226,11 @@ function R:join(member,experiment)
   self.scoreRevision+=1
   self.options.admit(member.player,member)
   self.options.characters:restore(member.player,nil,false)
+  if self.options.joinOwned then
+   local tank,message=self.options.joinOwned(member,experiment)
+   if tank then self:seatReplacement(member,tank,message);return true end
+   if message then self:notify(member,message);return true end
+  end
  end
  self:notify(member)
  return true
@@ -283,11 +295,13 @@ function R:tryRespawn(member)
 end
 function R:seatReplacement(member,tank,message)
  self.options.characters:seat(member.player,tank.state.position)
+ if tank.prompt then tank.prompt.Enabled=false end
  member.tank=tank;tank.occupant=member.player.UserId
  local slot=tank.slot
  slot.epoch+=1;slot.generation=tank.state.generation
  tank.state.public=true;tank.state.controlEpoch=slot.epoch;tank.state.occupantUserId=tank.occupant
  tank.state.controlMode="Manual"
+ if tank.ownedTankId then tank.state.paint=tank.ownedPaint; tank.bwSource=tank.ownedSource end
  tank.state.personalityName=tank.personality and tank.personality.name
  tank.state.personalityId=tank.personality and tank.personality.id
  tank.state.personalityHash=tank.personality and tank.personality.hash
@@ -332,6 +346,21 @@ function R:step(autonomyPaused)
   end
  end
  for _,member in self.members do if member.respawnTank then self:tryRespawn(member)end end
+ for _,tank in pairs(self.options.tanks) do
+  if tank.ownedTankId and tank.retireAt and now>=tank.retireAt then
+   local owner=self.members[tank.owner]
+   if owner and owner.inBattle and self.options.respawn(tank,owner.player) then
+    tank.retireAt=nil
+    tank.state.paint=tank.ownedPaint
+    tank.state.public=true
+    tank.slot.epoch+=1;tank.slot.generation=tank.state.generation
+    tank.state.controlEpoch=tank.slot.epoch
+    self:attachPrompt(tank)
+   elseif not owner or not owner.inBattle then
+    self.options.onVacated(tank)
+   end
+  end
+ end
  for _,slot in self.slots do
   local tank=slot.tank
   if tank and tank.state.controlMode=="Parked" and tank.state.health>0 and not autonomyPaused and not self.options.autoBlocked(tank) then

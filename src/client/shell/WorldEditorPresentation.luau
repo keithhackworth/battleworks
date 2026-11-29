@@ -406,6 +406,7 @@ function Presentation.install(view, context, ui)
 		return leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
 	end
 	function view:dismissPresentation()
+		if self.library and self.library.picker.Visible then self.library:hide();return true end
 		if leaveShield.Visible then exitAction = nil; leaveShield.Visible = false; return true end
 		if materialPicker.Visible then materialPicker.Visible = false; return true end
 		if settingsShield.Visible then settingsShield.Visible = false; return true end
