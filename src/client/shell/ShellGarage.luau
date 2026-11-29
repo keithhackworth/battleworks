@@ -210,6 +210,8 @@ function Screen.new(context)
   local payload=table.clone(draft)
   if inWorld then
    payload.kind=selectedKind;payload.weapon=selectedWeapon
+  end
+  if inWorld and choice.canEditPaint then
    local entered={}
    for role,field in paintFields do
     entered[role]=field.Text
@@ -288,7 +290,7 @@ function Screen.new(context)
  if inWorld then view:button("CloseConfiguration","Close",context.home) else view:back() end
  refresh=function()
   local choice=choices[index]
-  if paintCard then paintCard.Visible=choice~=nil and draft~=nil end
+  if paintCard then paintCard.Visible=choice~=nil and draft~=nil and choice.canEditPaint==true end
   if assignment then
    local eligible=choice~=nil and choice.canAcceptAssignment==true
    assignment.Visible=eligible and not confirming

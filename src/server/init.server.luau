@@ -101,6 +101,10 @@ end
 network:SetAttribute("BuildRevision",RoyaleConfig.Revision)
 local sessions = {}
 local tankProfiles=if isRoyale and not isLab then require(script.PlayerTankPersistence).roblox(studio) else nil
+local function canPreviewTrainingPaint(session)
+ local record=session and session.appearance and session.appearance.record
+ return record~=nil and not record.starterAssignment and not next(record.tanks or {})
+end
 local function publishAssignedTank(player,profile)
  local assignment=profile.record.starterAssignment
  local tank=assignment and profile.record.tanks and profile.record.tanks[assignment.tankId]
@@ -150,7 +154,9 @@ local function loadAppearance(player,session)
  session.paint=profile.record.appearanceDefaults
  local member=royale and royale.members[player.UserId]
  local tank=member and member.tank
- if tank and not tank.ownedTankId and tank.occupant==player.UserId then tank.state.paint=session.paint end
+ if tank and not tank.ownedTankId and tank.occupant==player.UserId then
+  tank.state.paint=if canPreviewTrainingPaint(session) then session.paint else nil
+ end
 end
 local playerWorlds
 local bwOutput=remote("BWOutput")
@@ -537,7 +543,7 @@ local function resetOccupiedTank(tank,player)
  tank.characterUserId=nil
  if reset then
   removeOwnedShells(tank.id)
-  if tank.ownedTankId then tank.state.ownedTankId=tank.ownedTankId end
+  if tank.ownedTankId then tank.state.ownedTankId=tank.ownedTankId;tank.state.tankName=tank.tankName end
   if checkpoint then course:begin(tank,simulationTime);syncConfigurationZone(tank) end
  end
  return reset
@@ -686,6 +692,7 @@ deployOwned=function(member,selectedId)
  tank.ownedSource=program and program.source
  tank.ownedProgram=parsed
  tank.state.paint=tank.ownedPaint;tank.state.ownedTankId=id
+ tank.tankName=saved.name;tank.state.tankName=tank.tankName
  tank.slot={id=runtimeId,index=0,epoch=0,generation=session.generation,tank=tank}
  tank.state.generation=session.generation
  session.generation+=1
@@ -777,7 +784,14 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    if sessions[player.UserId]~=session or session.appearance~=profile then return {ok=false,message="Reopen Motor Pool."} end
    local saved=tankProfiles:renameTank(profile,key,name)
    if not saved then return {ok=false,message="The rename could not be confirmed. Reopen Motor Pool and retry."} end
-   if sessions[player.UserId]==session then publishAssignedTank(player,profile) end
+   if sessions[player.UserId]==session then
+    publishAssignedTank(player,profile)
+    local runtime=tanks[ownedRuntimeId(player.UserId,key)]
+    if runtime then
+     runtime.tankName=saved.tanks[key].name
+     runtime.state.tankName=runtime.tankName
+    end
+   end
   end
   local roster={}
   for id, tank in pairs(profile.record.tanks or {}) do
@@ -800,8 +814,9 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    if sessions[player.UserId]~=session or royale:controlled(player,key,epoch)~=tank or not zoneAt(tank.state.position) then
     return {ok=false,message="Reopen the configuration bay."}
    end
+   local canEditPaint=if tank.ownedTankId then tank.owner==player.UserId else canPreviewTrainingPaint(session)
    return {ok=true,choices={{id=key,kind=tank.kind,weapon=weapon,tier=tier,assembly=Components.encodeAssembly(tank.assembly),allowRetaliatorMesh=false,
-    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware),paint=if tank.ownedTankId then tank.ownedPaint else session.paint,
+    current=Hardware.copy(tank.hardware),draft=Hardware.categoryDraft(tank.hardware),paint=tank.state.paint,canEditPaint=canEditPaint,
     owned=tank.ownedTankId~=nil, canAcceptAssignment=tank.public and not tank.ownedTankId and session.appearance~=nil and not session.appearance.stale and not session.appearance.record.starterAssignment}},
     message=if not session.appearance or session.appearance.stale then "Saved colors are unavailable. Reopen the bay to retry loading them." else nil}
   end
@@ -820,8 +835,11 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    end
    vehicle=Components.resolve(assembly)
   end
-  local paint=if tank.ownedTankId then tank.ownedPaint else session.paint
+  local paint=tank.state.paint
   if type(draft)=="table" and draft.paint~=nil then
+   if not tank.ownedTankId and not canPreviewTrainingPaint(session) then
+    return {ok=false,message="You can only change paint on your own tanks."}
+   end
    paint=Paint.normalize(draft.paint)
    if not paint then return {ok=false,message="Enter three six-digit hex colors, such as #79968A."} end
   end
@@ -936,7 +954,7 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   end
   BWController.clearInputs(tank)
   applyGarageConfiguration(player,tank)
-  session.paint=paint;tank.state.paint=paint
+  tank.state.paint=paint
   return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=Components.encodeAssembly(tank.assembly),paint=paint,paintSaved=savedPaint}
  end
  if not session or battles[player.UserId] then return {ok=false,message="Open Garage from Main Menu."} end
@@ -1033,13 +1051,13 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
 	tank.lastBWRun=now
  local ok=BWController.start(tank,source)
  if tank.public and ok then tank.occupantBWSource=source end
- if tank.personality and ok then
+ if ok and royale and royale:canSwitchMode(player,tank) then
   tank.state.controlMode="Auto"
  end
 end)
 bwStop.OnServerEvent:Connect(function(player,requestId,id,epoch)
 	local tank=owned(player,id,epoch)
-	if tank and acceptBWRequest(tank,requestId) then BWController.stop(tank,"Stopped by player.");tank.autonomyActive=false;if tank.personality then tank.state.controlMode="Manual";tank.autoRestartAt=nil end end
+	if tank and acceptBWRequest(tank,requestId) then BWController.stop(tank,"Stopped by player.");tank.autonomyActive=false;if royale and royale:canSwitchMode(player,tank) then tank.state.controlMode="Manual";tank.autoRestartAt=nil end end
 end)
 -- Re-request private source after a lease ACK or reopening the editor. The first
 -- delivery may precede the client's control ACK; no source goes to nonoccupants.
@@ -1218,15 +1236,13 @@ if RunService:IsStudio() then
 		arena:SetAttribute("MapRevision", arena:GetAttribute("MapRevision")+1)
 	end)
 end
--- Player worlds are installed only into an empty battlefield. Published launches
--- use a fresh reserved server; Studio uses this same path without teleporting.
-local function installPlayerWorld(player,document,specs,settings)
- assert(not isLab,"Saved worlds cannot replace an Innovation Lab experiment.")
- assert(sessions[player.UserId] and not next(battles),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
- local candidate,staging=stageWorld(specs,settings)
- mountScenery(staging)
+-- Player worlds are installed only into an empty battlefield. Studio keeps the
+-- normal arena available while a local playtest temporarily takes its place.
+local normalArena
+local function clearPlayerWorld()
  if isRoyale then
-  local legacy=arena:FindFirstChild("PlaygroundTerrain");if legacy then legacy:Destroy() end
+  local terrain=arena:FindFirstChild("PlaygroundTerrain")
+  if terrain then terrain:Destroy() end
   if course then
    for target in course.targets do target:Destroy() end
    course=nil
@@ -1236,15 +1252,18 @@ local function installPlayerWorld(player,document,specs,settings)
    for _,member in royale.members do member.player.RespawnLocation=nil end
    spawn:Destroy();royale.options.nativeSpawn=nil
   end
-  candidate.characterCollision=true
-  for _,record in candidate.records do candidate:sync(record) end
   for _,shell in shells do shell.model:Destroy() end;table.clear(shells)
  end
- for p in targets do p:Destroy() end;table.clear(targets)
+ for target in targets do target:Destroy() end;table.clear(targets)
  local stick=arena:FindFirstChild("CenterStick");if stick then stick:Destroy() end
- worldObjects=candidate;worldSettings=settings;singleModelWorld=true;weather="Normal";editablePlayground=isRoyale
- mapSize=Vector2.new(settings.width,settings.depth)
+end
+local function rebuildPlayerArena(id,name)
  environment=createEnvironment(mapSize);EnvironmentBuilder.build(arena,environment,floor)
+ if worldSettings then
+  floor.Material=Enum.Material[worldSettings.ground.material]
+  floor.Color=Color3.fromRGB(table.unpack(worldSettings.ground.color))
+ end
+ floor.CanCollide=isRoyale and not (worldSettings and worldSettings.terrain)
  if isRoyale and environment.playground then
   require(script.PlaygroundBuilder).build(arena,environment.playground,floor)
   course=if environment.playground.course then require(script.ProvingGrounds).new(environment.playground.course) else nil
@@ -1252,18 +1271,66 @@ local function installPlayerWorld(player,document,specs,settings)
   buildTargets(mapSize)
  end
  scannerScene:invalidate()
- floor.CanCollide=isRoyale and not settings.terrain
  floor.Size=Vector3.new(mapSize.X+10,1,mapSize.Y+10)
- floor.Material=Enum.Material[settings.ground.material];floor.Color=Color3.fromRGB(table.unpack(settings.ground.color))
  walls[1].Size=Vector3.new(mapSize.X+10,6,4);walls[1].Position=Vector3.new(0,3,-mapSize.Y/2-3)
  walls[2].Size=walls[1].Size;walls[2].Position=Vector3.new(0,3,mapSize.Y/2+3)
  walls[3].Size=Vector3.new(4,6,mapSize.Y+10);walls[3].Position=Vector3.new(-mapSize.X/2-3,3,0)
  walls[4].Size=walls[3].Size;walls[4].Position=Vector3.new(mapSize.X/2+3,3,0)
- arena:SetAttribute("Weather",weather);arena:SetAttribute("WorldId",document.id)
- arena:SetAttribute("WorldName",document.name)
+ arena:SetAttribute("Weather",weather);arena:SetAttribute("WorldId",id)
+ arena:SetAttribute("WorldName",name)
  arena:SetAttribute("MapWidth",mapSize.X);arena:SetAttribute("MapDepth",mapSize.Y)
  arena:SetAttribute("MapRevision",arena:GetAttribute("MapRevision")+1)
- if isRoyale then royale:resetPool(#royale.slots,"public:") end
+ if isRoyale then
+  for _,part in arena:FindFirstChild("Environment"):GetChildren() do
+   if part:IsA("BasePart") and (part.Name=="Rock" or part.Name=="FallenLog" or part.Name=="TreeTrunk") then part.CanCollide=true end
+  end
+  royale:resetPool(#royale.slots,"public:")
+ end
+end
+local function installPlayerWorld(player,document,specs,settings,action)
+ assert(not isLab,"Saved worlds cannot replace an Innovation Lab experiment.")
+ assert(sessions[player.UserId] and not next(battles),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
+ local candidate,staging=stageWorld(specs,settings)
+ if isRoyale and action=="Play" and not normalArena then
+  normalArena={objects=worldObjects,settings=worldSettings,singleModel=singleModelWorld,
+   weather=weather,editable=editablePlayground,size=mapSize,id=arena:GetAttribute("WorldId"),name=arena:GetAttribute("WorldName"),
+   scenery=arena:FindFirstChild("WorldScenery"),spawn=royale.options.nativeSpawn}
+  if normalArena.scenery then normalArena.scenery.Parent=nil end
+  if normalArena.spawn then
+   normalArena.spawn.Parent=nil;royale.options.nativeSpawn=nil
+   for _,member in royale.members do member.player.RespawnLocation=nil end
+  end
+ elseif action=="PlaygroundEnter" and normalArena then
+  if normalArena.scenery then normalArena.scenery:Destroy() end
+  if normalArena.spawn then normalArena.spawn:Destroy() end
+  normalArena=nil
+ end
+ mountScenery(staging)
+ clearPlayerWorld()
+ if isRoyale then
+  candidate.characterCollision=true
+  for _,record in candidate.records do candidate:sync(record) end
+ end
+ worldObjects=candidate;worldSettings=settings;singleModelWorld=true;weather="Normal";editablePlayground=isRoyale
+ mapSize=Vector2.new(settings.width,settings.depth)
+ rebuildPlayerArena(document.id,document.name)
+end
+local function restoreTrainingGrounds()
+ if not normalArena then return true end
+ if next(battles) then return false,"A world playtest is active. Return all players to the menu before opening Training Grounds." end
+ local original=normalArena
+ clearPlayerWorld()
+ local testScenery=arena:FindFirstChild("WorldScenery");if testScenery then testScenery:Destroy() end
+ if original.scenery then original.scenery.Parent=arena end
+ if original.spawn then
+  original.spawn.Parent=arena;royale.options.nativeSpawn=original.spawn
+  for _,member in royale.members do member.player.RespawnLocation=original.spawn end
+ end
+ worldObjects=original.objects;worldSettings=original.settings;singleModelWorld=original.singleModel
+ weather=original.weather;editablePlayground=original.editable;mapSize=original.size
+ rebuildPlayerArena(original.id,original.name)
+ normalArena=nil
+ return true
 end
 if editorMetadata then
  local worldRemote=Instance.new("RemoteFunction");worldRemote.Name="PlayerWorlds";worldRemote.Parent=network
@@ -1325,15 +1392,16 @@ if isRoyale then
  royale=require(script.BattleRoyale).new({count=if lab then 0 else settings.count,delay=settings.delay,
   autonomy=if lab then Lab.autonomy elseif bwEnabled and settings.personalities then require(script.PlaygroundAutonomy)else nil,tanks=tanks,characters=Characters,
   startInMenu=not playgroundLaunch,loadout=Lab and Lab.loadout,
-  nativeSpawn=nativeSpawn,
-  beforeJoin=if lab then function(member,id)return lab:start(royale,member,id)end else function(member,id)
+  nativeSpawn=nativeSpawn,ownedAutonomy=bwEnabled,
+  beforeJoin=if lab then function(member,id)return lab:start(royale,member,id)end else function(member,id,destination)
    local session=sessions[member.player.UserId]
    local profile=session and session.appearance
-   if not profile then return id==nil,"Your Motor Pool is unavailable." end
-   local owned=profile.record.tanks or {}
+   if id and not profile then return false,"Your Motor Pool is unavailable." end
+   local owned=profile and profile.record.tanks or {}
    local first=next(owned)
    if id and not owned[id] then return false,"That tank is not in your Motor Pool." end
    if not id and first and next(owned,first) then return false,"Choose a tank before entering Training Grounds." end
+   if destination=="TrainingGrounds" then return restoreTrainingGrounds() end
    return true
   end,
   onMenu=if lab then function(player)lab:clear(royale,player)end else nil,
@@ -1375,7 +1443,8 @@ if isRoyale then
    local battle=battles[player.UserId];battle.tanks={};battle.selected=if tank then tank.id else nil;battle.controlRevision=member.revision
    if tank then
     battle.tanks[tank.id]=tank
-    if not isLab and not tank.ownedTankId then tank.state.paint=sessions[player.UserId] and sessions[player.UserId].paint end
+    local session=sessions[player.UserId]
+    if not isLab and not tank.ownedTankId and canPreviewTrainingPaint(session) then tank.state.paint=session.paint end
     if not tank.ownedTankId and not preserveHardware and not isLab and tank.state.controlMode=="Manual" then applyGarageConfiguration(player,tank) end
    end
   end,

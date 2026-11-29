@@ -89,7 +89,7 @@ function Service:request(player,action,payload)
   if action=="PlaygroundEnter" then
    assert(self.playground,"Saved Playground is unavailable in this mode")
    local active=self.activePlayground
-   if active and active.owner==owner then return {launch=true} end
+   if active and active.owner==owner and active.id=="playground" then return {launch=true} end
    for _,saved in self.store:list(owner) do
     if saved.id=="playground" then entry=self.store:load(owner,saved.id);break end
    end
@@ -103,9 +103,11 @@ function Service:request(player,action,payload)
   require(game.ReplicatedStorage.Shared.WorldSettings).ready(settings)
   assert(self.isPresent(player),"Player left the experience")
   if self.studio then
-   self.install(player,document,specs,settings)
+   self.install(player,document,specs,settings,action)
    if self.testHost then self.testReady=true end
-   if self.playground then self.activePlayground={owner=owner,id=document.id,revision=entry.revision} end
+   if self.playground then
+    self.activePlayground=if action=="PlaygroundEnter" then {owner=owner,id=document.id,revision=entry.revision} else nil
+   end
    return {launch=true}
   end
   self.teleport(player,{battleWorksWorld=true,owner=owner,id=document.id,revision=entry.revision,playground=self.playground==true})

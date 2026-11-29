@@ -24,7 +24,7 @@ remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
  table.insert(requests,{name=action,args={id,epoch,draft}})
  if action=="SaveZone" then return {ok=true,draft=draft,paint=draft.paint} end
  if action=="AcceptAssignmentZone" then return {ok=true,assigned=true,message="Assignment confirmed."} end
- return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=true,
+ return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=true,canEditPaint=true,
   draft={allocations={drivetrain=25,turret=25,weapon=25,scanners=25},tuning={weapon=.5,scanners=.5}}}}}
 end}
 local arena=Instance.new("Folder")
@@ -421,6 +421,11 @@ bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
 check(requests[#requests].name=="RoyaleControl" and requests[#requests].args[1]=="Exit","F exits the tank without an alt-tab after closing the editor")
 remotes.RoyaleControl.OnClientEvent:Fire({revision=122,mode="OnFoot"})
 check(not client.modeSwitch.Visible,"switch hides outside occupancy")
+remotes.RoyaleControl.OnClientEvent:Fire({revision=123,mode="Tank",selected="owned:101:merlin",epoch=1,
+ controlMode="Manual",canSwitchMode=true,tankName="Merlin II"})
+check(client.modeSwitch.Visible and client.modeSwitch.Text:find("Merlin II",1,true),"owned tank exposes its named mode switch without a public personality")
+client.modeSwitch.Activated:Fire()
+check(requests[#requests].args[1]=="Auto" and requests[#requests].args[3]=="owned:101:merlin","owned mode switch requests Auto for the owned tank")
 Players.PlayerRemoving:Fire(player)
 check(client.chat.destroyed and not bindings.BattleWorksTextEntry_PlaygroundChat,"production departure cleans chat input route and native wrapper")
 Instance.new=savedNew;game.GetService=originalService

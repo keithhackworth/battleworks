@@ -181,6 +181,7 @@ try {
     ['TerrainResize'],
     ['PlayerTankPersistence'],
     ['BWProgramCompatibility'],
+    ['TrainingGroundsWorldIntegration'],
   ];
   if (groupIndex === null) {
     const worldTests = spawnSync(process.execPath, ['--test', ...(await readdir('tests')).filter(name=>name.endsWith('.test.js')).sort().map(name=>'tests/'+name)], { stdio: 'inherit' });
@@ -266,7 +267,7 @@ try {
           tests+='\nlocal bulkItems='+lua(selected)+'\n';
         }
         tests += await readFile(`tests/${suite==='BWPersonalityFailures'?'BWPersonalities':(suite==='BulkBuildingCollision')?'BulkAssetCollision':suite}.spec.luau`, 'utf8') + '\nend\n';
-      } else if (suite === 'BuilderServerIntegration' || suite === 'BuilderPublishedIntegration' || suite === 'PlayerWorldServerIntegration' || suite === 'PlayerWorldPublishedIntegration' || suite === 'TeamWorldServerIntegration') {
+      } else if (suite === 'BuilderServerIntegration' || suite === 'BuilderPublishedIntegration' || suite === 'PlayerWorldServerIntegration' || suite === 'PlayerWorldPublishedIntegration' || suite === 'TeamWorldServerIntegration' || suite === 'TrainingGroundsWorldIntegration') {
         const {default:doc}=await import(pathToFileURL(resolve('tools/world-builder/document.js')).href);
         const {default:cat}=await import(pathToFileURL(resolve('tools/world-builder/catalog.js')).href);
         const {default:worldCatalog}=await import(pathToFileURL(resolve('tools/world/catalog.js')).href);
@@ -285,9 +286,13 @@ try {
         const published=suite==='BuilderPublishedIntegration' || suite==='PlayerWorldPublishedIntegration' || suite==='TeamWorldServerIntegration';
         if(published) setup=setup.replace('Heartbeat=heartbeat,IsStudio=function() return true end','Heartbeat=heartbeat,IsStudio=function() return false end');
         if(suite==='TeamWorldServerIntegration')setup=setup.slice(0,setup.indexOf(' check(snapshots[boomerId].tankType'));
-        setup=setup.replace(' require("ServerEntrypoint")',(await readFile('tests/BuilderIntegrationSetup.luau','utf8'))+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration')?'\n'+await readFile('tests/PlayerWorldIntegrationSetup.luau','utf8'):'')+(suite==='TeamWorldServerIntegration'?'\n'+await readFile('tests/TeamWorldSetup.luau','utf8'):'')+'\n require("ServerEntrypoint")');
+        if(suite==='TrainingGroundsWorldIntegration'){
+          const royale=await readFile('tests/RoyaleServerIntegration.spec.luau','utf8');
+          setup=harness.slice(0,harness.indexOf(' require("ServerEntrypoint")'))+'\nlocal headlessStartup=false\n'+royale.slice(0,royale.indexOf('advance(4)')).replace('require("ServerEntrypoint")',' require("ServerEntrypoint")');
+        }
+        setup=setup.replace(' require("ServerEntrypoint")',(await readFile('tests/BuilderIntegrationSetup.luau','utf8'))+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?'\n'+await readFile('tests/PlayerWorldIntegrationSetup.luau','utf8'):'')+(suite==='TeamWorldServerIntegration'?'\n'+await readFile('tests/TeamWorldSetup.luau','utf8'):'')+'\n require("ServerEntrypoint")');
         tests+='\ndo\nlocal builderCatalog='+lua(catalog)+'\nlocal builderItems='+lua(items)+'\nlocal builderSettings='+lua(manifest.builderSettings)+'\nlocal builderPublished='+String(published)+'\n'+setup;
-        tests+=await readFile('tests/'+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration')?suite:'BuilderServerIntegration')+'.spec.luau','utf8')+'\nend\n';
+        tests+=await readFile('tests/'+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?suite:'BuilderServerIntegration')+'.spec.luau','utf8')+'\nend\n';
       } else if (suite === 'SwappedWeapons' || suite === 'RestoredLoadouts' || suite === 'IceWind' || suite === 'Multiplayer' || suite === 'ShellServerIntegration') {
         // Reuse the real server/transform setup, replacing only scenario assertions.
         const harness = await readFile('tests/ServerIntegration.spec.luau', 'utf8');

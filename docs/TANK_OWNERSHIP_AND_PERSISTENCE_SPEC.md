@@ -103,6 +103,8 @@ Proposed eligibility pending explicit approval: original starter tank, no equipm
 
 After assignment, a player with exactly one owned tank enters Training Grounds seated in that tank automatically. Players with multiple tanks select one in the Training Grounds picker before deployment. Spawn the player seated in the selected owned tank with its validated configuration. Stepping out leaves the owned tank and its saved paint in the world. The public source tank retains its own independent vacate and reset behavior.
 
+Owned tanks display their saved names above the vehicle. Owners can use Auto/Manual in Training Grounds to run their saved Bunny program or one run from the editor during the current occupancy, subject to the existing safety restrictions.
+
 Players may exit their own tank, enter other available training or owned tanks, and return to their own tank when it is unoccupied. Owned tanks remain in the world when exited. Use tank colors to help players recognize their vehicles; an additional ownership indicator is optional and not a requirement.
 
 | Capability | Temporary training tank | Owned tank |
@@ -114,7 +116,7 @@ Players may exit their own tank, enter other available training or owned tanks, 
 | Persistent ownership | No | Yes |
 | Authorized hardware upgrades | No | Future upgrade workflow |
 
-Keep the blue configuration popup available for owned tanks. Show drivetrain and weapon as locked/read-only with an upgrade explanation. Bus allocation remains editable. Do not allow blue bays or presets to bypass hardware ownership or upgrade restrictions.
+Keep the blue configuration popup available for owned tanks. Show drivetrain and weapon as locked/read-only with an upgrade explanation. Bus allocation remains editable. Once a player owns a tank, their saved colors apply only to their own tanks. Public tanks and tanks owned by another player retain their own paint and hide the color controls for that player. Recruits without an owned tank may still preview colors on public tanks before assignment. Do not allow blue bays or presets to bypass hardware ownership or upgrade restrictions.
 
 ### 5.1 Borrowing
 

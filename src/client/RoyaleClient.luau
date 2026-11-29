@@ -14,11 +14,11 @@ function Client.start(inLab)
  local labRemote=network:FindFirstChild("InnovationLabTravel")
  local arena=workspace:WaitForChild("Arena")
  if not inLab then require(script.Parent.PlaygroundPresentation).start(arena) end
- local reading,shell,gameplay,experiment,ownedSelection
+ local reading,shell,gameplay,experiment,ownedSelection,destination
  local session=require(script.Parent.shell.GameplaySession).new(function(action,requestId)
   local joining=action=="Enter"
   remote:FireServer(if joining then "Join"else "Menu",requestId,
-   if joining then (if inLab then experiment else ownedSelection) else reading and reading.selected,reading and reading.epoch)
+   if joining then (if inLab then experiment else ownedSelection) else reading and reading.selected,if joining then destination else reading and reading.epoch)
  end)
  if not inLab and not startsAtHome then session.mode="Battle" end -- Compatibility with older arena servers.
  local function request(action)
@@ -144,13 +144,13 @@ local function worldRequest(action,payload)
  local function showMode(mode,zone)
   currentMode=mode or "Manual"
   inConfigurationZone=zone~=nil
-  modeSwitch.Visible=reading~=nil and reading.mode=="Tank"and reading.personality~=nil
-  modeSwitch.Text=(if currentMode=="Auto"then "AUTO  ●  |  Manual"else "Auto  |  ●  MANUAL").."\n"..(reading and reading.personality or "")
+  modeSwitch.Visible=reading~=nil and reading.mode=="Tank" and (reading.canSwitchMode==true or reading.personality~=nil)
+  modeSwitch.Text=(if currentMode=="Auto"then "AUTO  ●  |  Manual"else "Auto  |  ●  MANUAL").."\n"..(reading and (reading.tankName or reading.personality) or "")
   if inConfigurationZone then modeSwitch.Text="MANUAL\nDrive clear for Auto" end
   modeSwitch.BackgroundColor3=if currentMode=="Auto"then Color3.fromRGB(37,96,64)else Color3.fromRGB(35,67,93)
  end
  modeSwitch.Activated:Connect(function()
-  if modePending or inConfigurationZone or not reading or reading.mode~="Tank"or not reading.personality then return end
+  if modePending or inConfigurationZone or not reading or reading.mode~="Tank"or not (reading.canSwitchMode or reading.personality) then return end
   modePending=true
   battle.inputController:release()
   request(if currentMode=="Auto"then "Manual"else "Auto")
@@ -252,9 +252,9 @@ local function worldRequest(action,payload)
  if grounds then
   grounds.register(function(tankId)
    if session.mode=="Menu" then
-    ownedSelection=tankId
+    ownedSelection=tankId;destination="TrainingGrounds"
     session:join()
-    ownedSelection=nil
+    ownedSelection=nil;destination=nil
    end
    return true
   end, if startsAtHome then function()

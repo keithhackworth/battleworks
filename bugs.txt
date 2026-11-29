@@ -8,14 +8,24 @@ fixed 4. If I own a tank and go to the configuration page, it says "Loading tank
 
 fixed 5. I tried to save a saved tank, and it failed with a nil error.
 
-6. Edit a world.  Go back to the training grounds - it plays the world I was editing, not the training grounds
+fixed 6. Edit a world.  Go back to the training grounds - it plays the world I was editing, not the training grounds
 
 7. A moving platform - as a running character, I have to run wiht the platform.  I don't "ride" it like you would expect.
 
-8. In the training grounds, if I own my own tank, the auto/manual button is gone.  I should still be able to run my tank in autonomous mode.
+fixed 8. In the training grounds, if I own my own tank, the auto/manual button is gone.  I should still be able to run my tank in autonomous mode.
 
-9. My tank name should appear above my tank if it's my tank, not the default rattler/boomer.
+fixed 9. My tank name should appear above my tank if it's my tank, not the default rattler/boomer.
 
-10. When I jump into another tank that's not mine, the colors swap. The colors are for my tanks only.
+fixed 10. When I jump into another tank that's not mine, the colors swap. The colors are for my tanks only.
 
-11. When I have my own tank and try a different tank and go to the configuration, let's hide the color pickers.
+fixed 11. When I have my own tank and try a different tank and go to the configuration, let's hide the color pickers.
+
+assertions when done:
+The following should always be true:
+- Colors belong to the tank, not its current operator.
+- Entering or exiting a tank never changes its appearance.
+- Borrowing another player's tank preserves the owner's colors.
+- Color pickers are only available for tanks the player owns or if the player has a claim tank available.  (in the future, players will be able to claim multiple tanks)
+- Unassigned training tanks retain their default appearance.
+- Tank nameplates remain unchanged regardless of who is operating them.
+- Auto/Manual controls are available regardless of tank ownership.

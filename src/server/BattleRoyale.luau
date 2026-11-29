@@ -44,9 +44,12 @@ function R:resetPool(count,prefix)
  end
  return complete
 end
+function R:canSwitchMode(player,tank)
+ return tank.personality~=nil or (self.options.ownedAutonomy==true and tank.ownedTankId~=nil and tank.owner==player.UserId)
+end
 function R:reading(member,message)
  local tank=member.tank
- return {requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
+ return {requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,canSwitchMode=tank~=nil and self:canSwitchMode(member.player,tank),tankName=tank and tank.state.tankName,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
 end
 function R:notify(member,message)
  self.options.notify(member.player,self:reading(member,message))
@@ -214,12 +217,12 @@ function R:menu(member)
  self:notify(member)
  return true
 end
-function R:join(member,experiment)
+function R:join(member,experiment,destination)
  if not member.inBattle then
   local now=os.clock()
   if now-(member.lastJoin or -math.huge)<.5 then member.revision+=1;self:notify(member,"Please wait a moment before rejoining.");return false end
   if self.options.beforeJoin then
-   local ok,message=self.options.beforeJoin(member,experiment)
+   local ok,message=self.options.beforeJoin(member,experiment,destination)
    if not ok then member.revision+=1;self:notify(member,message);return false end
   end
   member.lastJoin=now;member.inBattle=true;member.revision+=1
@@ -243,9 +246,13 @@ function R:request(player,action,requestId,id,epoch)
   local now=os.clock();if now-(member.lastSync or -math.huge)<.5 then return false end;member.lastSync=now;self:notify(member);return true
  elseif action=="Auto"or action=="Manual"then
   local tank=self:controlled(player,id,epoch)
-  if not tank or not tank.personality then return false end
+  if not tank or not self:canSwitchMode(player,tank) then return false end
   if action=="Auto" and self.options.autoBlocked and self.options.autoBlocked(tank) then
    member.revision+=1;self:notify(member,"Drive clear of the configuration zone or course before switching to Auto.");return false
+  end
+  local source=tank.occupantBWSource or tank.ownedSource
+  if action=="Auto" and tank.ownedTankId and not source then
+   member.revision+=1;self:notify(member,"Run a Bunny program from the editor before switching to Auto.");return false
   end
   local now=os.clock();if now-member.lastAction<Config.ActionInterval then member.revision+=1;self:notify(member,"Please wait before switching control mode.");return false end
   member.lastAction=now
@@ -253,16 +260,16 @@ function R:request(player,action,requestId,id,epoch)
   tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch
   tank.state.controlMode="Manual";tank.autoRestartAt=nil
   if action=="Auto" then
-   if tank.occupantBWSource then
-    tank.state.bwProgramKind="Player";tank.state.bwProgramName="Editor program"
-    if BW.start(tank,tank.occupantBWSource) then tank.state.controlMode="Auto" end
+   if source then
+    tank.state.bwProgramKind="Player";tank.state.bwProgramName=if tank.occupantBWSource then "Editor program" else "Saved program"
+    if BW.start(tank,source) then tank.state.controlMode="Auto" end
    else
     self.options.autonomy.hardware(tank);self:startAutonomy(tank)
    end
   end
   member.revision+=1;self.options.select(player,tank,member);self:notify(member);return true
  elseif action=="Menu"then return self:menu(member)
- elseif action=="Join"then return self:join(member,id)
+ elseif action=="Join"then return self:join(member,id,epoch)
  elseif action=="Enter"then return self:enter(player,id,epoch)
  elseif self:controlled(player,id,epoch)then
   if self.options.safeExit and not self.options.safeExit(member.tank)then
@@ -347,6 +354,9 @@ function R:step(autonomyPaused)
  end
  for _,member in self.members do if member.respawnTank then self:tryRespawn(member)end end
  for _,tank in pairs(self.options.tanks) do
+  if tank.ownedTankId and tank.state.controlMode=="Auto" and not BW.running(tank) then
+   tank.state.controlMode="Manual"
+  end
   if tank.ownedTankId and tank.retireAt and now>=tank.retireAt then
    local owner=self.members[tank.owner]
    if owner and owner.inBattle and self.options.respawn(tank,owner.player) then

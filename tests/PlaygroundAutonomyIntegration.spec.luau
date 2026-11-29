@@ -291,7 +291,8 @@ check(ownedTank.name=="Merlin" and ownedTank.model==swap.kind and stored.program
 local roster=garage.OnServerInvoke(first,"ReadMotorPool")
 check(roster.ok and roster.tanks[1].id==ownedId,"assigned tank appears in Motor Pool")
 check(garage.OnServerInvoke(first,"RenameTank",ownedId,"Merlin II").ok
- and profileMemory:read("player:101").tanks[ownedId].name=="Merlin II","Motor Pool renames the same permanent tank")
+ and profileMemory:read("player:101").tanks[ownedId].name=="Merlin II"
+ and ownedRuntime.state.tankName=="Merlin II","Motor Pool renames the same permanent tank")
 royale:release(royale.members[101],"Exited owned tank.")
 check(ownedRuntime.state.paint.trim=="FFBD59" and ownedRuntime.prompt.Enabled and not ownedRuntime.occupant,
  "stepping out preserves the paint and leaves the owned tank available")
@@ -303,12 +304,23 @@ wall+=1;enterPlayground(first);advance(4)
 local redeployed=royale.members[101].tank
 check(redeployed and redeployed.ownedTankId==ownedId and redeployed.state.paint.trim=="FFBD59",
  "revisiting Training Grounds starts seated in the sole owned tank")
+check(snapshots[redeployed.id].tankName=="Merlin II" and controls[101].canSwitchMode,
+ "owned deployment replicates the saved name and enables the Auto/Manual control")
+local member=royale.members[101]
+local savedBus=redeployed.hardware
+wall+=1
+check(royale:request(first,"Auto",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
+ and redeployed.state.controlMode=="Auto" and redeployed.bwSource==assignment.source and redeployed.hardware==savedBus,
+ "owned Auto starts the saved Bunny program with the same configured bus")
+wall+=1
+check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
+ and redeployed.state.controlMode=="Manual" and not redeployed.state.bwRunning,"owned tank returns to manual control")
 redeployed.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
 require("VehicleMotion").setVelocity(redeployed.state,Vector3.zero)
 advance(4)
 local ownedBay=garage.OnServerInvoke(first,"ReadZone",redeployed.id,nil,controls[101].epoch)
 local choice=ownedBay.ok and ownedBay.choices[1]
-check(choice and choice.owned and not choice.canAcceptAssignment and choice.paint.trim=="FFBD59",
+check(choice and choice.owned and choice.canEditPaint and not choice.canAcceptAssignment and choice.paint.trim=="FFBD59",
  "the owned tank configuration bay loads its saved paint and hides starter assignment")
 local mounts=choice.assembly.Sensors
 check(next(mounts)~=nil,"owned bay includes mounted sensors")
@@ -329,6 +341,22 @@ local recolored=profileMemory:read("player:101")
 check(applied.ok and applied.ownedSaved and redeployed.state.paint.trim==palette.trim
  and recolored.tanks[ownedId].appearance.colorOverrides.trim==palette.trim
  and recolored.appearanceDefaults.trim=="FFBD59","retry applies and persists only the owned tank's colors")
+royale:release(royale.members[101],"Try a public tank.")
+manual.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+require("VehicleMotion").setVelocity(manual.state,Vector3.zero)
+roots[101].CFrame=CFrame.new(manual.state.position+Vector3.new(0,3,0))
+wall+=1
+check(royale:enter(first,b,manual.state.controlEpoch),"owner can try a public tank")
+check(not manual.state.paint and redeployed.state.paint.trim==palette.trim,"public tank keeps factory paint while the owned tank keeps its palette")
+local publicEpoch=manual.state.controlEpoch
+local publicBay=garage.OnServerInvoke(first,"ReadZone",b,nil,publicEpoch)
+check(publicBay.ok and not publicBay.choices[1].canEditPaint,"public bay hides paint controls for a tank owner")
+local publicDraft=publicBay.choices[1].draft
+publicDraft.paint=palette
+check(not garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok,"public bay rejects paint from a tank owner")
+publicDraft.paint=nil
+check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and not manual.state.paint,
+ "public bay still accepts bus changes without applying personal paint")
 os.clock=oldClock
 print("Playground fifteen-personality integration passed: "..count.." assertions")
 end
