@@ -35,7 +35,7 @@ game.ReplicatedStorage.FindFirstChild=function() return nil end
 local bindings={}
 local actions={BindAction=function(_,name,fn)bindings[name]=fn end,BindActionAtPriority=function(_,name,fn)bindings[name]=fn end,UnbindAction=function(_,name)bindings[name]=nil end}
 local frame
-local run={RenderStepped=signal(),IsStudio=function() return false end,BindToRenderStep=function(_,_,_,callback) frame=callback end}
+local run={PreSimulation=signal(),RenderStepped=signal(),IsStudio=function() return false end,BindToRenderStep=function(_,_,_,callback) frame=callback end}
 if run:IsStudio() then
  local execution=Instance.new("RemoteEvent")
  execution:SetAttribute("Enabled",true)
@@ -426,6 +426,43 @@ remotes.RoyaleControl.OnClientEvent:Fire({revision=123,mode="Tank",selected="own
 check(client.modeSwitch.Visible and client.modeSwitch.Text:find("Merlin II",1,true),"owned tank exposes its named mode switch without a public personality")
 client.modeSwitch.Activated:Fire()
 check(requests[#requests].args[1]=="Auto" and requests[#requests].args[3]=="owned:101:merlin","owned mode switch requests Auto for the owned tank")
+do
+ local platform=Instance.new("Part")
+ platform.Parent=arena;platform.CanCollide=true
+ platform:SetAttribute("CharacterMovingPlatform",true)
+ local function translation(offset)
+  return {
+   PointToObjectSpace=function(_,point) return point-offset end,
+   PointToWorldSpace=function(_,point) return point+offset end,
+  }
+ end
+ platform.CFrame=translation(Vector3.zero)
+ local rootFrame={__add=function(_,offset) return offset end}
+ local root={Position=Vector3.new(0,3,0),Size=Vector3.new(2,2,1),CFrame=setmetatable({},rootFrame)}
+ local humanoid={Health=100,HipHeight=2,FloorMaterial=Enum.Material.Grass,RigType=Enum.HumanoidRigType.R15,
+  GetState=function() return Enum.HumanoidStateType.Running end}
+ local character={FindFirstChild=function()return root end,FindFirstChildOfClass=function()return humanoid end}
+ local supported=true
+ local world={Raycast=function()
+  if supported then return {Instance=platform,Normal=Vector3.new(0,1,0),Distance=3} end
+ end}
+ local ride=require("MovingPlatformRide").new(world)
+ ride:step(character)
+ platform.CFrame=translation(Vector3.new(1,.5,-1))
+ ride:step(character)
+ check((root.CFrame-Vector3.new(1,.5,-1)).Magnitude<.001,"standing rider follows horizontal and vertical platform displacement")
+ local previous=root.CFrame
+ humanoid.Jump=true
+ platform.CFrame=translation(Vector3.new(2,1,-2))
+ ride:step(character)
+ check(root.CFrame==previous and not ride.platform,"jumping releases the platform without a carry step")
+ humanoid.Jump=false
+ ride:step(character)
+ supported=false
+ platform.CFrame=translation(Vector3.new(3,1,-2))
+ ride:step(character)
+ check(root.CFrame==previous and not ride.platform,"stepping off releases the platform")
+end
 Players.PlayerRemoving:Fire(player)
 check(client.chat.destroyed and not bindings.BattleWorksTextEntry_PlaygroundChat,"production departure cleans chat input route and native wrapper")
 Instance.new=savedNew;game.GetService=originalService

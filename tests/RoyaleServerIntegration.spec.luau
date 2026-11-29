@@ -148,6 +148,9 @@ approach(first,a);approach(second,a)
 local initialEpoch=snapshots[a].controlEpoch
 remote.OnServerEvent:Fire(first,"Enter",2,a,initialEpoch);remote.OnServerEvent:Fire(second,"Enter",1,a,initialEpoch);advance(4)
 check(controls[101].selected==a and not controls[102].selected and snapshots[a].occupantUserId==101,"racing entrants produce exactly one occupant")
+if network:GetAttribute("PlaygroundBWEnabled") then
+ check(controls[101].canSwitchMode and not controls[101].personality,"Auto/Manual is available on a public tank without a personality")
+end
 check(roots[101].Anchored and roots[101].Transparency==1 and not roots[101].CanCollide and not roots[101].CanQuery and humanoids[101].WalkSpeed==0,"server hides/anchors character while driving without invisible projectile interference")
 sprint.OnServerEvent:Fire(first,true,controls[101].revision)
 check(humanoids[101].WalkSpeed==0,"sprint requests cannot change tank occupant speed")

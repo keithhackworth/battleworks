@@ -203,8 +203,8 @@ check(not garage.OnServerInvoke(first,"SaveZone",b,badPaint,zoneEpoch).ok and ma
 check(garage.OnServerInvoke(first,"SaveZone",b,updated,zoneEpoch).ok,"valid zone settings apply without changing the lease")
 advance(4)
 check(controls[101].epoch==zoneEpoch and snapshots[b].weaponPerformance==.99 and snapshots[b].turretPerformance==0,"live weapon and turret state immediately reflect applied hardware")
-local palette=snapshots[b].paint
-check(palette and palette.primary=="344E60" and palette.secondary=="79968A" and palette.trim=="FFBD59","custom palette is normalized and replicated")
+local palette=garage.OnServerInvoke(first,"ReadZone",b,nil,zoneEpoch).choices[1].paint
+check(palette and palette.primary=="344E60" and palette.secondary=="79968A" and palette.trim=="FFBD59" and snapshots[b].paint.trim=="FFBD59","public tank uses confirmed temporary paint while occupied")
 check(garage.OnServerInvoke(first,"ReadZone",b,nil,zoneEpoch).choices[1].paint.trim=="FFBD59","bay reloads the session palette")
 bwRun.OnServerEvent:Fire(first,"fire()",1,b,zoneEpoch);advance(4)
 check(not snapshots[b].bwRunning and snapshots[b].controlMode=="Manual","BW cannot execute while the tank remains in a zone")
@@ -218,9 +218,9 @@ wall+=1;input.OnServerEvent:Fire(first,move,b,zoneEpoch);local serial=manual.sta
 advance(20)
 check(manual.state.weaponShotSerial==serial and manual.pendingShot==nil and not manual.state.firing,"held fire cannot prepare or launch from the zone")
 wall+=1;remote.OnServerEvent:Fire(first,"Exit",13,b,zoneEpoch);advance(4)
-check(snapshots[b].controlMode=="Parked" and not snapshots[b].bwRunning and not snapshots[b].paint,"vacating inside parks the tank and clears occupant paint")
+check(snapshots[b].controlMode=="Parked" and not snapshots[b].bwRunning and not snapshots[b].paint,"vacating inside parks the tank and retains factory paint")
 wall+=1;enter(first,b,14)
-check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99 and snapshots[b].paint.trim=="FFBD59","a new manual lease recovers the same session setup and paint")
+check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99 and not snapshots[b].paint,"a new manual lease restores the bus without changing factory paint")
 manual.state.position=Vector3.new(westZone.x+westZone.halfX+12,westZone.y,westZone.z);require("VehicleMotion").setVelocity(manual.state,Vector3.zero);advance(4)
 check(not snapshots[b].configurationZone and not garage.OnServerInvoke(first,"SaveZone",b,updated,controls[101].epoch).ok,"leaving the zone revokes the live settings permission")
 check(require("LocalBattle").damage({multiplayer=true},manual,auto,25,"Cannon",manual.state.position),"the same damage path resumes once the tank exits")
@@ -247,22 +247,24 @@ local rounds={}
 for _,part in created do
  if part.Parent and part.Parent.Name=="Shell_"..b and part.Color then rounds[part.Name]=part.Color end
 end
-check(rounds.Body and rounds.Body[1]==52 and rounds.Nose and rounds.Nose[2]==150 and rounds.Band and rounds.Band[3]==89,
- "replicated projectile body, nose and band use the firing player's three colors")
+check(rounds.Body and rounds.Body[1]==77 and rounds.Nose and rounds.Nose[2]==158 and rounds.Band and rounds.Band[3]==64,
+ "unassigned tank projectiles retain factory colors")
 check(impacted and targetHealth>0 and auto.state.health==targetHealth,"an actual in-flight shell hits and is consumed without harming the protected tank")
 check(snapshots[b].weaponPerformance==.99,"new bus tuning remains active in combat")
 players.PlayerRemoving:Fire(first);advance(4)
-check(not snapshots[b].paint,"disconnect clears paint from the temporary training tank")
+check(not snapshots[b].paint,"disconnect preserves factory paint")
 roots[101],humanoids[101]=character(first)
 players.PlayerAdded:Fire(first);enterPlayground(first);advance(4)
 wall+=1;enter(first,b,1)
-check(snapshots[b].paint and snapshots[b].paint.trim=="FFBD59","a new player session reloads saved paint when entering a training tank")
+check(not snapshots[b].paint,"reconnecting with a saved claim palette leaves training tanks at factory paint")
 manual.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
 require("VehicleMotion").setVelocity(manual.state,Vector3.zero)
 advance(4)
 local assignmentEpoch=controls[101].epoch
 local assignmentBay=garage.OnServerInvoke(first,"ReadZone",b,nil,assignmentEpoch)
-check(assignmentBay.ok and assignmentBay.choices[1].canAcceptAssignment,"eligible recruit sees starter assignment in the bay")
+check(assignmentBay.ok and assignmentBay.choices[1].canAcceptAssignment and assignmentBay.choices[1].canEditPaint
+ and not assignmentBay.choices[1].paint,"eligible recruit can paint a training tank after reconnecting")
+local publicName=manual.state.tankName
 local swap=assignmentBay.choices[1].draft
 swap.kind=if manual.kind=="Boomer" then "Rattler" else "Boomer"
 swap.weapon=if manual.state.weaponId=="weapon.cannon" then "weapon.gatling" else "weapon.cannon"
@@ -282,7 +284,7 @@ local ownedRuntime=royale.members[101].tank
 check(accepted.ok and accepted.assigned and controls[101].mode=="Tank" and ownedRuntime and ownedRuntime~=manual
  and ownedRuntime.ownedTankId,"confirmed assignment transfers the recruit to their separate owned tank")
 check(manual.hitbox==hitbox and manual.slot.tank==manual and manual.kind==originalKind
- and manual.state.weaponId==originalWeapon and not manual.state.paint and not manual.occupantBWSource,"same public tank resets to its original configuration")
+ and manual.state.weaponId==originalWeapon and manual.state.tankName==publicName and not manual.state.paint and not manual.occupantBWSource,"same public tank resets to its original configuration")
 local stored=profileMemory:read("player:101")
 local ownedId=stored.starterAssignment.tankId
 local ownedTank=stored.tanks[ownedId]
@@ -315,6 +317,18 @@ check(royale:request(first,"Auto",member.lastRequest+1,redeployed.id,redeployed.
 wall+=1
 check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
  and redeployed.state.controlMode=="Manual" and not redeployed.state.bwRunning,"owned tank returns to manual control")
+local ownedSource=redeployed.ownedSource
+redeployed.ownedSource=nil
+wall+=1
+check(royale:request(first,"Auto",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
+ and redeployed.state.controlMode=="Auto" and redeployed.state.bwProgramName=="Basic Driving Drill"
+ and redeployed.hardware==savedBus,"an owned tank without a program can run the basic driving drill using its existing bus")
+advance(8)
+check(redeployed.state.bwRunning and redeployed.tickCommand.throttle>0,"the basic drill drives the tank")
+wall+=1
+check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
+ and redeployed.state.controlMode=="Manual","Manual cancels the basic driving drill")
+redeployed.ownedSource=ownedSource
 redeployed.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
 require("VehicleMotion").setVelocity(redeployed.state,Vector3.zero)
 advance(4)
@@ -322,6 +336,14 @@ local ownedBay=garage.OnServerInvoke(first,"ReadZone",redeployed.id,nil,controls
 local choice=ownedBay.ok and ownedBay.choices[1]
 check(choice and choice.owned and choice.canEditPaint and not choice.canAcceptAssignment and choice.paint.trim=="FFBD59",
  "the owned tank configuration bay loads its saved paint and hides starter assignment")
+local renameEpoch=controls[101].epoch
+check(choice.canRename and choice.name=="Merlin II","owned bay exposes the current name alongside paint controls")
+check(not garage.OnServerInvoke(first,"RenameZone",redeployed.id,"Wrong lease",renameEpoch-1).ok,
+ "a stale control lease cannot rename the tank")
+local renamed=garage.OnServerInvoke(first,"RenameZone",redeployed.id,"  Merlin III  ",renameEpoch)
+check(renamed.ok and renamed.name=="Merlin III" and redeployed.state.tankName=="Merlin III"
+ and profileMemory:read("player:101").tanks[ownedId].name=="Merlin III",
+ "blue bay filters and persists the new name and updates the deployed nameplate")
 local mounts=choice.assembly.Sensors
 check(next(mounts)~=nil,"owned bay includes mounted sensors")
 for angle in mounts do check(type(angle)=="string","sensor mount keys survive Roblox remote serialization") end
@@ -348,15 +370,45 @@ roots[101].CFrame=CFrame.new(manual.state.position+Vector3.new(0,3,0))
 wall+=1
 check(royale:enter(first,b,manual.state.controlEpoch),"owner can try a public tank")
 check(not manual.state.paint and redeployed.state.paint.trim==palette.trim,"public tank keeps factory paint while the owned tank keeps its palette")
+do
 local publicEpoch=manual.state.controlEpoch
 local publicBay=garage.OnServerInvoke(first,"ReadZone",b,nil,publicEpoch)
-check(publicBay.ok and not publicBay.choices[1].canEditPaint,"public bay hides paint controls for a tank owner")
+check(publicBay.ok and publicBay.choices[1].canEditPaint and not publicBay.choices[1].canAcceptAssignment,
+ "public bay shows temporary paint for a player whose claim was consumed")
 local publicDraft=publicBay.choices[1].draft
-publicDraft.paint=palette
-check(not garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok,"public bay rejects paint from a tank owner")
+publicDraft.paint={primary="123456",secondary="654321",trim="ABCDEF"}
+check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and manual.state.paint.trim=="ABCDEF" and redeployed.state.paint.trim==palette.trim,
+ "painting a public tank leaves the owner's tank untouched")
+check(profileMemory:read("player:101").appearanceDefaults.trim=="FFBD59",
+ "temporary paint after claiming does not change persistent defaults")
 publicDraft.paint=nil
-check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and not manual.state.paint,
- "public bay still accepts bus changes without applying personal paint")
+check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and manual.state.paint.trim=="ABCDEF",
+ "bus-only changes preserve temporary paint")
+royale:release(royale.members[101],"Exited public tank.")
+check(not manual.state.paint and not manual.temporaryPaint,"exiting the public tank restores original paint")
+end
+roots[102],humanoids[102]=character(second)
+players.PlayerAdded:Fire(second)
+enterPlayground(second)
+roots[102].CFrame=CFrame.new(redeployed.state.position+Vector3.new(0,3,0))
+wall+=1
+check(royale:enter(second,redeployed.id,redeployed.state.controlEpoch),"another player can borrow the owned tank")
+local borrowedEpoch=redeployed.state.controlEpoch
+local borrowed=garage.OnServerInvoke(second,"ReadZone",redeployed.id,nil,borrowedEpoch)
+check(borrowed.ok and not borrowed.choices[1].canEditPaint and not borrowed.choices[1].canRename and not borrowed.choices[1].canAcceptAssignment,
+ "an unused claim cannot expose color controls for another player's tank")
+check(not garage.OnServerInvoke(second,"RenameZone",redeployed.id,"Borrowed name",borrowedEpoch).ok,
+ "borrowers cannot rename an owned tank")
+check(redeployed.state.paint.trim==palette.trim and redeployed.state.tankName=="Merlin III"
+ and controls[102].canSwitchMode,"borrowing keeps the owner's paint and nameplate and exposes Auto/Manual")
+redeployed.state.position=Vector3.new(westZone.x+westZone.halfX+12,westZone.y,westZone.z)
+wall+=1
+local borrower=royale.members[102]
+check(royale:request(second,"Auto",borrower.lastRequest+1,redeployed.id,borrowedEpoch)
+ and redeployed.state.controlMode=="Auto","borrower can run the tank's assigned program")
+royale:release(borrower,"Returned borrowed tank.")
+check(redeployed.state.paint.trim==palette.trim and redeployed.state.tankName=="Merlin III",
+ "leaving the borrowed tank preserves both paint and nameplate")
 os.clock=oldClock
 print("Playground fifteen-personality integration passed: "..count.." assertions")
 end

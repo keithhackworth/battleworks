@@ -68,8 +68,9 @@ function Screen.new(context)
  local choices,index,draft,profile={},1,nil,nil
  local actual
  local paintDraft,paintEdited
- local paintCard,paintFields,colorPicker
+ local paintCard,paintFields,colorPicker,paintTitle
  local selectedKind,selectedWeapon
+ local renameField,renameButton,renameStatus
  local drag,requesting
  local revision=0
  local rows={}
@@ -90,6 +91,10 @@ function Screen.new(context)
   if colorPicker then colorPicker:close() end
   if paintFields then
    for role,field in paintFields do field.Text="#"..(paintDraft or Paint.Default)[role] end
+  end
+  if renameField then
+   renameField.Text=choice.name or ""
+   renameStatus.Text=""
   end
   selectedKind,selectedWeapon=choice.kind,choice.weapon
   profile=if choice.assembly then Components.resolve(choice.assembly) else Components.forWeapon(choice.kind,choice.weapon)
@@ -122,10 +127,31 @@ function Screen.new(context)
  end
  if inWorld then
   view.order+=1
+  renameField=Instance.new("TextBox");renameField.Name="OwnedTankName";renameField.LayoutOrder=view.order
+  renameField.Size=UDim2.new(1,-4,0,36);renameField.PlaceholderText="Tank name"
+  renameField.ClearTextOnFocus=false;renameField.Font=Enum.Font.GothamMedium;renameField.TextSize=16
+  renameField.TextColor3=Color3.fromRGB(242,241,222);renameField.BackgroundColor3=Color3.fromRGB(32,47,52)
+  renameField.Parent=view.content
+  renameButton=view:button("RenameOwnedTank","Save tank name",function()
+   local choice=choices[index]
+   if requesting or not choice or not choice.canRename then return end
+   requesting=true
+   local version=revision
+   local result=request("Rename",choice.id,renameField.Text)
+   if version~=revision then return end
+   requesting=false
+   if result.ok then
+    choice.name=result.name;renameField.Text=result.name
+   end
+   renameStatus.Text=result.message or ""
+   renameStatus.Visible=renameStatus.Text~=""
+  end)
+  renameStatus=view:paragraph("OwnedTankRenameStatus","")
+  view.order+=1
   paintCard=Instance.new("Frame");paintCard.Name="TankPaint";paintCard.LayoutOrder=view.order
   paintCard.Size=UDim2.new(1,-4,0,163);paintCard.BackgroundColor3=Color3.fromRGB(28,49,59);paintCard.Parent=view.content
-  local title=label(paintCard,"Tank and ammunition colors",.04,3,.88,21)
-  title.Font=Enum.Font.GothamBold
+  paintTitle=label(paintCard,"Tank and ammunition colors",.04,3,.88,21)
+  paintTitle.Font=Enum.Font.GothamBold
   label(paintCard,"Open Pick, choose a swatch, or enter hex.",.04,24,.9,19)
   paintFields={}
   for index,role in ipairs(Paint.Roles) do
@@ -239,7 +265,7 @@ function Screen.new(context)
    end
    refresh()
   end
-  status.Text=if not result.ok then result.message elseif result.ownedSaved then "Saved to your owned tank." elseif result.paintSaved then "Applied to this tank. Your default colors are saved." elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
+  status.Text=if not result.ok then result.message elseif result.ownedSaved then "Saved to your owned tank." elseif result.message then result.message elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
  end,true)
  local assignment,assignmentName,confirmAssignment,cancelAssignment,assignmentSummary
  local confirming=false
@@ -290,7 +316,15 @@ function Screen.new(context)
  if inWorld then view:button("CloseConfiguration","Close",context.home) else view:back() end
  refresh=function()
   local choice=choices[index]
-  if paintCard then paintCard.Visible=choice~=nil and draft~=nil and choice.canEditPaint==true end
+  if renameField then
+   local canRename=choice~=nil and choice.canRename==true
+   renameField.Visible=canRename;renameButton.Visible=canRename
+   renameStatus.Visible=canRename and renameStatus.Text~=""
+  end
+  if paintCard then
+   paintCard.Visible=choice~=nil and draft~=nil and choice.canEditPaint==true
+   paintTitle.Text=if choice and not choice.owned then "Temporary tank and ammunition colors" else "Tank and ammunition colors"
+  end
   if assignment then
    local eligible=choice~=nil and choice.canAcceptAssignment==true
    assignment.Visible=eligible and not confirming

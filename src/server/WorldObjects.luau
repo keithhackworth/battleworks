@@ -27,7 +27,10 @@ function Objects:sync(record)
  for _,proxy in record.proxies do
   proxy.CanQuery=live and (record.solid or record.destructible)
   proxy:SetAttribute("ScannerGroundSupport",live and record.solid)
-  if self.characterCollision then proxy.CanCollide=live and record.solid end
+  if self.characterCollision then
+   proxy.CanCollide=live and record.solid
+   if record.motion then proxy:SetAttribute("CharacterMovingPlatform",proxy.CanCollide) end
+  end
  end
  for part,transparency in record.visuals do part.Transparency=if live then transparency else 1 end
  record.model:SetAttribute("WorldObjectId",record.id)

@@ -15,6 +15,11 @@ function Client.start(inLab)
  local arena=workspace:WaitForChild("Arena")
  if not inLab then require(script.Parent.PlaygroundPresentation).start(arena) end
  local reading,shell,gameplay,experiment,ownedSelection,destination
+ local sessionActive=false
+ local platformRide=require(script.Parent.MovingPlatformRide).new(workspace)
+ local platformStep=game:GetService("RunService").PreSimulation:Connect(function()
+  platformRide:step(if reading and reading.mode=="OnFoot" and sessionActive then Players.LocalPlayer.Character else nil)
+ end)
  local session=require(script.Parent.shell.GameplaySession).new(function(action,requestId)
   local joining=action=="Enter"
   remote:FireServer(if joining then "Join"else "Menu",requestId,
@@ -39,6 +44,7 @@ function Client.start(inLab)
   if reading and reading.mode=="OnFoot" then sprintRemote:FireServer(false,reading.revision)end
  end
  function gameplay:setActive(enabled)
+  sessionActive=enabled
   if not enabled then stopSprint()end
   battle:setActive(enabled)
   if chat then chat:setActive(enabled) end
@@ -145,7 +151,7 @@ local function worldRequest(action,payload)
   currentMode=mode or "Manual"
   inConfigurationZone=zone~=nil
   modeSwitch.Visible=reading~=nil and reading.mode=="Tank" and (reading.canSwitchMode==true or reading.personality~=nil)
-  modeSwitch.Text=(if currentMode=="Auto"then "AUTO  ●  |  Manual"else "Auto  |  ●  MANUAL").."\n"..(reading and (reading.tankName or reading.personality) or "")
+  modeSwitch.Text=(if currentMode=="Auto"then "AUTO  ●  |  Manual"else "Auto  |  ●  MANUAL").."\n"..(reading and (reading.personality or reading.tankName) or "")
   if inConfigurationZone then modeSwitch.Text="MANUAL\nDrive clear for Auto" end
   modeSwitch.BackgroundColor3=if currentMode=="Auto"then Color3.fromRGB(37,96,64)else Color3.fromRGB(35,67,93)
  end
@@ -278,6 +284,12 @@ local function worldRequest(action,payload)
    if editor and editor.active then editor:confirmLeave(proceed) else proceed() end
   end)
  end
+ local platformDeparture
+ platformDeparture=Players.PlayerRemoving:Connect(function(player)
+  if player~=Players.LocalPlayer then return end
+  platformStep:Disconnect()
+  platformDeparture:Disconnect()
+ end)
  return {battle=battle,request=request,gui=gui,navigation=navigation,chat=chat,session=session,home=home,getShell=function()return shell end,modeSwitch=modeSwitch}
 end
 return Client

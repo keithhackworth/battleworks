@@ -9,6 +9,18 @@ local Motion=require(Shared.VehicleMotion)
 local Effects=require(Shared.DamageEffects)
 local Battle=require(script.Parent.LocalBattle)
 local R={};R.__index=R
+-- Used only for owned tanks without an assigned or session program.
+local drivingDrill=[[
+while true:
+    forward(3)
+    wait_for_clock(get_clock().time + 3)
+    stop()
+    wait_for_clock(get_clock().time + 0.5)
+    back(3)
+    wait_for_clock(get_clock().time + 3)
+    stop()
+    wait_for_clock(get_clock().time + 0.5)
+]]
 local function clearControl(tank,reason)
  BW.stop(tank,reason);BW.clearInputs(tank);tank.bw=nil;tank.autonomyActive=false
  tank.state.bwProgramKind=nil;tank.state.bwProgramName=nil
@@ -44,12 +56,12 @@ function R:resetPool(count,prefix)
  end
  return complete
 end
-function R:canSwitchMode(player,tank)
- return tank.personality~=nil or (self.options.ownedAutonomy==true and tank.ownedTankId~=nil and tank.owner==player.UserId)
+function R:canSwitchMode(tank)
+ return tank.personality~=nil or self.options.programAutonomy==true
 end
 function R:reading(member,message)
  local tank=member.tank
- return {requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,canSwitchMode=tank~=nil and self:canSwitchMode(member.player,tank),tankName=tank and tank.state.tankName,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
+ return {requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,canSwitchMode=tank~=nil and self:canSwitchMode(tank),tankName=tank and tank.state.tankName,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
 end
 function R:notify(member,message)
  self.options.notify(member.player,self:reading(member,message))
@@ -61,7 +73,7 @@ function R:spawn(slot)
  if not tank then slot.retryAt=self.options.clock()+1;return end
  slot.retryAt=nil;slot.generation+=1;slot.epoch+=1;slot.tank=tank
  tank.id=slot.id;tank.public=true;tank.slot=slot;tank.owner=0
- tank.state.generation=slot.generation;tank.state.controlEpoch=slot.epoch;tank.state.public=true;tank.state.occupantUserId=nil
+ tank.state.generation=slot.generation;tank.state.controlEpoch=slot.epoch;tank.state.public=true;tank.state.occupantUserId=nil;tank.state.tankName=kind
  tank.hitbox:SetAttribute("OwnerId",0);tank.hitbox:SetAttribute("OccupantUserId",nil)
  if self.options.autonomy then
   local focus=if slot.generation==0 then (slot.index-1+self.busOffset)%#Hardware.Categories+1 else nil
@@ -159,6 +171,12 @@ function R:enter(player,id,epoch)
  member.revision+=1;self.options.select(player,tank,member);self:notify(member)
  return true
 end
+local function restoreTrainingPaint(tank)
+ if tank.temporaryPaint then
+  tank.state.paint=tank.temporaryPaint.original
+  tank.temporaryPaint=nil
+ end
+end
 function R:release(member,reason,kill,silent,eject)
  local tank=member.tank;if not tank then return false end
  local ejection
@@ -177,6 +195,7 @@ function R:release(member,reason,kill,silent,eject)
   tank.bwSource=tank.ownedSource
  else
   tank.bwSource=tank.personality and tank.personality.source or nil
+  restoreTrainingPaint(tank)
   if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
   if tank.personality then self.options.autonomy.hardware(tank)
   else
@@ -184,7 +203,6 @@ function R:release(member,reason,kill,silent,eject)
   end
  end
  member.tank=nil;tank.occupant=nil;tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=nil
- tank.state.paint=if tank.ownedTankId then tank.ownedPaint else nil
  tank.hitbox:SetAttribute("OccupantUserId",nil)
  if tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
  member.revision+=1;self.options.select(member.player,nil,member)
@@ -246,12 +264,19 @@ function R:request(player,action,requestId,id,epoch)
   local now=os.clock();if now-(member.lastSync or -math.huge)<.5 then return false end;member.lastSync=now;self:notify(member);return true
  elseif action=="Auto"or action=="Manual"then
   local tank=self:controlled(player,id,epoch)
-  if not tank or not self:canSwitchMode(player,tank) then return false end
+  if not tank or not self:canSwitchMode(tank) then return false end
   if action=="Auto" and self.options.autoBlocked and self.options.autoBlocked(tank) then
    member.revision+=1;self:notify(member,"Drive clear of the configuration zone or course before switching to Auto.");return false
   end
   local source=tank.occupantBWSource or tank.ownedSource
-  if action=="Auto" and tank.ownedTankId and not source then
+  local useDrill=action=="Auto" and tank.ownedTankId~=nil and not source
+  if useDrill then
+   if Hardware.effective(tank.hardware,"drivetrain",Components.get(tank.state))<=0 then
+    member.revision+=1;self:notify(member,"Allocate bus power to the drivetrain to run the basic driving drill.");return false
+   end
+   source=drivingDrill
+  end
+  if action=="Auto" and not tank.personality and not source then
    member.revision+=1;self:notify(member,"Run a Bunny program from the editor before switching to Auto.");return false
   end
   local now=os.clock();if now-member.lastAction<Config.ActionInterval then member.revision+=1;self:notify(member,"Please wait before switching control mode.");return false end
@@ -259,15 +284,22 @@ function R:request(player,action,requestId,id,epoch)
   clearControl(tank,"Control mode changed.")
   tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch
   tank.state.controlMode="Manual";tank.autoRestartAt=nil
+  local message
   if action=="Auto" then
    if source then
-    tank.state.bwProgramKind="Player";tank.state.bwProgramName=if tank.occupantBWSource then "Editor program" else "Saved program"
-    if BW.start(tank,source) then tank.state.controlMode="Auto" end
+    tank.state.bwProgramKind="Player"
+    tank.state.bwProgramName=if useDrill then "Basic Driving Drill" elseif tank.occupantBWSource then "Editor program" else "Saved program"
+    if BW.start(tank,source) then
+     tank.state.controlMode="Auto"
+     if useDrill then message="Auto is running the Basic Driving Drill." end
+    else
+     message=tank.state.bwMessage
+    end
    else
     self.options.autonomy.hardware(tank);self:startAutonomy(tank)
    end
   end
-  member.revision+=1;self.options.select(player,tank,member);self:notify(member);return true
+  member.revision+=1;self.options.select(player,tank,member);self:notify(member,message);return true
  elseif action=="Menu"then return self:menu(member)
  elseif action=="Join"then return self:join(member,id,epoch)
  elseif action=="Enter"then return self:enter(player,id,epoch)
@@ -280,7 +312,7 @@ function R:request(player,action,requestId,id,epoch)
  return false
 end
 function R:scoreActor(tank)
- if tank.occupant and tank.state.controlMode=="Manual" then return self.scores[tank.occupant] end
+ if tank.occupant and (tank.state.controlMode=="Manual" or tank.ownedTankId) then return self.scores[tank.occupant] end
  return tank.slot and self.tankScores[tank.slot.index]
 end
 function R:cancelRespawn(member)
@@ -308,7 +340,7 @@ function R:seatReplacement(member,tank,message)
  slot.epoch+=1;slot.generation=tank.state.generation
  tank.state.public=true;tank.state.controlEpoch=slot.epoch;tank.state.occupantUserId=tank.occupant
  tank.state.controlMode="Manual"
- if tank.ownedTankId then tank.state.paint=tank.ownedPaint; tank.bwSource=tank.ownedSource end
+ if tank.ownedTankId then tank.bwSource=tank.ownedSource end
  tank.state.personalityName=tank.personality and tank.personality.name
  tank.state.personalityId=tank.personality and tank.personality.id
  tank.state.personalityHash=tank.personality and tank.personality.hash
@@ -333,6 +365,7 @@ function R:destroyed(tank,killer,characterAlreadyDied)
   if not self.options.respawn then
    self:release(member,"Tank destroyed. Find another public tank.",true)
   else
+   restoreTrainingPaint(tank)
    tank.state.health=0;tank.retireAt=nil
    member.tank=nil;member.respawnTank=tank;tank.occupant=nil
    tank.state.occupantUserId=nil;tank.hitbox:SetAttribute("OccupantUserId",nil)
@@ -354,14 +387,13 @@ function R:step(autonomyPaused)
  end
  for _,member in self.members do if member.respawnTank then self:tryRespawn(member)end end
  for _,tank in pairs(self.options.tanks) do
-  if tank.ownedTankId and tank.state.controlMode=="Auto" and not BW.running(tank) then
+  if (tank.ownedTankId or not self.options.autonomy) and tank.state.controlMode=="Auto" and not BW.running(tank) then
    tank.state.controlMode="Manual"
   end
   if tank.ownedTankId and tank.retireAt and now>=tank.retireAt then
    local owner=self.members[tank.owner]
    if owner and owner.inBattle and self.options.respawn(tank,owner.player) then
     tank.retireAt=nil
-    tank.state.paint=tank.ownedPaint
     tank.state.public=true
     tank.slot.epoch+=1;tank.slot.generation=tank.state.generation
     tank.state.controlEpoch=tank.slot.epoch
