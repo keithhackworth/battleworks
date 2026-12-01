@@ -209,18 +209,73 @@ async function importUI(root, target, options = {}, log = console.log, env = pro
  if (failures.length) throw new Error(failures.join('\n'));
 }
 
+async function grantUIAccess(root, universeId, options = {}, log = console.log, env = process.env, fetcher = fetch) {
+ if (typeof universeId !== 'string' || !/^[1-9]\d*$/.test(universeId)) throw new Error('Provide a Roblox universe ID');
+ const images = await loadManifest(path.join(root, 'assets/ui-manifest.json'));
+ const ids = [...new Set([...images.values()].map(image => Number(image.assetId)))];
+ if (!ids.length) throw new Error('No registered UI images found');
+ if (ids.some(id => !Number.isSafeInteger(id))) throw new Error('UI manifest contains an ID outside the supported integer range');
+ if (options['dry-run']) {
+  log(`Would grant universe ${universeId} Use access to ${ids.length} registered UI images.`);
+  return;
+ }
+
+ const key = env.ROBLOX_API_KEY?.trim();
+ if (!key) throw new Error('Set ROBLOX_API_KEY with asset-permissions:write access.');
+ const results = [];
+ for (let start = 0; start < ids.length; start += 25) {
+  const batch = ids.slice(start, start + 25);
+  const response = await fetcher('https://apis.roblox.com/asset-permissions-api/v1/assets/permissions', {
+   method: 'PATCH',
+   headers: {'x-api-key': key, 'content-type': 'application/json'},
+   body: JSON.stringify({
+    subjectType: 'Universe', subjectId: universeId, action: 'Use',
+    requests: batch.map(assetId => ({assetId})),
+   }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+   const detail = result?.error?.message ?? result?.errors?.[0]?.message ?? result?.message;
+   throw new Error(`Roblox rejected the permission request (HTTP ${response.status}). ${detail || 'Confirm the universe ID and that your key can grant access for the assets and experience.'}`);
+  }
+  if (!result) throw new Error('Roblox returned an invalid asset permissions response.');
+  const granted = new Set((result.successAssetIds ?? []).map(String));
+  const failures = new Map((result.errors ?? []).map(error => [String(error.assetId), error.code]));
+  for (const id of batch.map(String)) {
+   if (granted.has(id) || failures.get(id) === 'PublicAssetCannotBeGrantedTo') continue;
+   results.push([id, failures.get(id) ?? 'No confirmation from Roblox']);
+  }
+ }
+ if (results.length) {
+  const messages = results.map(([id, reason]) => {
+   const paths = [...images.values()].filter(image => image.assetId === id).map(image => image.source);
+   return `${paths.join(', ')} (${id}): ${reason}`;
+  });
+  throw new Error(`Could not grant access to ${results.length} UI images:\n${messages.join('\n')}`);
+ }
+ log(`All ${ids.length} registered UI images are open use or granted to universe ${universeId}.`);
+}
+
 if (require.main === module) (async () => {
  const {values, positionals} = parseArgs({
   allowPositionals: true,
-  options: {'dry-run': {type: 'boolean'}, force: {type: 'boolean'}, trim: {type: 'boolean'}, into: {type: 'string'}},
+  options: {'dry-run': {type: 'boolean'}, force: {type: 'boolean'}, trim: {type: 'boolean'}, into: {type: 'string'}, 'grant-to': {type: 'string'}},
  });
+ const root = path.resolve(__dirname, '..');
+ if (values['grant-to'] !== undefined) {
+  if (positionals.length || values.force || values.trim || values.into !== undefined) {
+   throw new Error('Usage: node tools/import-ui.js --grant-to UNIVERSE_ID [--dry-run]');
+  }
+  await grantUIAccess(root, values['grant-to'], values);
+  return;
+ }
  if (positionals.length !== 1) {
   throw new Error('Usage: node tools/import-ui.js <png-or-directory> [--into RELATIVE_DIR] [--dry-run] [--force] [--trim]');
  }
- await importUI(path.resolve(__dirname, '..'), positionals[0], values);
+ await importUI(root, positionals[0], values);
 })().catch(error => {
  console.error(error.message);
  process.exitCode = 1;
 });
 
-module.exports = {importUI};
+module.exports = {importUI, grantUIAccess};

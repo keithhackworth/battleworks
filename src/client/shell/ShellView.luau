@@ -10,7 +10,7 @@ local function label(parent,name,text,size,color)
  return item
 end
 function View.new(context,title,subtitle)
- local self=setmetatable({context=context,buttons={},actions={},outlines={},connections={},order=0},View)
+ local self=setmetatable({context=context,buttons={},actions={},outlines={},buttonPadding={},connections={},order=0},View)
  local frame=Instance.new("Frame"); frame.Name=title; frame.AnchorPoint=Vector2.new(0,.5)
  frame.Position=UDim2.fromScale(.045,.5); frame.Size=UDim2.fromScale(.91,.9)
  frame.BackgroundColor3=Color3.fromRGB(15,25,29); frame.BackgroundTransparency=.08; frame.BorderSizePixel=0
@@ -32,6 +32,7 @@ function View.new(context,title,subtitle)
  local layout=Instance.new("UIListLayout"); layout.SortOrder=Enum.SortOrder.LayoutOrder; layout.Padding=UDim.new(0,9); layout.Parent=scroll
  local footer=label(frame,"Footer","YOUR TANKS. YOUR CODE. YOUR BATTLEFIELD.",10,muted)
  footer.Position=UDim2.new(0,24,1,-32); footer.Size=UDim2.new(1,-48,0,20)
+ self.chrome={limit=limit,accent=accent,eyebrow=eyebrow,heading=heading,hint=hint,footer=footer}
  return self
 end
 function View:button(name,text,action,primary)
@@ -43,6 +44,7 @@ function View:button(name,text,action,primary)
  button.BackgroundColor3=if primary then orange else Color3.fromRGB(32,47,52)
  button.Selectable=false; button.Parent=self.content
  local pad=Instance.new("UIPadding"); pad.PaddingLeft=UDim.new(0,16); pad.Parent=button
+ self.buttonPadding[button]=pad
  local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,7); corner.Parent=button
  local stroke=Instance.new("UIStroke"); stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border; stroke.Color=orange; stroke.Transparency=1; stroke.Parent=button
  self.outlines[button]=stroke

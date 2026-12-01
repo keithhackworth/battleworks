@@ -1,3 +1,4 @@
+local Markers = require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Layout and presentation for the existing World Editor controls.
 local Skin = require(script.Parent.WorldEditorSkin)
 local WorldSettings = require(game.ReplicatedStorage.Shared.WorldSettings)
@@ -172,7 +173,8 @@ function Presentation.install(view, context, ui)
 	end
 	local materialHeight = 50
 	view.startPlacement = button(quick, "PlaceStart", "Place start zone")
-	quickGroups.Start = {view.startPlacement}
+	view.markerType = button(quick, "MarkerType", "Numbered start")
+	quickGroups.Start = {view.markerType, view.startPlacement}
 
 	local contextPanels, actionGrids, subPanels, subGrids = {}, {}, {}, {}
 	local sectionHeaders = {}
@@ -215,7 +217,7 @@ function Presentation.install(view, context, ui)
 	local menuShield = shield("EditorMenuBackdrop", 5)
 	menuShield.BackgroundTransparency = 1
 	local dropdowns, dropdownCounts = {}, {}
-	local menuNames = {"File", "World", "View", "Test"}
+	local menuNames = {"File", "World", "View", "Games", "Test"}
 	local menuButtons = {}
 	local function closeDropdown()
 		menuShield.Visible = false
@@ -240,6 +242,7 @@ function Presentation.install(view, context, ui)
 	view.importMenu = button(toolbar, "ImportMenu", "Import JSON")
 	view.terrainVisibility = button(toolbar, "TerrainVisibility", "Hide Terrain")
 	view.scaleVisibility = button(toolbar, "ScaleVisibility", "Hide Tank Scale")
+	view.markerVisibility = button(toolbar, "MarkerVisibility", "Hide Gameplay Markers")
 	local fileControls = {view.newWorld, view.openWorld}
 	if context.royale then table.insert(fileControls, view.openPlayground) end
 	view.back.Text = if context.integratedEditor then "Leave Editor" else "Main Menu"
@@ -248,7 +251,9 @@ function Presentation.install(view, context, ui)
 	local sensitivityLabel = text(toolbar, "SensitivityHeading", "Camera sensitivity", 24)
 	view.focusSelected = button(toolbar, "FocusSelected", "Focus Selected  •  F")
 	dropdown("View", {view.terrainVisibility, view.soundVisibility, sensitivityLabel, view.cameraSensitivity,
-		view.frameWorld, view.focusSelected, view.scaleVisibility, view.traversability, view.inspect})
+		view.frameWorld, view.focusSelected, view.scaleVisibility, view.markerVisibility, view.traversability, view.inspect})
+	view.arenaGames = button(toolbar, "ArenaGameManager", "Game Mode Manager")
+	dropdown("Games", {view.arenaGames})
 	for _, name in ipairs(menuNames) do
 		local control = if name == "Test" then view.worlds else button(toolbar, name:gsub(" ", ""), name)
 		menuButtons[name] = control
@@ -265,11 +270,17 @@ function Presentation.install(view, context, ui)
 				if not wasOpen then menuShield.Visible = true; dropdowns[name].Visible = true end
 			end)
 		end
-		local menuIcons = {File = "folder", World = "world", View = "view", Test = "play"}
+		local menuIcons = {File = "folder", World = "world", View = "view", Games = "world", Test = "play"}
 		Skin.button(view, control, {icon = menuIcons[name], side = true, dropdown = dropdowns[name] ~= nil, gold = name == "Test", size = 13})
 	end
 
 	view.fileMenu = menuButtons.File
+	view.gamesMenu = menuButtons.Games
+	view.gamesMenu.Visible = false
+	function view:setArenaDeveloper(authorized)
+		self.gamesMenu.Visible = authorized
+		if not authorized and dropdowns.Games.Visible then closeDropdown() end
+	end
 
 	local settingsShield = shield("WorldSettingsModal", 18)
 	local settings = panel(settingsShield, "WorldSettings")
@@ -323,6 +334,9 @@ function Presentation.install(view, context, ui)
 			LayoutOrder = 10 + 2 * index, Size = UDim2.new(1,-8,0,28), Text = "", ClearTextOnFocus = false,
 			TextColor3 = cream, BackgroundColor3 = olive, Font = Enum.Font.Code, TextSize = 14})
 	end
+	view.arenaWorld = button(settingsList, "ArenaConfiguration", "Arena Configuration")
+	view.arenaWorld.LayoutOrder = 20
+	Skin.button(view, view.arenaWorld)
 	local settingsClose = button(settings, "Done", "Done", UDim2.new(1,-16,0,30), UDim2.new(0,8,1,-35))
 	settingsList.Size = UDim2.new(1,0,1,-42)
 	settings.Size = UDim2.fromScale(0.84,0.85)
@@ -403,9 +417,10 @@ function Presentation.install(view, context, ui)
 	view:on(closeMenu.Activated, function() objectMenu.Visible = false end)
 	local installedModal = view.isModal
 	function view:isModal()
-		return leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
+		return (self.arenaDialog and self.arenaDialog.frame.Visible) or leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
 	end
 	function view:dismissPresentation()
+		if self.arenaDialog and self.arenaDialog.frame.Visible then self.arenaDialog:hide();return true end
 		if self.library and self.library.picker.Visible then self.library:hide();return true end
 		if leaveShield.Visible then exitAction = nil; leaveShield.Visible = false; return true end
 		if materialPicker.Visible then materialPicker.Visible = false; return true end
@@ -437,7 +452,7 @@ function Presentation.install(view, context, ui)
 		{view.tools.Scale, "scale", "Scale"},
 		{view.tools.Terrain, "terrain", "Terrain"}, {view.tools.Audio, "audio", "Audio"},
 		{view.tools.Motion, "motion", "Motion"}, {view.tools.Physics, "physics", "Physics"},
-		{view.tools.StartZones, "start", "Starts", "Start Zones"},
+		{view.tools.StartZones, "start", "Markers", "Gameplay Markers"},
 	}
 	local railHeading = Skin.header(view.left, "EDITOR TOOLS")
 	local tooltip = text(view.left, "ToolTooltip", "", 20)
@@ -482,6 +497,37 @@ function Presentation.install(view, context, ui)
 
 	view.startPlacement.Text = "Place Next Start Zone"
 	view.startDetails = text(inspector, "StartZoneDetails", "", 38)
+	view.markerFields = {}
+	local properties = {}
+	for _, definition in Markers.types do
+		for key, field in definition.fields or {} do properties[key] = field end
+	end
+	local keys = {}
+	for key in properties do table.insert(keys,key) end
+	table.sort(keys)
+	for i, key in keys do
+		local label = text(groups.Placement, key .. "MarkerLabel", properties[key].label, 21)
+		label.LayoutOrder = 100 + i * 2
+		local field = make("TextBox", groups.Placement, {Name=key.."MarkerField", Size=UDim2.new(1,-8,0,26),
+			Text="", ClearTextOnFocus=false, LayoutOrder=101+i*2, Font=Skin.font})
+		Skin.field(view,field)
+		view.markerFields[key]={label=label,field=field}
+	end
+
+
+	view.objectiveFields = {}
+	for index, entry in ipairs({{"id","Objective ID"},{"team","Objective team (optional)"},{"modeId","Objective game mode (optional)"}}) do
+		local label = text(groups.Placement, entry[1].."ObjectiveLabel", entry[2], 21)
+		label.LayoutOrder = 300 + index*2
+		local field = make("TextBox", groups.Placement, {Name=entry[1].."ObjectiveField",Text="",ClearTextOnFocus=false,
+			Size=UDim2.new(1,-8,0,26),LayoutOrder=301+index*2,Font=Skin.font})
+		Skin.field(view,field)
+		view.objectiveFields[entry[1]]={label=label,field=field}
+	end
+	view.saveObjective=button(groups.Placement,"SaveObjective","Save Asset Objective")
+	view.removeObjective=button(groups.Placement,"RemoveObjective","Remove Asset Objective")
+	view.saveObjective.LayoutOrder=310;view.removeObjective.LayoutOrder=311
+	Skin.button(view,view.saveObjective);Skin.button(view,view.removeObjective)
 
 	local shared = list(inspector)
 	local gridHeading = text(shared, "GridIncrement", "Grid increment (studs)", 20)
@@ -570,10 +616,10 @@ function Presentation.install(view, context, ui)
 		area(view.soundRelationships, 4, fieldsTop, w - 8, h - fieldsTop - 4)
 		area(view.brushPanel, 4, content, w - 8, h - content - 4)
 		area(assetPreview, 4, content, w - 8, h - content - 4)
-		local toolNames = {StartZones = "START ZONES"}
+		local toolNames = {StartZones = "GAMEPLAY MARKERS"}
 		local toolName = toolNames[toolMode] or toolMode:upper()
 		toolsTitle.Text = if w < 170 then toolName .. " SETTINGS" else "TOOL SETTINGS - " .. toolName
-		local contexts = {Placement = "OBJECT", Rotation = "ROTATION", Start = "START ZONES", Sound = "AUDIO", Terrain = "TERRAIN"}
+		local contexts = {Placement = "OBJECT", Rotation = "ROTATION", Start = "GAMEPLAY MARKERS", Sound = "AUDIO", Terrain = "TERRAIN"}
 		local propertyContext = contexts[current] or current:upper()
 		selectionTitle.Text = if browsing then "ASSET PREVIEW" elseif w < 225 then propertyContext .. " PROPERTIES"
 			else "SELECTION PROPERTIES - " .. propertyContext
@@ -591,7 +637,7 @@ function Presentation.install(view, context, ui)
 	end
 	function view:applyContext()
 		local current = if toolMode == "Terrain" then "Terrain"
-			elseif toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select") and selection and selection.slot) then "Start"
+			elseif toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select" or toolMode == "Rotate") and selection and (selection.slot or selection.kind)) then "Start"
 			elseif toolMode == "Rotate" then "Rotation"
 			elseif toolMode == "Audio" then "Sound"
 			elseif toolMode == "Physics" or toolMode == "Motion" then toolMode else "Placement"
@@ -621,7 +667,7 @@ function Presentation.install(view, context, ui)
 		view.snapReadout.Visible = not start and fitMode ~= nil
 		for name, group in pairs(groups) do
 			local objectProperties = selected and name == current and (name ~= "Sound" or selection.sound ~= nil)
-			local startProperties = start and name == "Placement" and selected and selection.slot ~= nil
+			local startProperties = start and name == "Placement" and selected
 			group.Visible = not browsing and (objectProperties or startProperties)
 		end
 		for name, controls in pairs(contextPanels) do
@@ -635,15 +681,28 @@ function Presentation.install(view, context, ui)
 		end
 		for _, name in ipairs({"x", "y", "z", "sizeX", "sizeY", "sizeZ", "scale", "yaw"}) do
 			local isSize = name:match("^size") ~= nil
-			local visible = if start then name == "x" or name == "z" or name == "yaw"
+			local visible = if start then selected and (selection.slot~=nil or selection.kind~=nil) and (name == "x" or name == "z" or name == "yaw")
 				elseif isSize then toolMode == "Resize" elseif name == "scale" then toolMode == "Scale"
 				elseif name == "yaw" then false else toolMode ~= "Resize" and toolMode ~= "Scale"
 			if name == "yaw" then
 				local parent = if start then groups.Placement else groups.Rotation
 				view.fieldLabels.yaw.Parent, view.fields.yaw.Parent = parent, parent
-				visible = true
+				if not start then visible = true end
 			end
 			view.fields[name].Visible, view.fieldLabels[name].Visible = visible, visible
+		end
+
+		local objective = toolMode=="StartZones" and selected and selection.asset~=nil and selection.sound==nil
+		for _,record in self.objectiveFields do
+			record.field.Visible=objective==true;record.label.Visible=objective==true
+		end
+		self.saveObjective.Visible=objective==true
+		self.removeObjective.Visible=objective==true and self.assetObjective~=nil
+		for key, record in self.markerFields do
+			local definition = selection and Markers.types[selection.kind]
+			local visible = start and definition and definition.fields and definition.fields[key] ~= nil
+			record.field.Visible = visible==true
+			record.label.Visible = visible==true
 		end
 		self.brushPanel.Visible = current == "Terrain"
 		self.startDetails.Visible = start
@@ -672,8 +731,8 @@ function Presentation.install(view, context, ui)
 		end
 	end
 	function view:setStartCount(count)
-		local caption = string.format("Start Zones (%d/5)", count)
-		self.placeStart.Text = string.format("Starts %d/5", count)
+		local caption = string.format("Numbered starts (%d/5)", count)
+		self.placeStart.Text = "Markers"
 		self.startDetails.Text = caption .. "\nPlace on clear ground, 40 studs apart."
 	end
 	view:on(view.inspect.Activated, function() inspectorOverride = not inspecting; view:layout() end)
@@ -691,7 +750,7 @@ function Presentation.install(view, context, ui)
 		local center = math.max(0, w - left - right)
 		area(toolbar, 0, 0, w, top)
 		local offset = 5
-		local menuWidth = if compact then math.clamp(math.floor(w * 0.19), 56, 81) else 96
+		local menuWidth = if compact then math.clamp(math.floor((w - 34) / 5), 43, 81) else 96
 		for _, name in ipairs(menuNames) do
 			local control = menuButtons[name]
 			local x = if name == "Test" then w - menuWidth - 5 else offset

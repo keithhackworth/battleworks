@@ -1,5 +1,6 @@
 -- Private saved-world UI. All network waits are cancellable from this screen.
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
+local Filter=require(game.ReplicatedStorage.Shared.ArenaWorldFilter)
 local Skin=require(script.Parent.WorldEditorSkin)
 local Library={};Library.__index=Library
 local function make(class,parent,props)
@@ -96,6 +97,7 @@ function Library:buildPicker()
  self.pickerOpen=button(picker,"Open",0,0,72);self.pickerOpen.Position=UDim2.new(1,-164,1,-40)
  self.pickerDelete=button(picker,"Delete",12,0,112);self.pickerDelete.Position=UDim2.new(0,12,1,-40)
  for _,control in {refresh,cancel,self.pickerOpen,self.pickerDelete} do Skin.button(style,control) end
+ self:buildArenaFilters(picker,style)
  self.pickerOpen.Activated:Connect(function() self:openSelected() end)
  cancel.Activated:Connect(function() self:hide() end)
  refresh.Activated:Connect(function() self:run(function(epoch) self:fetch(epoch) end) end)
@@ -118,6 +120,127 @@ function Library:buildPicker()
   end)
  end)
 end
+local formats={one_vs_one="1v1",two_vs_two="2v2",three_vs_three="3v3"}
+local function choices(entries)
+ local result={}
+ for id,name in entries do table.insert(result,{id=id,name=name}) end
+ table.sort(result,function(a,b)return a.name<b.name or (a.name==b.name and a.id<b.id) end)
+ return result
+end
+
+function Library:buildArenaFilters(picker,style)
+ self.arenaFilterToggle=button(picker,"Filters",0,45,68)
+ self.arenaFilterToggle.Position=UDim2.new(1,-168,0,44);self.arenaFilterToggle.Visible=false
+ Skin.button(style,self.arenaFilterToggle)
+ self.arenaFilterRow=Skin.inset(picker,"ArenaFilters")
+ self.arenaFilterRow.Position=UDim2.fromOffset(12,79);self.arenaFilterRow.Size=UDim2.new(1,-24,0,84)
+ self.arenaFilterRow.ZIndex=4;self.arenaFilterRow.Active=true;self.arenaFilterRow.Visible=false
+ self.arenaFilterToggle.Activated:Connect(function() self.arenaFilterRow.Visible=not self.arenaFilterRow.Visible end)
+ local done=button(self.arenaFilterRow,"Done",0,0,72)
+ done.Position=UDim2.new(1,-76,1,-27);done.Size=UDim2.fromOffset(72,23)
+ Skin.button(style,done)
+ done.Activated:Connect(function() self.arenaFilterRow.Visible=false end)
+ self.arenaFilterButtons={}
+ local definitions={{"arena","Arena"},{"mode","Compatible"},{"assignment","Assigned"},{"format","Format"},
+  {"publication","Catalog"},{"private","Private"}}
+ for index,definition in definitions do
+  local key,label=definition[1],definition[2]
+  local control=button(self.arenaFilterRow,label,0,0,0)
+  control.Position=UDim2.new(((index-1)%3)/3,0,0,math.floor((index-1)/3)*27)
+  control.Size=UDim2.new(1/3,-4,0,25);control.TextScaled=true
+  make("UITextSizeConstraint",control,{MaxTextSize=12})
+  self.arenaFilterButtons[key]={control=control,label=label}
+  Skin.button(style,control)
+  control.Activated:Connect(function()
+   local options=self.arenaChoices[key] or {}
+   local current=0
+   for i,option in options do if option.id==self.arenaFilters[key] then current=i end end
+   local choice=options[current+1]
+   self.arenaFilters[key]=choice and choice.id
+   control.Text=label..": "..(choice and choice.name or "Any")
+   self:renderPicker()
+  end)
+ end
+ self.arenaPublish=button(picker,"Publish",0,0,100)
+ self.arenaWithdraw=button(picker,"Withdraw",0,0,98)
+ for i,control in {self.arenaPublish,self.arenaWithdraw} do
+  control.Size=UDim2.new(.48,-6,0,23);control.Position=UDim2.new((i-1)*.5,12,1,-104);control.Visible=false
+  Skin.button(style,control)
+ end
+ self.arenaPublish.Activated:Connect(function() self:publishArena("ArenaPublishWorld") end)
+ self.arenaWithdraw.Activated:Connect(function() self:publishArena("ArenaWithdrawWorld") end)
+end
+
+function Library:setArenaFiltersVisible(visible)
+ self.arenaFilterToggle.Visible=visible
+ if not visible then self.arenaFilterRow.Visible=false end
+ self.search.Size=UDim2.new(1,if visible then -185 else -116,0,30)
+ self.pickerList.Size=UDim2.new(1,-24,1,-202-(if visible and self.arenaDeveloper then 20 else 0))
+end
+
+function Library:fetchArena(epoch)
+ if self.arenaLoading==epoch then return end
+ self.arenaLoading=epoch
+ task.spawn(function()
+  local ok,response=pcall(self.request,"ArenaListWorlds")
+  if self.arenaLoading==epoch then self.arenaLoading=nil end
+  if not self:current(epoch) or not self.picker.Visible then return end
+  if not ok or type(response)~="table" or not response.ok then
+   self.arenaError="Arena metadata unavailable. Saved worlds can still be opened."
+   if not self.busy then self:renderPicker() end
+   return
+  end
+  self.arenaError=nil
+  self.arena=response.worlds
+  self.arenaDeveloper=response.developer
+  local names,availableFormats={},{}
+  for id,name in formats do availableFormats[id]=name end
+  for _,info in self.arena do
+   for _,mode in info.modes or {} do names[mode.id]=mode.name end
+   for _,format in info.metadata.formats do availableFormats[format]=availableFormats[format] or format end
+  end
+  self.arenaChoices={arena={{id=true,name="Eligible"}},private={{id=true,name="Ready"}},mode=choices(names),
+   assignment=choices(names),format=choices(availableFormats),publication=choices({
+    published="Published",unpublished="Unpublished",withdrawn="Withdrawn",changed="Draft changed",
+   })}
+  for key,entry in self.arenaFilterButtons do
+   entry.control.Text=entry.label..": Any"
+   for _,choice in self.arenaChoices[key] do
+    if self.arenaFilters[key]==choice.id then entry.control.Text=entry.label..": "..choice.name end
+   end
+  end
+  self:setArenaFiltersVisible(true)
+  self:renderPicker()
+ end)
+end
+
+function Library:updateArenaActions(world)
+ local info=world and self.arena and self.arena[world.id]
+ local pointer=info and info.publication
+ self.arenaPublish.Visible=self.arenaDeveloper==true and info~=nil and info.publicReady==true and not info.needsSourceSave and (not pointer or not pointer.active or info.changed)
+ self.arenaWithdraw.Visible=self.arenaDeveloper==true and pointer~=nil and pointer.active
+ self.arenaPublish.Text=if pointer and pointer.active then "Publish updated revision" else "Publish saved world"
+ if info and not self.busy then
+  local status=if info.error then "Arena validation: "..info.error elseif pointer and pointer.active then
+   (if info.changed then "Published with unpublished draft changes" else "Published")
+   elseif info.publicReady then "Ready for official publication"
+   elseif pointer then "Withdrawn" else "Unpublished"
+  self.pickerStatus.Text=status..(if info.needsSourceSave then "  /  Resave Arena configuration for this revision." else "")..(if info.privateReady then "  /  Ready for private matches when available" else "")
+ end
+end
+
+function Library:publishArena(action)
+ local world=self.selectedWorld
+ local info=world and self.arena and self.arena[world.id]
+ if not info or not self.arenaDeveloper then return end
+ self:run(function(epoch)
+  self:call(action,{id=world.id,revision=info.revision,sourceIdentity=info.sourceIdentity,publicationRevision=info.publication and info.publication.revision or 0})
+  if not self:current(epoch) then return end
+  self.busy=false
+  self:fetchArena(epoch)
+ end)
+end
+
 function Library:selectWorld(world)
  if self.selectedWorld~=world then self:cancelDelete() end
  self.selectedWorld=world
@@ -126,6 +249,7 @@ function Library:selectWorld(world)
  end
  self.pickerOpen.Interactable=world~=nil
  self.pickerDelete.Interactable=world~=nil
+ self:updateArenaActions(world)
  Skin.refresh(self.pickerOpen);Skin.refresh(self.pickerDelete)
 end
 function Library:renderPicker()
@@ -135,7 +259,8 @@ function Library:renderPicker()
  local query=self.search.Text:lower()
  local worlds={}
  for _,world in ipairs(self.worlds or {}) do
-  if world.name:lower():find(query,1,true) or world.id:lower():find(query,1,true) then table.insert(worlds,world) end
+  if (world.name:lower():find(query,1,true) or world.id:lower():find(query,1,true))
+   and Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {}) then table.insert(worlds,world) end
  end
  local key=self.sortKey or "name"
  table.sort(worlds,function(a,b)
@@ -167,10 +292,10 @@ function Library:renderPicker()
   end)
  end
  self:selectWorld(selected)
- if not self.busy then
-  local prompt=if #worlds==0 then (if query=="" then "No saved worlds." else "No worlds match your search.")
-   else string.format("%d saved worlds shown. Opening replaces the current draft.",#worlds)
-  self.pickerStatus.Text=(self.pickerStorage or "")..prompt
+ if not self.busy and not (selected and self.arena and self.arena[selected.id]) then
+  local prompt=(if #worlds==0 then (if query=="" then "No saved worlds." else "No worlds match your search.")
+   else string.format("%d saved worlds shown. Opening replaces the current draft.",#worlds))
+  self.pickerStatus.Text=(self.pickerStorage or "")..prompt..(if self.arenaError then " "..self.arenaError else "")
  end
 end
 function Library:loadWorld(world,epoch)
@@ -218,6 +343,7 @@ function Library:fetch(epoch, retryBusy)
   self.worlds=result.worlds
   self.busy=false
   self:renderPicker()
+  self:fetchArena(epoch)
   return
  end
  for _,node in self.list:GetChildren() do if node:IsA("GuiObject") then node:Destroy() end end
@@ -273,6 +399,8 @@ function Library:open(document,mode)
  if self.picker.Visible then
   self.busy=true
   self.selectedWorld=nil;self.worlds=nil;self.pickerStorage=nil;self.search.Text=""
+  self.arena=nil;self.arenaFilters={};self.arenaDeveloper=false;self.arenaError=nil
+  self:setArenaFiltersVisible(false)
   self:renderPicker()
   self.busy=false
   self:run(function(epoch)
@@ -311,6 +439,10 @@ function Library:saveWorld(play)
    local saved=self:call("Save",{document=copy,revision=revision})
    if not self:current(epoch) then return end
    revision=saved.revision
+   if saved.document and saved.document.gameplay then
+    copy.gameplay.sourceIdentity=saved.document.gameplay.sourceIdentity
+    self.document.gameplay.sourceIdentity=copy.gameplay.sourceIdentity
+   end
    self.revisions[copy.id]=revision
    self.saved[copy.id]=copy
    self.status.Text=(if saved.temporary then "STUDIO SESSION ONLY • " elseif saved.storage=="Http" then "Saved to world service • " else "Saved to your account • ").."revision "..revision

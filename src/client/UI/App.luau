@@ -38,6 +38,10 @@ function App.new(parent, options)
 	local visibleLayout
 	local router
 	local editorView = false
+	local function updateVisibility()
+		gui.Enabled = not (editorView and parent:GetAttribute("BattleWorksGameplayActive")==true)
+	end
+	local gameplayChanged = parent:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(updateVisibility)
 
 	local function getLayout(name)
 		if instances[name] then return instances[name] end
@@ -76,7 +80,8 @@ function App.new(parent, options)
 		end
 		visibleLayout = layout
 		editorView = page.editor == true
-		root.BackgroundTransparency = if page.playground or editorView then 1 else 0
+		updateVisibility()
+		root.BackgroundTransparency = if page.playground and not editorView then 1 else 0
 		if layout.setPlayground then layout:setPlayground(page.playground == true, editorView) end
 		layout.root.Visible = true
 	end
@@ -93,6 +98,7 @@ function App.new(parent, options)
 		router = router,
 		layouts = instances,
 		watcher = watcher,
+		gameplayChanged = gameplayChanged,
 		resized = resized,
 	}, App)
 
@@ -107,6 +113,7 @@ end
 function App:destroy()
 	if self.destroyed then return end
 	self.destroyed = true
+	self.gameplayChanged:Disconnect()
 	self.watcher()
 	self.router:destroy()
 	for _, layout in pairs(self.layouts) do layout:destroy() end

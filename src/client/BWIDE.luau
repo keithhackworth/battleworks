@@ -3,6 +3,9 @@ local Config=require(game.ReplicatedStorage.Shared.BWConfig)
 local EditorController=require(script.Parent.BWEditorController)
 local Parser=require(game.ReplicatedStorage.Shared.BWParser)
 local Hardware=require(game.ReplicatedStorage.Shared.BWChassis)
+local Workbench=require(script.Parent.shell.HardwareWorkbench)
+local Allocation=require(game.ReplicatedStorage.Shared.BusAllocation)
+local Components=require(game.ReplicatedStorage.Shared.VehicleComponents)
 local HandbookView=require(script.Parent.BWHandbookView)
 local IDE={}
 IDE.__index=IDE
@@ -121,6 +124,41 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource)
     handbook.Text="BW Handbook"; handbook.TextSize=12; handbook.Selectable=true; self.handbookButton=handbook
     self.handbook=HandbookView.new(frame)
     local function connect(event,callback) table.insert(self.connections,event:Connect(callback)) end
+    local mode=text(panel,"TextButton","HardwareViewMode")
+    mode.Position=UDim2.new(.5,4,1,-28);mode.Size=UDim2.new(.5,-4,0,28)
+    mode.Text="Advanced / diagnostics";mode.TextSize=11;mode.Visible=false
+    local status=text(panel,"TextLabel","HardwareStatus")
+    status.BackgroundTransparency=1;status.TextWrapped=true;status.TextSize=11
+    status.Position=UDim2.new(0,0,1,-51);status.Size=UDim2.new(1,0,0,21);status.Visible=false
+    self.hardwareWorkbenchStatus=status
+    local function report(reason)
+     mode.Text=if self.hardwareAdvanced then "Bus & devices" else "Advanced / diagnostics"
+     status.Text=reason or "Apply with the program stopped."
+    end
+    report()
+    self.workbench=Workbench.new(panel,connect,{
+     active=function()return frame.Visible and panel.Visible and self.workbench.frame.Visible end,
+     allocate=function(id,value)
+      Allocation.adjust(self.hardwareDraft.devices,id,math.floor(value*10+.5)/10)
+      self:updateHardwareWorkbench();self.workbench:focusDevice(id);report()
+     end,
+     assign=function(id,bus)
+      if not Allocation.assign(self.hardwareDraft.devices,id,bus,Hardware.Tiers[self.hardwareDraft.tier].threads) then
+       report("Bus "..bus.." has insufficient capacity")
+       return
+      end
+      self:updateHardwareWorkbench();report()
+      return true
+     end,
+    })
+    self.workbench.frame.Size=UDim2.new(1,0,1,-54);self.workbench.frame.Visible=false
+    self.hardwareViewToggle=mode
+    connect(mode.Activated,function()
+     self:releaseTextFocus()
+     self.hardwareAdvanced=not self.hardwareAdvanced
+     self:updateHardwarePresentation()
+     report()
+    end)
  local title=text(frame,"TextLabel","EditorTitleBar");title.Position=UDim2.fromOffset(0,0);title.Size=UDim2.new(1,-148,0,24);title.Text="BW Editor • drag to move";title.Active=true;self.titleBar=title
  local close=text(frame,"TextButton","CloseEditor");close.Position=UDim2.new(1,-32,0,0);close.Size=UDim2.fromOffset(32,24);close.Text="×";self.closeButton=close
  connect(close.Activated,function()self:close()end)
@@ -142,12 +180,19 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource)
     end)
     connect(hardware.Activated,function()
         self:releaseTextFocus()
+        self.workbench:cancelDrag()
         panel.Visible=not panel.Visible; scroll.Visible=not panel.Visible; tools.Visible=not panel.Visible
+        self:updateHardwarePresentation()
     end)
     connect(apply.Activated,function()
         configEditor:ReleaseFocus()
-        local configuration,reason=self:parseHardware(configEditor.Text)
-        if not configuration then diagnostics.Text="Configuration: "..reason; return end
+        local configuration,reason
+        if self.workbench.frame.Visible then
+         configuration=self.hardwareDraft and Hardware.copy(self.hardwareDraft)
+        else
+         configuration,reason=self:parseHardware(configEditor.Text)
+        end
+        if not configuration then diagnostics.Text="Configuration: "..(reason or "hardware unavailable"); return end
         if onConfigure then onConfigure(configuration) end
     end)
     connect(toggle.Activated,function()
@@ -213,6 +258,7 @@ function IDE:releaseTextFocus()
  self.configEditor:ReleaseFocus()
 end
 function IDE:close()
+ self.workbench:cancelDrag()
  if self.window then self.window.stop()end
  self.editorController:release()
 	self.handbook:close()
@@ -429,6 +475,36 @@ function IDE:receiveRuntime(id,reading)
  self.runtimeReadings[id]=reading
  self:receiveTankSource(id,reading)
 end
+function IDE:updateHardwareWorkbench()
+ local config=self.hardwareDraft
+ local state=self.lastObservedState
+ if not config or not state or not state.tankType then return end
+ local profile=Components.forWeapon(state.tankType,state.weaponId)
+ self.workbench:update(config.devices,Hardware.Tiers[config.tier].threads,config,profile,true)
+end
+
+function IDE:updateHardwarePresentation()
+ local graphical=self.configEditor.TextEditable and self.hardwareDraft~=nil
+  and self.lastObservedState~=nil and self.lastObservedState.tankType~=nil
+ local showGraphical=graphical and not self.hardwareAdvanced
+ self.workbench.frame.Visible=showGraphical
+ self.configEditor.Visible=not showGraphical
+ self.diagnosticScroll.Visible=not showGraphical
+ self.hardwareViewToggle.Visible=graphical
+  self.hardwareWorkbenchStatus.Visible=showGraphical
+ if showGraphical and self.hardwarePanel.Visible then
+  local state=self.lastObservedState
+  local profileKey=state.tankType..":"..(state.weaponId or "")
+  if self.workbench.currentDevices~=self.hardwareDraft.devices or self.hardwareProfileKey~=profileKey then
+   self.hardwareProfileKey=profileKey
+   self:updateHardwareWorkbench()
+  end
+ else
+  self.workbench:cancelDrag()
+  self.workbench:closeBusPicker()
+ end
+end
+
 function IDE:renderRuntime()
  local reading=self.runtimeReadings[self.tankId]; if not reading then return end
  local own=self.lastObservedState
@@ -448,6 +524,21 @@ function IDE:renderRuntime()
    for _,name in names do local d=config.devices[name]; table.insert(lines,string.format("%s %d %g",name,d.bus,d.allocation)) end
    self.configEditor.Text=table.concat(lines,"\n")
   end
+  if self.configEditor.TextEditable then
+   local busKey={tostring(self.tankId),config.tier}
+   for name,device in config.devices do table.insert(busKey,name..":"..device.bus..":"..tostring(device.allocation)) end
+   table.sort(busKey)
+   busKey=table.concat(busKey,";")
+   if busKey~=self.hardwareDraftKey or (reading.configurationResult and self.configurationAck~=reading.configurationResult) then
+    self.hardwareDraft=Hardware.copy(config)
+    self.hardwareDraftKey=busKey
+   end
+   self.configurationAck=reading.configurationResult
+  else
+   self.hardwareDraft=nil;self.hardwareDraftKey=nil;self.configurationAck=nil
+  end
+  self:updateHardwarePresentation()
+  if reading.configurationResult then self.hardwareWorkbenchStatus.Text="Config: "..reading.configurationResult end
   self.lastHardwareTank=self.tankId
  end
  local spec=Hardware.Tiers[config and config.tier or "Hexadeca"]
@@ -520,6 +611,7 @@ function IDE:update(state)
 	self.output.TextColor3=if status=="error" then Color3.fromRGB(255,157,125) else Color3.fromRGB(238,239,220)
 end
 function IDE:destroy()
+ self.workbench:destroy()
  if self.window then self.window.stop()end
  self.editorController:destroy()
 	self.destroyed=true

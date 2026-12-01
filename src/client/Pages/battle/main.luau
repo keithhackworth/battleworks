@@ -19,8 +19,13 @@ return {
    local ok,message=TrainingGrounds.enter(tankId)
    assert(ok,message)
    if view then view:exit() end
-   context.scope:add(TrainingGrounds.leave)
+   TrainingGrounds.setReturnRoute(context.params and context.params.returnRoute)
+   context.scope:add(function()
+    TrainingGrounds.setReturnRoute(nil)
+    TrainingGrounds.leave()
+   end)
   end
+  if context.params and context.params.tankId then enter(context.params.tankId);return end
   local network=game.ReplicatedStorage:FindFirstChild("TankNetwork")
   local garage=network and network:FindFirstChild("GarageConfiguration")
   local function loadRoster()

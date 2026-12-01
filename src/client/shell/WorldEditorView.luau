@@ -1,3 +1,4 @@
+local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Editor UI only. Picking, transactions and world geometry live elsewhere.
 local Placement=require(game.ReplicatedStorage.Shared.ModelPlacement)
 local Document=require(game.ReplicatedStorage.Shared.WorldEditorDocument)
@@ -327,8 +328,8 @@ function View:selection(entry,item)
  self.regenerationDelay.Visible=destructible;self.regenerationLabel.Visible=destructible
  self.regenerationDelay.TextEditable=enabled
  if destructible and focused~=self.regenerationDelay then self.regenerationDelay.Text=tostring(entry.regenerationDelay or Document.DefaultRegenerationDelay) end
- if entry and entry.slot then
-  self.selected.Text="PLAYER "..entry.slot.." STARTING AREA\nRoom for three tanks"
+ if entry and (entry.slot or entry.kind) then
+  self.selected.Text=if entry.kind then Markers.label(entry) else "PLAYER "..entry.slot.." STARTING AREA\nRoom for three tanks"
   for key,field in self.fields do
    local n=({x=entry.position[1],z=entry.position[3],yaw=entry.heading})[key]
    if focused~=field then

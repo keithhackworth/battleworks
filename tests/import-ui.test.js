@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
-const {importUI} = require('../tools/import-ui');
+const {importUI, grantUIAccess} = require('../tools/import-ui');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64');
 const replacement = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAQAAABeK7cBAAAADUlEQVR4nGNkYGBgAAAACgAC4y4RgwAAAABJRU5ErkJggg==', 'base64');
@@ -135,4 +135,36 @@ test('trim uploads cropped pixels, preserves originals, and caches by trim mode'
  }
  await run({});
  assert.deepEqual(uploads, [[4, 4], [4, 4], [8, 6], [8, 6]]);
+});
+
+test('UI permission repair grants only the selected universe and reports partial failures', async t => {
+ const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bw-ui-access-'));
+ t.after(() => fs.rm(root, {recursive: true, force: true}));
+ const file = path.join(root, 'assets/ui-manifest.json');
+ const images = ['dogtags/steel/tag.png', 'editor/icons.png', 'editor/terrain-materials.png'].map((source, index) => ({
+  name: path.basename(source, '.png'), source, assetId: String(101 + index),
+  sha256: 'a'.repeat(64), width: 100, height: 100,
+ }));
+ await fs.mkdir(path.dirname(file));
+ const manifest = JSON.stringify({version: 1, images});
+ await fs.writeFile(file, manifest);
+ const calls = [];
+ const fetcher = async (url, options) => {
+  calls.push({url, ...options, body: JSON.parse(options.body)});
+  return Response.json({
+   successAssetIds: [101],
+   errors: [{assetId: 102, code: 'CannotManageAsset'}, {assetId: 103, code: 'PublicAssetCannotBeGrantedTo'}],
+  });
+ };
+ const env = {ROBLOX_API_KEY: 'test-key'};
+ await grantUIAccess(root, '123', {'dry-run': true}, () => {}, {}, fetcher);
+ assert.equal(calls.length, 0);
+ await assert.rejects(grantUIAccess(root, '123', {}, () => {}, env, fetcher), /editor\/icons\.png \(102\): CannotManageAsset/);
+ assert.deepEqual(calls, [{
+  url: 'https://apis.roblox.com/asset-permissions-api/v1/assets/permissions',
+  method: 'PATCH',
+  headers: {'x-api-key': 'test-key', 'content-type': 'application/json'},
+  body: {subjectType: 'Universe', subjectId: '123', action: 'Use', requests: [101, 102, 103].map(assetId => ({assetId}))},
+ }]);
+ assert.equal(await fs.readFile(file, 'utf8'), manifest);
 });

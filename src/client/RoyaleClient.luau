@@ -55,9 +55,9 @@ function Client.start(inLab)
  if not garage then return {ok=false,message="Garage unavailable in this session."} end
  return garage:InvokeServer(...)
 end
-local function worldRequest(action,payload)
-  local worlds=network:FindFirstChild("PlayerWorlds");assert(worlds,"Saved worlds are unavailable in this build")
-  return worlds:InvokeServer(action,payload)
+ local invokeWorld=require(script.Parent.shell.WorldRequest)
+ local function worldRequest(action,payload)
+  return invokeWorld(network,action,payload)
  end
  local function ensureShell()
   if not shell then
@@ -65,6 +65,12 @@ local function worldRequest(action,payload)
     royale=true,garageRequest=garageRequest,
     onHome=if startsAtHome then grounds.openHome else nil,
     integratedEditor=startsAtHome,
+    joinArenaTest=if not inLab then function()
+     destination="ArenaEditorTest"
+     local joined=session:join()
+     destination=nil
+     return joined
+    end else nil,
     labTravel=if labRemote then function(action)labRemote:FireServer(action)end else nil,
     selectExperiment=if inLab then function(id)experiment=id;session:join()end else nil,
    })
@@ -223,6 +229,7 @@ local function worldRequest(action,payload)
   if not battle:setControl(control,sameLease) then return end
   notice.Text=nextReading.message or "";notice.Visible=notice.Text~=""
   reading=nextReading
+  if grounds then menu.Text=if grounds.returnDestination()=="motor_pool" then "Motor Pool" else "Main Menu" end
   if coursePanel then coursePanel.Visible=false end
   if reading.mode~="OnFoot"then stopSprint()end
   modePending=false
@@ -249,11 +256,15 @@ local function worldRequest(action,payload)
  UIS.WindowFocusReleased:Connect(stopSprint)
  UIS.TextBoxFocused:Connect(stopSprint)
  GuiService.MenuOpened:Connect(stopSprint)
- Actions:BindAction("BattleWorksExitTank",function(_,state)
-  if session.mode~="Battle" or not reading or not reading.selected or UIS:GetFocusedTextBox()or battle.inputController.textEntryActive then return Enum.ContextActionResult.Pass end
-  if state==Enum.UserInputState.Begin then request("Exit")end
+ -- Keep the seated exit action ahead of Roblox world/UI bindings after focus is restored.
+ Actions:BindActionAtPriority("BattleWorksExitTank",function(_,state)
+  local controls=battle.inputController
+  if state~=Enum.UserInputState.Begin or session.mode~="Battle" or not reading or not reading.selected
+   or not controls.focused or controls.menuOpen or controls.studioDemoOpen
+   or UIS:GetFocusedTextBox() or controls.textEntryActive then return Enum.ContextActionResult.Pass end
+  request("Exit")
   return Enum.ContextActionResult.Sink
- end,false,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
+ end,false,3000,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
  request("Sync")
  if grounds then
   grounds.register(function(tankId)

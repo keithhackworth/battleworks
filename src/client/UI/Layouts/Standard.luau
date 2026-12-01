@@ -49,12 +49,16 @@ function Standard.new(parent, options, spacing)
 
 	local playground, editor, expanded = false, false, true
 	local lastState
+	local function showsChest()
+		return boxAsset ~= nil and not playground and (not editor or expanded)
+	end
 	local function update()
 		header.root.Visible = not playground or expanded
-		local showBox = boxAsset ~= nil and (not editor or expanded)
+		local showBox = showsChest()
 		if artwork then artwork.Visible = showBox end
 		toggle.BackgroundTransparency = if showBox then 1 else 0
-		toggle.Text = if showBox then "" elseif expanded then "Hide Menu" else "Menu"
+		toggle.AutoButtonColor = not showBox
+		toggle.Text = if showBox then "" elseif playground then "MENU" elseif expanded then "Hide Menu" else "Menu"
 		setSurfaceVisible(not playground and not editor)
 		menu:setRetracted(not expanded)
 		if lastState then layout:resize(lastState) end
@@ -80,9 +84,9 @@ function Standard.new(parent, options, spacing)
 		lastState = state
 		local width = math.max(0, state.viewport.X - 2 * margin)
 		local navWidth = math.min(state.navWidth, width)
-		local showBox = boxAsset ~= nil and (not editor or expanded)
-		local toggleWidth = if editor and not expanded then math.min(navWidth,72) else navWidth
-		local toggleHeight = if showBox then toggleWidth * boxAsset.height / boxAsset.width else 29
+		local showBox = showsChest()
+		local toggleWidth = if playground or (editor and not expanded) then math.min(navWidth,72) else navWidth
+		local toggleHeight = if showBox then toggleWidth * boxAsset.height / boxAsset.width elseif playground then 32 else 29
 		local visibleToggleTop = state.topbarBottom + 1
 		-- The visible lid starts below the transparent band in menu_box2.png.
 		local topPadding = if showBox then toggleHeight * (91 / 896) else 0
@@ -102,7 +106,8 @@ function Standard.new(parent, options, spacing)
 		local expandedHeight = if boxAsset then navWidth * boxAsset.height / boxAsset.width else 29
 		local menuTop = if editor then math.max(top, visibleToggleTop + expandedHeight * 0.90) else math.max(top, toggleTop + toggleHeight)
 		local parking = Vector2.new(margin + toggleWidth / 2, toggleTop + toggleHeight * 0.49)
-		local boxHook = if showBox then Vector2.new(margin + toggleWidth * 0.105, toggleTop + toggleHeight * 0.88) else nil
+		local boxHook = if showBox then Vector2.new(margin + toggleWidth * 0.105, toggleTop + toggleHeight * 0.88)
+			elseif playground then Vector2.new(margin + toggleWidth / 2, toggleTop + toggleHeight) else nil
 		menu.onTagHeightChanged = function(tagHeight)
 			local headerHeight = header:resize(headerWidth, state.headerHeight, state.scale, tagHeight)
 			local panelTop = state.headerTop + headerHeight + headerGap

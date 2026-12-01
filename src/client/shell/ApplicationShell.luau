@@ -46,6 +46,13 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
   return session:join()
  end
  context.playWorld=self.playWorld
+ if options.joinArenaTest then
+  context.playArenaTest=function()
+   if session.mode~="Menu" then return false end
+   self.playtest={arenaTest=true}
+   return options.joinArenaTest()
+  end
+ end
  context.home=function()
   if options.onHome and options.onHome() then return end
   self.playtest=nil

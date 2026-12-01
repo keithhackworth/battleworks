@@ -1,0 +1,122 @@
+local Markers=require(script.Parent.GameplayMarkers)
+local Height=require(script.Parent.WorldHeightfield)
+local Traversal=require(script.Parent.TerrainTraversal)
+local Materials=require(script.Parent.TerrainMaterials)
+local Settings=require(script.Parent.WorldSettings)
+local Components=require(script.Parent.VehicleComponents)
+local Geometry=require(script.Parent.WorldObjectGeometry)
+local Validation={}
+
+function Validation.course(markers,group)
+ local seen={}
+ local count=0
+ for _,marker in markers do
+  if marker.kind=="RaceCheckpoint" and marker.group==group then
+   local sequence=marker.properties.sequence
+   if seen[sequence] then return false,"Duplicate checkpoint "..sequence.." ("..marker.id..")" end
+   seen[sequence]=true;count+=1
+  end
+ end
+ for sequence=1,count do if not seen[sequence] then return false,"Race checkpoints must be contiguous from 1. Missing "..sequence end end
+ return true
+end
+
+function Validation.collisionBoxes(document,specs)
+ local result={}
+ for index,spec in specs do
+  local collider=spec.interaction
+  if collider and collider.solid then
+   local entry=document.objects[index]
+   local bounds={}
+   for axis,size in entry.bounds do bounds[axis]=size*(entry.stretch and entry.stretch[axis] or 1) end
+   local f=collider.fractions
+   local source=Geometry.from(entry.position,entry.rotation,bounds,entry.scale,{f.X,f.Y,f.Z})
+   local boxes=if collider.fit=="faces" then Geometry.faces(source,collider.faces,collider.bases,collider.walls) else Geometry.cells(source,collider.boxes)
+   for _,box in boxes do table.insert(result,{id=entry.id,box=box,heading=math.rad(entry.rotation[2])}) end
+  end
+ end
+ return result
+end
+
+function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
+ local settings=document.settings
+ local field=settings.terrain
+ vehicles=vehicles or {Components.default("Boomer"),Components.default("Rattler")}
+ local clearance,heightClearance=0,0
+ for _,vehicle in vehicles do
+  local size=vehicle.Chassis.Hitbox
+  clearance=math.max(clearance,Vector2.new(size.X,size.Z).Magnitude/2)
+  heightClearance=math.max(heightClearance,size.Y)
+ end
+ local positions={}
+ local cell=clearance*2
+ local bodies=collisionBoxes or {}
+ for _,object in if collisionBoxes then {} else document.objects do
+  if object.solid then
+   local bounds={}
+   for i,size in object.bounds do bounds[i]=size*(object.stretch and object.stretch[i] or 1) end
+   table.insert(bodies,{id=object.id,box=Geometry.from(object.position,object.rotation,bounds,object.scale),heading=math.rad(object.rotation[2])})
+  end
+ end
+ for _,marker in markers do
+  if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" then continue end
+  local heading=math.rad(marker.heading)
+  local capacity=marker.capacity or 1
+  local spacing=marker.properties.spacing or 0
+  for slot=1,capacity do
+   local offset=(slot-(capacity+1)/2)*spacing
+   local x,z=marker.position[1]+math.cos(heading)*offset,marker.position[3]+math.sin(heading)*offset
+   local anchor=marker.properties.elevation
+   local supporting={}
+   local function supportAt(px,pz)
+    local terrain,dx,dz=Height.sample(field,settings.width,settings.depth,px,pz,true)
+    if not anchor then return terrain,dx,dz,false end
+    local best,support
+    for _,body in bodies do
+     local height=Geometry.support(body.box,px,pz,anchor+.5)
+     if height and height>=anchor-.5 and height>=terrain and (not best or height>best) then
+      best,support=height,body
+     end
+    end
+    if not support then return nil end
+    supporting[support]=true
+    local up=support.box.up
+    return best,-up.X/up.Y,-up.Z/up.Y,true
+   end
+   local function fail(reason) return false,marker.id.." / position "..slot..": "..reason end
+   if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary") end
+   local y=supportAt(x,z)
+   if not y then return fail("choose an elevation with fitted solid support") end
+   local cx,cz=math.floor(x/cell),math.floor(z/cell)
+   for i=cx-1,cx+1 do for j=cz-1,cz+1 do
+    for _,previous in positions[i..":"..j] or {} do
+     if math.abs(y-previous.y)<heightClearance and (Vector2.new(x,z)-previous.point).Magnitude<cell then return fail("increase spacing from "..previous.id) end
+    end
+   end end
+   local key=cx..":"..cz
+   positions[key]=positions[key] or {}
+   table.insert(positions[key],{id=marker.id,point=Vector2.new(x,z),y=y})
+   for _,offset in {Vector2.zero,Vector2.new(clearance,0),Vector2.new(-clearance,0),Vector2.new(0,clearance),Vector2.new(0,-clearance)} do
+    local px,pz=x+offset.X,z+offset.Y
+    local elevation,dx,dz,structure=supportAt(px,pz)
+    if not elevation then return fail("provide support under the entire tank footprint") end
+    local profile
+    if structure then profile=Materials.fromMaterial("Concrete")
+    elseif field then
+     local material,_,traction=Height.surface(field,settings.width,settings.depth,px,pz)
+     profile=Materials.withPaintTraction(Materials.fromMaterial(material or settings.ground.material),field,traction)
+    end
+    local rating=if profile then Traversal.classify(math.atan(dx),math.atan(dz),profile) else "Easy"
+    for _,vehicle in vehicles do
+     if Settings.deepWater(settings,Vector3.new(px,elevation,pz),vehicle.Chassis) then return fail("choose shallower water or dry ground") end
+     if rating=="Impossible" or rating=="Treads" and vehicle.Mobility.Kind~="Tracked" then return fail("choose terrain traversable by the permitted tanks") end
+    end
+   end
+   for _,body in bodies do
+    if not supporting[body] and Geometry.spawnBlocked(body.box,body.heading,{x,y,z},clearance) then return fail("clear solid asset "..body.id) end
+   end
+  end
+ end
+ return true
+end
+return Validation

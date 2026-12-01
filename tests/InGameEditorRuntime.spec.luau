@@ -516,10 +516,14 @@ controller.library:open(controller.state.document)
 local beforeBlocked=#calls
 controller.library.play.Activated:Fire()
 check(joinCount==0 and #calls==beforeBlocked and controller.library.frame.Visible,"incomplete world is blocked before saving or requesting Play")
-check(controller.library.status.Text:find("not playable",1,true) and controller.library.status.Text:find("0/5",1,true) and controller.library.status.Text:find("Start Zones",1,true),"Play explains the five-zone requirement, current count and tool location")
+check(controller.library.status.Text:find("not playable",1,true) and controller.library.status.Text:find("0/5",1,true) and controller.library.status.Text:find("Gameplay Markers",1,true),"Play explains the five-zone requirement, current count and tool location")
 controller.state.document.spawns={}
 for i,p in {{-60,0,-60},{0,0,-60},{60,0,-60},{-60,0,60},{60,0,60}} do table.insert(controller.state.document.spawns,{id="start_"..i,slot=i,position=p,heading=0})end
 controller.view.worlds.Activated:Fire()
+check(controller.view.arenaDialog.frame.Visible and joinCount==0,"Test opens the legacy or Arena choice without launching")
+for _,control in controller.view.arenaDialog.list:GetChildren() do
+ if control.Text=="Legacy Save & Play" then control.Activated:Fire();break end
+end
 check(joinCount==1 and not controller.library.frame.Visible and calls[#calls].action=="Play","Save & Play requests admission only after server launch acknowledgment")
 controller.library:open(controller.state.document)
 local playCalls=#calls
@@ -1066,6 +1070,129 @@ do
  controller:cancel();controller:refresh()
  check(not controller.view.finishPaint.Visible,"cancel closes the entire pending paint session")
 end
+do
+ local dialog=controller.view.arenaDialog
+ local requests={}
+ dialog.request=function(action,payload)
+  table.insert(requests,{action=action,payload=payload})
+  if action=="ArenaGames" then
+   return {ok=true,drafts={},worlds={{arenaId="test_world",name="Training Map"}},publications={},implementations={{
+    key="fixture",version=1,executable=false,formats={one_vs_one={teams={first=1,second=1}},two_vs_two={teams={first=2,second=2}},three_vs_three={teams={first=3,second=3}}},
+    rules={duration={kind="integer",default=120,min=30,max=900,privateOverride=true,worldOverride=true},
+     weapons={kind="boolean",default=true},manual={kind="boolean",default=true},respawn={kind="boolean",default=true,privateOverride=true},
+     respawnDelay={kind="integer",default=3,min=0,max=60,worldOverride=true}},
+   }}}
+  end
+  if action=="ArenaSaveMode" then return {ok=true,draft={revision=1,value=payload.mode}} end
+  if action=="ArenaPublishMode" then return {ok=true,publication={active=true,revision=2,draftRevision=1}} end
+  if action=="ArenaWorld" then
+   return {ok=true,world={source={id="fixture",revision=1},revision=0,formats={"one_vs_one"},modes={},
+    metadata={enabled=false,formats={},modeRules={}}}}
+  end
+  return {ok=false,message="Test validation feedback"}
+ end
+ local function control(caption)
+  for _,child in dialog.list:GetChildren() do
+   if child.Text==caption then return child end
+  end
+ end
+ dialog:openGames()
+ check(dialog.frame.Visible and controller.view:isModal(),"Game Mode Manager blocks viewport interactions")
+ control("New Fixture (v1)").Activated:Fire()
+ local manager=dialog.modeWorkspace
+ local function typeInto(field,value)
+  field.Text=value
+  field:GetPropertyChangedSignal("Text"):Fire()
+ end
+ local function category(name) manager.railButtons[name].Activated:Fire() end
+ check(manager.identity.Text=="Untitled game mode" and manager.rows.description.frame:FindFirstChild("description").MultiLine,
+  "a new draft has a persistent header and multiline metadata")
+ typeInto(manager.rows.id.frame:FindFirstChild("id"),"fixture_mode")
+ typeInto(manager.rows.name.frame:FindFirstChild("name"),"Fixture Match")
+ typeInto(manager.rows.thumbnail.frame:FindFirstChild("thumbnail"),"12345")
+ check(manager.scroll:FindFirstChild("ThumbnailPreview").Image=="rbxassetid://12345","valid thumbnail IDs update the preview")
+ category("Teams & Players")
+ local formats=manager.rows.formats.frame
+ check(formats:FindFirstChild("one_vs_one").Position.X.Scale<formats:FindFirstChild("two_vs_two").Position.X.Scale
+  and formats:FindFirstChild("two_vs_two").Position.X.Scale<formats:FindFirstChild("three_vs_three").Position.X.Scale,"formats are ordered left to right")
+ formats:FindFirstChild("one_vs_one").Activated:Fire()
+ category("Combat & Scoring")
+ check(manager.rows.weapons.frame:FindFirstChild("Default"):GetAttribute("Checked"),"weapons use an actual toggle indicator")
+ category("Match Rules")
+ local duration=manager.rows.duration.frame
+ check(duration:FindFirstChild("HostOverride") and duration:FindFirstChild("WorldOverride"),"override permissions share the setting row")
+ typeInto(duration:FindFirstChild("Default"),"29")
+ manager.validate.Activated:Fire()
+ check(manager.rows.duration.error and manager.railButtons["Match Rules"].Text:find("!",1,true),"invalid value marks its row and category")
+ typeInto(manager.rows.duration.frame:FindFirstChild("Default"),"150")
+ category("Respawning")
+ manager.rows.respawn.frame:FindFirstChild("Default").Activated:Fire()
+ check(not manager.rows.respawnDelay,"irrelevant dependent values are hidden")
+ manager.rows.respawn.frame:FindFirstChild("HostOverride").Activated:Fire()
+ check(manager.rows.respawnDelay and manager.mode.rules.respawn==false,"override permission exposes the dependent rule without changing its default")
+ category("World Selection")
+ check(not manager.scroll:FindFirstChild("WorldSearch"),"automatic policy hides assignment controls")
+ manager.rows.selection.frame.Parent:FindFirstChild("PolicyRow"):FindFirstChild("AssignedWorldsOnly").Activated:Fire()
+ check(manager.scroll:FindFirstChild("WorldSearch"),"explicit policy exposes search")
+ manager.scroll:FindFirstChild("WorldChoice"):FindFirstChild("WorldChoice").Activated:Fire()
+ for _,size in {Vector2.new(1000,670),Vector2.new(640,380),Vector2.new(390,600)} do
+  manager.root.AbsoluteSize=size;manager:layout()
+  for name in manager.railButtons do
+   category(name)
+   check(manager.scroll.Size.Y.Scale*size.Y+manager.scroll.Size.Y.Offset>60 and manager.publish.Parent==manager.actions
+    and manager.scroll.ScrollingDirection==Enum.ScrollingDirection.Y,"category and pinned actions fit supported layouts")
+  end
+ end
+ category("World Selection")
+ manager.validate.Activated:Fire()
+ check(requests[#requests].payload.mode.selection.worldIds[1]=="test_world" and requests[#requests].payload.mode.rules.duration==150
+  and manager.notice.Text=="Test validation feedback","validation receives pending edits across categories and shows server feedback")
+ check(not manager.publish.Interactable,"a dirty draft cannot publish")
+ manager.save.Activated:Fire()
+ check(manager.revision==1 and not manager:dirty() and manager.publish.Interactable,"saving the complete draft enables the pinned publish action")
+ manager.publish.Activated:Fire()
+ check(requests[#requests].payload.revision==1 and manager.publish.Text=="Update Publication","publishing uses the saved revision and updates the permanent footer")
+ category("General")
+ local name=manager.rows.name.frame:FindFirstChild("name")
+ check(not manager.rows.id.frame:FindFirstChild("id").TextEditable,"the stable ID becomes read-only after saving")
+ typeInto(name,"Pending rename")
+ check(controller.view:dismissPresentation() and dialog.frame.Visible and manager.actions:FindFirstChild("DiscardChanges"),"Escape asks before discarding unsaved manager edits")
+ manager.actions:FindFirstChild("DiscardChanges").Activated:Fire()
+ check(not dialog.frame.Visible,"confirming discard dismisses the manager")
+ dialog:openWorld("fixture",true)
+ check(requests[#requests].action=="ArenaPublishMode","dirty world requires a save before Arena configuration reads a revision")
+ dialog:openWorld("fixture",false)
+ control("OFF  /  Arena eligibility").Activated:Fire()
+ control("OFF  /  1v1").Activated:Fire()
+ control("Save Arena configuration").Activated:Fire()
+ local request=requests[#requests]
+ check(request.payload.metadata.enabled and request.payload.metadata.formats[1]=="one_vs_one" and request.payload.sourceRevision==1,
+  "World Settings submits the selected formats for the exact saved revision")
+ dialog:hide()
+end
+
+do
+ controller:setMode("StartZones")
+ local view=controller.view
+ view.markerType.Activated:Fire()
+ check(view.markerType.Text=="Team spawn","the marker tool exposes Team Spawn after numbered starts")
+ view.startPlacement.Activated:Fire()
+ controller:place(Vector3.new(0,0,0))
+ local marker=controller:selected()
+ check(marker and marker.kind=="TeamSpawn" and controller.scene.markerBadges[marker.id],"placing a spawn selects and labels the new marker")
+ local id=marker.id
+ local field=view.markerFields.team.field
+ check(field.Visible,"the selected marker inspector shows its registered team field")
+ field.Text="bravo";field.FocusLost:Fire()
+ check(controller.state:find(id).team=="bravo","editing the inspector updates the document")
+ controller:history(false)
+ check(controller.state:find(id).team=="alpha","marker property changes use world undo")
+ view.markerVisibility.Activated:Fire()
+ check(not controller.scene.spawnModels[id] and not controller.scene.markerBadges[id],"hiding markers clears their scene and label")
+ view.markerVisibility.Activated:Fire()
+ check(controller.scene.spawnModels[id]~=nil,"showing markers restores the saved placement")
+end
+
 controller:destroy()
 check(cameraBindings.BattleWorksEditorCamera==nil,"destroy removes camera binding")
 do
@@ -1086,6 +1213,60 @@ do
  check(delayed.scene and delayed.catalog.byPath["Trees/Oak"].available,"the open editor builds its scene and palette when the catalog arrives")
  delayed:destroy()
  chunk:Destroy();data.Value=raw
+end
+do
+ local config=Instance.new("Configuration")
+ local developer={UserId=11941550154}
+ local savedWorlds={isPresent=function(player) return player==developer end}
+ local dispatch=require("ArenaEditorService").connect(savedWorlds,config,true)
+ local queue={}
+ local remote={InvokeServer=function(_,action,payload) return dispatch(developer,action,payload) end}
+ local replicated=remote
+ local waits=0
+ local network={
+  FindFirstChild=function() return replicated end,
+  WaitForChild=function(_,name,timeout)
+   check(name=="PlayerWorlds" and timeout>3.5,"permission transport waits past the reported startup delay")
+   waits+=1
+   if waits>1 then replicated=remote end
+   return replicated
+  end,
+ }
+ local invokeWorld=require("WorldRequest")
+ local editor=require("WorldEditorController").new({parent=Instance.new("Frame"),editorAssets=library,
+  integratedEditor=true,session={mode="Menu"},gameplay={setActive=function()end},home=function()end,
+  worldRequest=function(action,payload)
+   if action~="ArenaPermissions" then return {ok=false} end
+   return invokeWorld(network,action,payload)
+  end})
+ local games=editor.view.gamesMenu
+ check(not games.Visible,"current integrated World Editor hides Games before authorization")
+ editor:enter()
+ check(not games.Visible,"an initially absent allowlist keeps Games hidden")
+ editor:exit()
+ local ids=node("StringValue","ArenaDeveloperUserIds",config)
+ ids.Value="invalid, 11941550154 11941550154"
+ replicated=nil
+ local delay=task.delay
+ task.delay=function(_,callback) table.insert(queue,callback) end
+ editor:enter()
+ check(waits==1 and #queue==1 and not games.Visible,"transient transport failure schedules a retry and remains fail closed")
+ queue[1]()
+ task.delay=delay
+ check(waits==2 and games.Visible,"the exact configured UserId grants access on retry in the current editor")
+ games.Activated:Fire()
+ check(editor.view.arenaGames.Parent.Name=="GamesDropdown" and editor.view.arenaGames.Parent.Visible,
+  "authorized Games button opens the real Game Mode Manager menu")
+ editor:exit()
+ savedWorlds.testHost=101
+ editor:enter()
+ check(not games.Visible,"a developer who is a Team Test guest cannot access admin UI")
+ editor:exit()
+ savedWorlds.testHost=nil
+ ids.Value="11941550155"
+ editor:enter()
+ check(not games.Visible,"a revoked UserId loses the Games menu when the editor reopens")
+ editor:destroy()
 end
 Instance.new=baseFactory;game.GetService=oldService
 print(string.format("In-game editor production catalog/scene/controller passed: %d assertions",count))

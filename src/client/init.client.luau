@@ -30,10 +30,9 @@ local function garageRequest(...)
  if not garage then return {ok=false,message="Garage unavailable in this session."} end
  return garage:InvokeServer(...)
 end
+local invokeWorld=require(script.shell.WorldRequest)
 local function worldRequest(action,payload)
- local worlds=network:FindFirstChild("PlayerWorlds")
- assert(worlds,"Saved worlds are unavailable in this build")
- return worlds:InvokeServer(action,payload)
+ return invokeWorld(network,action,payload)
 end
 shell=Shell.new(Players.LocalPlayer:WaitForChild("PlayerGui"),workspace:WaitForChild("Arena"),session,gameplay,nil,function() return game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets") end,worldRequest,{garageRequest=garageRequest})
 startup("main menu ready")

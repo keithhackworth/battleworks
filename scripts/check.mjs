@@ -63,7 +63,7 @@ try {
       const namespace=file.includes('/shell/')?'Shell':file.includes('/shared/')?'Shared':'Client';
       bundle += `${namespace}[${JSON.stringify(name)}]=${JSON.stringify(name)}\n`;
     }
-    bundle += '\nClient.shell=Shell\nClient.UI=Client\n';
+    bundle += '\nClient.shell=Shell\nShell.Parent=Client\nClient.UI=Client\n';
     for (const [file, originalSource] of selected) {
       // Preserve historical weapon baselines as explicit assembly data, without
       // changing production simulation modules. Group14 preserves an explicit swap
@@ -74,7 +74,7 @@ try {
           ? await readFile('tests/fixtures/SwappedVehicleAssemblies.luau', 'utf8') : originalSource;
       const name = file.split('/').pop().replace('.luau', '');
       const parent = file.includes('/shell/') ? 'Shell' : file.includes('/shared/') ? 'Shared' : 'Client';
-      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", PlayerTankPersistence = "PlayerTankPersistence", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
+      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", PlayerTankPersistence = "PlayerTankPersistence", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", ArenaEditorService = "ArenaEditorService", ArenaEditorTestIntegration = "ArenaEditorTestIntegration", ArenaSpawnSafety = "ArenaSpawnSafety", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
     }
     if (needed.has('EditorState')) bundle += `\nloaders.EditorState=function()\n${editorState}\nend\n`;
     bundle += '\nrequire = function(name)\nif name == "PlayerModule" then return { GetControls = function() return defaultControls end } end\nif cache[name] == nil then cache[name] = assert(loaders[name], "Unknown module " .. tostring(name))() end\nreturn cache[name]\nend\n';
@@ -182,6 +182,14 @@ try {
     ['PlayerTankPersistence'],
     ['BWProgramCompatibility'],
     ['TrainingGroundsWorldIntegration'],
+    ['BusAllocation'],
+    ['MotorPoolView'],
+    ['TankInspectionPreview'],
+    ['ArenaPhaseOne'],
+    ['ArenaPhaseTwo'],
+    ['ArenaPhaseThree'],
+    ['ArenaPhaseFour'],
+    ['ArenaPhaseFive'],
   ];
   if (groupIndex === null) {
     const worldTests = spawnSync(process.execPath, ['--test', ...(await readdir('tests')).filter(name=>name.endsWith('.test.js')).sort().map(name=>'tests/'+name)], { stdio: 'inherit' });
@@ -200,6 +208,9 @@ try {
       if(suite==='RoyaleTeamClientIntegration'){
         const source=await readFile('tests/RoyaleClientIntegration.spec.luau','utf8');
         tests+='\ndo\n'+source.replace('IsStudio=function() return false end','IsStudio=function() return true end')+'\nend\n';
+      } else if(suite==='TankInspectionPreview'){
+        const harness=await readFile('tests/ServerIntegration.spec.luau','utf8');
+        tests+='\ndo\n'+harness.slice(0,harness.indexOf('Vector3.one='))+await readFile('tests/TankInspectionPreview.spec.luau','utf8')+'\nend\n';
       } else if(suite==='TerrainEditorRuntime'||suite==='TerrainResize'||suite==='TunnelEditor'){
         const harness=await readFile('tests/ServerIntegration.spec.luau','utf8');
         const editor=await readFile('tests/InGameEditorRuntime.spec.luau','utf8');

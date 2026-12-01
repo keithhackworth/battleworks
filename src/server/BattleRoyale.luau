@@ -30,7 +30,7 @@ local function clearControl(tank,reason)
  state.bwStatus="stopped";state.bwMessage=reason;state.bwIndex=0;state.bwCount=0;state.bwLine=0;state.bwInstruction="";state.bwWarning="";state.bwSkipped=0
 end
 function R.new(options)
- local self=setmetatable({options=options,members={},slots={},scores={},tankScores={},scoreRevision=0,battle={multiplayer=true}},R)
+ local self=setmetatable({options=options,members={},participantCount=0,slots={},scores={},tankScores={},scoreRevision=0,battle={multiplayer=true}},R)
  if options.autonomy then self.busOffset=math.random(0,#Hardware.Categories-1) end
  self:resetPool(options.count,"public:")
  return self
@@ -57,7 +57,7 @@ function R:resetPool(count,prefix)
  return complete
 end
 function R:canSwitchMode(tank)
- return tank.personality~=nil or self.options.programAutonomy==true
+ return tank.arenaMatchId~=nil or tank.personality~=nil or self.options.programAutonomy==true
 end
 function R:reading(member,message)
  local tank=member.tank
@@ -104,13 +104,28 @@ function R:attachPrompt(tank)
  local epoch=tank.state.controlEpoch
  tank.promptConnection=prompt.Triggered:Connect(function(player)if slot.tank==tank and tank.prompt==prompt then self:enter(player,tank.id,epoch)end end)
 end
+function R:admit(member)
+ self.participantCount+=1
+ self.suspendAt=nil
+ self.options.admit(member.player,member)
+end
+function R:participantLeft()
+ self.participantCount-=1
+ if self.participantCount==0 and self.options.idleSeconds then
+  self.suspendAt=os.clock()+self.options.idleSeconds
+ end
+end
+function R:simulationActive()
+ return not self.options.idleSeconds or self.participantCount>0 or
+  (self.suspendAt~=nil and os.clock()<self.suspendAt)
+end
 function R:register(player)
  if self.members[player.UserId]then return end
  if self.options.nativeSpawn then player.RespawnLocation=self.options.nativeSpawn end
  self.scores[player.UserId]=self.scores[player.UserId] or {name=player.Name,kills=0,deaths=0}
  self.scoreRevision+=1
  local member={player=player,inBattle=not self.options.startInMenu,revision=1,lastRequest=0,lastAction=-math.huge};self.members[player.UserId]=member
- if member.inBattle then self.options.admit(player,member)end
+ if member.inBattle then self:admit(member)end
  local function added(character)
   if member.deathConnection then member.deathConnection:Disconnect();member.deathConnection=nil end
   if member.tank and not member.respawnTank then
@@ -189,7 +204,9 @@ function R:release(member,reason,kill,silent,eject)
  clearControl(tank,reason)
  tank.course=nil;tank.state.course=nil
  tank.occupantBWSource=nil
- if tank.ownedTankId then
+ if tank.arenaMatchId then
+  tank.prompt.Enabled=false
+ elseif tank.ownedTankId then
   tank.hardware=Hardware.copy(tank.ownedHardware)
   BW.applyHardware(tank)
   tank.bwSource=tank.ownedSource
@@ -204,7 +221,7 @@ function R:release(member,reason,kill,silent,eject)
  end
  member.tank=nil;tank.occupant=nil;tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=nil
  tank.hitbox:SetAttribute("OccupantUserId",nil)
- if tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
+ if not tank.arenaMatchId and tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
  member.revision+=1;self.options.select(member.player,nil,member)
  self.options.characters:restore(member.player,tank.state.position+Vector3.new(12,0,0),kill,ejection)
  if self.options.autoBlocked and self.options.autoBlocked(tank) then
@@ -228,11 +245,12 @@ function R:menu(member)
    if self.options.onMenu then member.tank.state.publicRetired=true end
    self:release(member,"Returned to Main Menu.",false,true)
   end
-  member.inBattle=false;member.revision+=1;self.options.depart(member.player);self:park(member)
+  member.inBattle=false;member.revision+=1;self:participantLeft();self.options.depart(member.player);self:park(member)
   if self.options.onMenu then self.options.onMenu(member.player)end
   self.scoreRevision+=1
  end
  self:notify(member)
+ if self.options.afterMenu then self.options.afterMenu(member.player) end
  return true
 end
 function R:join(member,experiment,destination)
@@ -245,7 +263,7 @@ function R:join(member,experiment,destination)
   end
   member.lastJoin=now;member.inBattle=true;member.revision+=1
   self.scoreRevision+=1
-  self.options.admit(member.player,member)
+  self:admit(member)
   self.options.characters:restore(member.player,nil,false)
   if self.options.joinOwned then
    local tank,message=self.options.joinOwned(member,experiment)
@@ -265,6 +283,9 @@ function R:request(player,action,requestId,id,epoch)
  elseif action=="Auto"or action=="Manual"then
   local tank=self:controlled(player,id,epoch)
   if not tank or not self:canSwitchMode(tank) then return false end
+  if tank.arenaMatchId and self.options.testControl and not self.options.testControl(tank,action) then
+   member.revision+=1;self:notify(member,"That control mode is disabled by the Arena rules.");return false
+  end
   if action=="Auto" and self.options.autoBlocked and self.options.autoBlocked(tank) then
    member.revision+=1;self:notify(member,"Drive clear of the configuration zone or course before switching to Auto.");return false
   end
@@ -304,6 +325,9 @@ function R:request(player,action,requestId,id,epoch)
  elseif action=="Join"then return self:join(member,id,epoch)
  elseif action=="Enter"then return self:enter(player,id,epoch)
  elseif self:controlled(player,id,epoch)then
+  if member.tank.arenaMatchId then
+   member.revision+=1;self:notify(member,"Use Return to World Editor to leave this Arena test.");return false
+  end
   if self.options.safeExit and not self.options.safeExit(member.tank)then
    member.revision+=1;self:notify(member,"Cannot exit here: move onto safe ground away from the cliff edge.");return false
   end
@@ -339,7 +363,7 @@ function R:seatReplacement(member,tank,message)
  local slot=tank.slot
  slot.epoch+=1;slot.generation=tank.state.generation
  tank.state.public=true;tank.state.controlEpoch=slot.epoch;tank.state.occupantUserId=tank.occupant
- tank.state.controlMode="Manual"
+ tank.state.controlMode=if tank.arenaAutoOnly then "Auto" else "Manual"
  if tank.ownedTankId then tank.bwSource=tank.ownedSource end
  tank.state.personalityName=tank.personality and tank.personality.name
  tank.state.personalityId=tank.personality and tank.personality.id
@@ -347,8 +371,18 @@ function R:seatReplacement(member,tank,message)
  tank.hitbox:SetAttribute("OccupantUserId",tank.occupant)
  member.revision+=1;self.options.select(member.player,tank,member,true);self:notify(member,message)
 end
-function R:destroyed(tank,killer,characterAlreadyDied)
+function R:destroyed(tank,killer,characterAlreadyDied,cause)
  if tank.state.publicRetired then return end
+ if tank.arenaMatchId then
+  if tank.state.health>0 then Battle.environmentDamage(self.battle,tank) end
+  tank.state.publicRetired=true
+  tank.hitbox.CanQuery=false
+  if self.options.testTankDestroyed then self.options.testTankDestroyed(tank,killer,cause or (if characterAlreadyDied then "Self" else "Environment")) end
+  local member=tank.occupant and self.members[tank.occupant]
+  if member then self:release(member,"Arena test tank destroyed.",false)
+  else clearControl(tank,"Arena test tank destroyed.") end
+  return
+ end
  local victim=self:scoreActor(tank)
  if killer==victim then killer=nil end
  if victim then victim.deaths+=1 end
@@ -427,6 +461,7 @@ function R:remove(player)
  if member.tank then self:release(member,"Occupant disconnected.",false,true)end
  if member.characterConnection then member.characterConnection:Disconnect()end
  if member.deathConnection then member.deathConnection:Disconnect()end
+ if member.inBattle then self:participantLeft() end
  self.options.characters:forget(player);self.members[player.UserId]=nil;self.options.depart(player)
 end
 return R

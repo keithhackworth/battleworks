@@ -88,6 +88,9 @@ function Store:save(owner,document,expected)
  end
  local result=self:request("PUT",path,{document=document,revision=expected,request_id=pending.id})
  if not (result.revision==expected+1 and type(result.document)=="table" and result.document.id==document.id) then self:failure("response_contract","Save","Acknowledgment identity or revision did not match request","Invalid save acknowledgment; your save is not confirmed") end
+ if document.gameplay and next(document.gameplay) and not same(document.gameplay,result.document.gameplay) then
+  self:failure("response_contract","Save","Acknowledgment omitted Arena world data","The world service did not confirm saving gameplay markers or world identity. Reopen the saved world to verify its contents.")
+ end
  self.pending[path]=nil
  return {document=result.document,revision=result.revision}
 end

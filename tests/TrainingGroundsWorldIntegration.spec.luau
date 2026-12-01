@@ -3,6 +3,15 @@ local worlds=network:FindFirstChild("PlayerWorlds")
 local original=arena:FindFirstChild("WorldScenery")
 local originalId=arena:GetAttribute("WorldId")
 local originalWidth=arena:GetAttribute("MapWidth")
+local Simulation=require("TankSimulation")
+local step=Simulation.step
+local steps=0
+Simulation.step=function(...)
+ steps+=1
+ return step(...)
+end
+advance(4)
+check(steps==0,"the empty Training Grounds starts suspended even with menu players connected")
 local testWorld=require("WorldEditorDocument").fresh()
 testWorld.id="training_test"
 testWorld.spawns={
@@ -31,5 +40,177 @@ os.clock=clock
 check(controls[101].mode=="OnFoot" and arena:GetAttribute("WorldId")==originalId
  and arena:GetAttribute("MapWidth")==originalWidth,"Training Grounds restores the original world after the test")
 check(testScenery.destroyed and original.Parent==arena,"temporary scenery is removed and original scenery is remounted")
+do
+ local now=os.clock()
+ local originalClock=os.clock
+ os.clock=function() return now end
+ local function tick()
+  local before=steps
+  heartbeat:Fire(1/60)
+  return steps>before
+ end
+ check(tick(),"first admitted Training Grounds participant wakes the fixed step")
+ now+=1
+ remote.OnServerEvent:Fire(second,"Join",2,nil,"TrainingGrounds")
+ check(controls[102].mode=="OnFoot","second player joins Training Grounds")
+ remote.OnServerEvent:Fire(first,"Menu",4)
+ now+=31
+ check(tick(),"another player on foot keeps the simulation active after 30 seconds")
+ remote.OnServerEvent:Fire(second,"Menu",3)
+ now+=29.9
+ check(tick(),"after the last player leaves, the simulation runs for the grace period")
+ now+=.2
+ check(not tick(),"the simulation stops after the grace period")
+ remote.OnServerEvent:Fire(first,"Join",5,nil,"TrainingGrounds")
+ check(tick(),"rejoining after suspension resumes the fixed step")
+ remote.OnServerEvent:Fire(first,"Menu",6)
+ now+=25
+ remote.OnServerEvent:Fire(first,"Join",7,nil,"TrainingGrounds")
+ now+=10
+ check(tick(),"rejoining during grace cancels the previous idle deadline")
+ players.PlayerRemoving:Fire(first)
+ now+=29.9
+ check(tick(),"disconnect starts the same grace period")
+ now+=.2
+ check(not tick(),"disconnecting the last participant also suspends the simulation")
+ os.clock=originalClock
+end
+do
+ -- Keep the synthetic round fixture alongside the real production registry.
+ local ArenaService=require("ArenaService")
+ local ArenaCatalog=require("ArenaCatalog")
+ local original=ArenaService.roblox
+ local baseClock=os.clock
+ os.clock=function()return baseClock()+200 end
+ local function addFixture(registry)
+ registry:register("practice_fixture",1,{rules={},formats={duel={teams={alpha=1,bravo=1}}},
+  requirements={markers={{kind="TeamSpawn",perTeam="teamCapacity"}}},validateTeamSpawns=true})
+ registry:registerRuntime("practice_fixture",1,{
+  countdown=function()return .05 end,
+  evaluate=function(ctx)
+   local state=ctx.view()
+   if state.roundTime>=.05 then return {kind="Round",final=state.round==2,result={draw=true}} end
+  end,
+ })
+ end
+ ArenaService.roblox=function(_,options)
+  addFixture(options.registry)
+  local service=ArenaService.new({catalog=ArenaCatalog.new(ArenaCatalog.memory(),function()return "fixture-version" end),
+   registry=options.registry,authorize=options.authorize,loadWorld=options.loadWorld})
+  service:saveModeDraft(102,{id="practice_fixture",name="Test Fixture",description="",instructions="",schemaVersion=1,
+   enabled=true,implementation="practice_fixture",implementationVersion=1,formats={"duel"},selection={policy="AnyCompatibleWorld"}},0)
+  return service
+ end
+ local ids=Instance.new("StringValue");ids.Name="ArenaDeveloperUserIds";ids.Value="102";ids.Parent=config
+ local doc=require("WorldEditorState").copy(testWorld)
+ local Markers=require("GameplayMarkers")
+ doc.gameplay.markers={Markers.new("TeamSpawn","alpha_spawn",-30,0),Markers.new("TeamSpawn","bravo_spawn",30,0)}
+ doc.gameplay.markers[2].team="bravo"
+ local function testRequest(action,payload)
+  local response=worlds.OnServerInvoke(second,action,payload)
+  check(response.ok,tostring(response.message))
+  return response
+ end
+ local choices=testRequest("ArenaTestOptions",{document=doc})
+ local optionsById={}
+ for _,choice in choices.modes do optionsById[choice.id]=choice end
+ check(optionsById.practice_fixture.formats.duel.eligible and optionsById.team_deathmatch.builtin
+  and optionsById.team_deathmatch.formats.one_vs_one.eligible and #choices.participants>0,"standard registry exposes playable Deathmatch alongside the synthetic fixture")
+ local match=testRequest("ArenaTestStart",{document=doc,mode={id="practice_fixture",draftRevision=1},format="duel",rules={},
+  participants={{id="owner",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"},
+  {id="dummy",kind="Stationary",team="bravo",tankId="stock:Rattler"}}}).match
+ check(match.state=="Countdown" and arena:GetAttribute("WorldId")==doc.id,"native test stages the authorized unpublished editor draft")
+ remote.OnServerEvent:Fire(second,"Join",4,nil,"ArenaEditorTest")
+ check(controls[102].mode=="Tank" and controls[102].selected==match.id..":1:1:owner","native test seats the participant directly in its temporary tank: "..tostring(controls[102].message))
+ advance(8)
+ check(controls[102].selected==match.id..":1:2:owner","round reset replaces the temporary deployed tank and restores the match snapshot")
+ advance(12)
+ local result=testRequest("ArenaTestState",{matchId=match.id}).match
+ check(result.state=="Results" and result.results.draw and #result.results.rounds==2 and not result.results.rewardEligible,"native test reaches a reward-ineligible result")
+ check(arena:GetAttribute("WorldId")==originalId and controls[102].mode=="Menu","cleanup restores Training Grounds and releases the participant")
+ local restart=testRequest("ArenaTestRestart",{matchId=match.id}).match
+ check(restart.run==2 and restart.state=="Countdown","restart stages the immutable test snapshot again")
+ advance(40)
+ remote.OnServerEvent:Fire(second,"Join",5,nil,"ArenaEditorTest")
+ check(controls[102].selected==match.id..":2:1:owner","restart admits the same participant with a fresh tank lease")
+ testRequest("ArenaTestReturn",{matchId=match.id})
+ check(arena:GetAttribute("WorldId")==originalId and controls[102].mode=="Menu","return cancels an active run and restores the original world")
+ local saves=worlds.OnServerInvoke(second,"List")
+ check(saves.ok and #saves.worlds==0,"the owner's unpublished Arena test never creates a saved world")
+ do
+  local deathmatchMode=optionsById.team_deathmatch
+  local payload={document=doc,mode={id=deathmatchMode.id,version=deathmatchMode.version},format="one_vs_one",
+   rules={scoreLimit=2,respawnDelay=.2},participants={
+    {id="pilot",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"},
+    {id="dummy",kind="Stationary",team="bravo",tankId="stock:Rattler"},
+   }}
+  advance(40)
+  local started=testRequest("ArenaTestStart",payload).match
+  remote.OnServerEvent:Fire(second,"Join",6,nil,"ArenaEditorTest")
+  local pilot=royale.members[102].tank
+  local dummy=royale.options.tanks[started.id..":1:1:dummy"]
+  check(pilot and dummy and pilot.arenaTeam=="alpha" and dummy.arenaTeam=="bravo","native Deathmatch deploys into both authored team positions")
+  local before=pilot.state.position
+  bwRun.OnServerEvent:Fire(second,"while true:\n    fire()",1,pilot.id,pilot.state.controlEpoch)
+  advance(30)
+  check(pilot.state.position==before and (pilot.state.weaponShotSerial or 0)==0,"the production countdown freezes movement and fire")
+  local previousCast=workspace.Spherecast
+  workspace.Spherecast=function(_,origin,_,delta,params)
+   if params.FilterDescendantsInstances[1]==pilot.hitbox and dummy.state.health>0 then
+    return {Instance=dummy.hitbox,Position=origin+delta.Unit*.01,Distance=.01}
+   end
+  end
+  advance(285)
+  check(dummy.state.health==100 and (pilot.state.weaponShotSerial or 0)>0,"native projectile impacts respect spawn protection: health "..dummy.state.health.." shots "..tostring(pilot.state.weaponShotSerial).." BW "..tostring(pilot.state.bwMessage).." zone "..tostring(pilot.state.configurationZone))
+  local attempts=0
+  while dummy.state.health>0 and attempts<1500 do advance(1);attempts+=1 end
+  check(dummy.state.health==0,"existing projectile combat destroys the enemy tank in the production runtime")
+  local stop=network:FindFirstChild("BWStop")
+  stop.OnServerEvent:Fire(second,2,pilot.id,pilot.state.controlEpoch)
+  pilot.state.position=Vector3.new(30,0,0)
+  advance(36)
+  check(not royale.options.tanks[dummy.id..":2"],"occupied spawn retries without creating a replacement")
+  pilot.state.position=before
+  advance(40)
+  dummy=royale.options.tanks[dummy.id..":2"]
+  check(dummy and dummy.state.health==100 and dummy.kind=="Rattler" and dummy.state.weaponId=="weapon.gatling","native respawn restores the pinned tank and full health")
+  bwRun.OnServerEvent:Fire(second,"while true:\n    fire()",3,pilot.id,pilot.state.controlEpoch)
+  attempts=0
+  while controls[102].mode=="Tank" and attempts<1800 do advance(1);attempts+=1 end
+  workspace.Spherecast=previousCast
+  local finished=testRequest("ArenaTestState",{matchId=started.id}).match
+  check(finished.state=="Results" and finished.scores.alpha==2 and finished.results.winnerTeam=="alpha" and not finished.results.rewardEligible,
+   "native Deathmatch scores the respawned opponent and finishes at the score limit")
+  check(arena:GetAttribute("WorldId")==originalId and not royale.options.tanks[dummy.id],"results clean temporary combat state and restore Training Grounds")
+  testRequest("ArenaTestReturn",{matchId=started.id})
+  for index,team in {"alpha","bravo"} do
+   doc.gameplay.markers[index]=Markers.new("TeamSpawnGroup",team.."_group",if index==1 then -50 else 50,0)
+   doc.gameplay.markers[index].team=team
+   doc.gameplay.markers[index].capacity=3
+  end
+  local expanded=testRequest("ArenaTestOptions",{document=doc})
+  local builtin
+  for _,choice in expanded.modes do if choice.builtin then builtin=choice;break end end
+  check(builtin.formats.two_vs_two.eligible and builtin.formats.three_vs_three.eligible,"Deathmatch validates authored 2v2 and 3v3 groups")
+  for count,format in {[2]="two_vs_two",[3]="three_vs_three"} do
+   payload.format=format
+   payload.participants={{id="pilot",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"}}
+   for i=1,count-1 do table.insert(payload.participants,{id="alpha_"..i,kind="Stationary",team="alpha",tankId="stock:Boomer"}) end
+   for i=1,count do
+    table.insert(payload.participants,{id="bravo_"..i,kind=if i==1 then "Bunny" else "Stationary",team="bravo",tankId="stock:Rattler"})
+   end
+   local sized=testRequest("ArenaTestStart",payload).match
+   local deployed=0
+   for _,tank in royale.options.tanks do if tank.arenaMatchId==sized.id then deployed+=1 end end
+   local bot=royale.options.tanks[sized.id..":1:1:bravo_1"]
+   check(sized.state=="Countdown" and deployed==count*2 and bot and bot.state.bwRunning,
+    "standard "..format.." deploys all slots with one human and a validated Bunny tank")
+   testRequest("ArenaTestReturn",{matchId=sized.id})
+  end
+ end
+ ArenaService.roblox=original
+ os.clock=baseClock
+end
+Simulation.step=step
 print("Training Grounds world isolation passed")
 end

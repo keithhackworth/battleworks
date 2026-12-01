@@ -4,6 +4,10 @@ The default Playground is **462 × 369 studs**, about one third of the area of t
 
 Only the default Playground selects this layout. Classic, startup-selected authored worlds, asset imports, JSON schemas and World Builder saves are preserved. An existing server must restart to load the smaller default layout.
 
+## Idle simulation
+
+Training Grounds loads its map and public tanks at server startup and waits for the first admitted participant before advancing the simulation. Players in the main menu or World Editor do not count. A player on foot still counts as a participant. After the last participant returns to the menu or disconnects, the simulation runs for another 30 seconds. Joining during that grace period cancels suspension. Joining after suspension resumes from the existing world state without catching up on elapsed idle time.
+
 ## Layout and modification points
 
 `src/shared/PlaygroundProvingLayout.luau` extends the existing `PlaygroundTerrain` description. Edit its coordinates/profiles to tune the proving ground; the existing native builder and custom contact solver consume the same wall/trunk dimensions.

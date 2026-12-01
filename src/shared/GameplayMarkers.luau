@@ -1,0 +1,106 @@
+local Data=require(script.Parent.ArenaData)
+local Markers={}
+local team={label="Team ID",kind="id",default="alpha"}
+local group={label="Spawn group",kind="id",optional=true}
+local race={label="Race group",kind="id",default="main"}
+local mode={label="Game mode ID",kind="id",optional=true}
+local function number(label,default,min,max,integer)
+ return {label=label,kind="number",default=default,min=min,max=max,integer=integer}
+end
+
+local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
+
+Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","RaceStart","RaceCheckpoint","RaceFinish","ObjectiveZone"}
+Markers.types={
+ LegacyStart={label="Numbered start",placement="legacy"},
+ TeamSpawn={label="Team spawn",placement="terrain",shape="spawn",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation}},
+ TeamSpawnGroup={label="Team spawn group",placement="terrain",shape="group",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation,capacity=number("Spawn capacity",2,1,64,true),spacing=number("Spacing (studs)",16,1,100)}},
+ RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
+ RaceCheckpoint={label="Race checkpoint",placement="terrain",shape="line",color={247,186,59},fields={group=race,modeId=mode,width=number("Gate width",16,1,200),sequence=number("Sequence",1,1,512,true)}},
+ RaceFinish={label="Race finish",placement="terrain",shape="line",color={242,235,221},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
+ ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Radius",12,1,100)}},
+}
+
+function Markers.list(document)
+ return document.gameplay and document.gameplay.markers or {}
+end
+
+function Markers.objectives(document,modeId)
+ local result={}
+ for _,objective in (document.gameplay and document.gameplay.objectives or {}) do
+  if not objective.modeId or objective.modeId==modeId then result[objective.id]=objective end
+ end
+ return result
+end
+
+function Markers.new(kind,id,x,z)
+ local definition=assert(Markers.types[kind],"Unknown marker type")
+ local marker={kind=kind,id=id,heading=0,position={x,0,z},properties={}}
+ for key,field in assert(definition.fields,"Use legacy start placement") do
+  if key=="team" or key=="group" or key=="modeId" or key=="capacity" then marker[key]=field.default
+  else marker.properties[key]=field.default end
+ end
+ return marker
+end
+
+function Markers.get(marker,key)
+ if key=="team" or key=="group" or key=="modeId" or key=="capacity" then return marker[key] end
+ return marker.properties[key]
+end
+
+function Markers.set(marker,key,value)
+ local field=assert(Markers.types[marker.kind].fields[key],"Unknown marker property")
+ if value=="" and field.optional then value=nil end
+ if field.kind=="number" and value~=nil then
+  value=assert(tonumber(value),"Invalid "..field.label)
+ end
+ assert((value==nil and field.optional) or (field.kind=="id" and Data.id(value))
+  or (field.kind=="number" and Data.finite(value) and value>=field.min and value<=field.max and (not field.integer or value%1==0)),
+  "Invalid "..field.label)
+ if key=="team" or key=="group" or key=="modeId" or key=="capacity" then marker[key]=value else marker.properties[key]=value end
+end
+
+function Markers.validate(document,ids)
+ local gameplay=document.gameplay or {}
+ Data.keys(gameplay,{markers=true,objectives=true,sourceIdentity=true})
+ assert(gameplay.sourceIdentity==nil or Data.id(gameplay.sourceIdentity),"Invalid saved world identity")
+ Data.array(Markers.list(document),512)
+ for _,marker in Markers.list(document) do
+  Data.keys(marker,{kind=true,id=true,heading=true,position=true,properties=true,team=true,group=true,modeId=true,capacity=true})
+  assert(Data.id(marker.id) and not ids[marker.id],"Invalid or duplicate marker ID")
+  ids[marker.id]=true
+  local fields=assert(Markers.types[marker.kind] and Markers.types[marker.kind].fields,"Unknown gameplay marker type")
+  Data.array(marker.position,3)
+  assert(#marker.position==3 and Data.finite(marker.position[1]) and (Markers.types[marker.kind].placement=="terrain" and marker.position[2]==0) and Data.finite(marker.position[3]),"Marker must be anchored to terrain")
+  assert(math.abs(marker.position[1])<=document.settings.width/2 and math.abs(marker.position[3])<=document.settings.depth/2,"Marker is outside the world")
+  assert(Data.finite(marker.heading),"Invalid marker heading")
+  local known={}
+  for key in fields do
+   if key~="team" and key~="group" and key~="modeId" and key~="capacity" then known[key]=true end
+   Markers.set(marker,key,Markers.get(marker,key))
+  end
+  Data.keys(marker.properties,known)
+  for _,key in {"team","group","modeId","capacity"} do assert(marker[key]==nil or fields[key],"Property unavailable for marker type: "..key) end
+ end
+ Data.array(gameplay.objectives or {},512)
+ local objects={}
+ for _,object in document.objects do objects[object.id]=true end
+ for _,objective in gameplay.objectives or {} do
+  Data.keys(objective,{id=true,objectId=true,team=true,modeId=true,properties=true})
+  assert(Data.id(objective.id) and not ids[objective.id] and objects[objective.objectId],"Invalid or duplicate asset objective")
+  assert((objective.team==nil or Data.id(objective.team)) and (objective.modeId==nil or Data.id(objective.modeId)),"Invalid objective affiliation")
+  assert(objective.properties==nil or type(objective.properties)=="table","Invalid objective properties")
+  local count=0
+  for key,value in objective.properties or {} do
+   count+=1
+   assert(count<=32 and Data.id(key) and (type(value)=="boolean" or Data.finite(value) or Data.reference(value)),"Invalid objective property")
+  end
+  ids[objective.id]=true
+ end
+end
+
+function Markers.label(marker)
+ local definition=Markers.types[marker.kind]
+ return definition.label..(if marker.team then " / "..marker.team elseif marker.properties.sequence then " "..marker.properties.sequence else "")
+end
+return Markers

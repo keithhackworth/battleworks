@@ -1,0 +1,270 @@
+local Shared=game.ReplicatedStorage.Shared
+local Data=require(Shared.ArenaData)
+local Metadata=require(Shared.ArenaWorldMetadata)
+local Rules=require(Shared.ArenaRules)
+local Catalog=require(script.Parent.ArenaCatalog)
+local Compatibility=require(script.Parent.ArenaCompatibility)
+
+local Service={}
+Service.__index=Service
+
+function Service.new(options)
+ return setmetatable({catalog=assert(options.catalog),registry=assert(options.registry),
+  authorize=assert(options.authorize),loadWorld=assert(options.loadWorld),
+  authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
+end
+
+-- A server-only factory. The caller supplies the developer permission policy
+-- and an adapter to the authoritative private world store and validator.
+function Service.roblox(namespace,options)
+ assert(namespace=="Studio" or namespace=="Live","Invalid Arena catalog namespace")
+ local dataStore=game:GetService("DataStoreService"):GetDataStore("BattleWorks"..namespace.."Arena_v1")
+ local uncached=Instance.new("DataStoreGetOptions")
+ uncached.UseCache=false
+ local http=game:GetService("HttpService")
+ local configuration=table.clone(options)
+ configuration.catalog=Catalog.new({
+  read=function(_,key)return dataStore:GetAsync(key,uncached) end,
+  update=function(_,key,transform)
+   return dataStore:UpdateAsync(key,function(current)
+    local nextValue=transform(current)
+    assert(nextValue==nil or #http:JSONEncode(nextValue)<=3500000,"Arena catalog record exceeds the storage budget")
+    return nextValue
+   end)
+  end,
+ },function()return http:GenerateGUID(false)end)
+ return Service.new(configuration)
+end
+
+-- Default policy for the initial developer-owned catalog. A later approval
+-- policy can authorize a publisher for another author's private source.
+function Service.developerPolicy(developers)
+ local authorized=table.clone(developers)
+ return function(actor,_,subject)
+  return authorized[actor]==true and (not subject.source or subject.source.owner==actor)
+ end
+end
+
+function Service:check(actor,action,subject)
+ assert(Data.finite(actor) and actor%1==0 and actor>0,"Invalid Arena developer ID")
+ assert(self.authorize(actor,action,subject)==true,"Arena developer permission required")
+end
+
+function Service:getDraft(actor,kind,id)
+ self:check(actor,"readDraft",{id=id,kind=kind})
+ local draft=self.catalog:getDraft(kind,id)
+ if not draft then return nil end
+ self:check(actor,"readDraft",draft.value)
+ return draft
+end
+
+function Service:listDrafts(actor,kind)
+ self:check(actor,"readDraft",{kind=kind})
+ local list={}
+ for _,entry in self.catalog:listDraftIdentities(kind) do
+  if self.authorize(actor,"readDraft",entry)==true then
+   local draft=self.catalog:getDraft(kind,entry.id)
+   if draft then table.insert(list,{id=entry.id,revision=draft.revision,value=draft.value}) end
+  end
+ end
+ return list
+end
+
+function Service:findWorldDraft(actor,owner,sourceId,identity)
+ self:check(actor,"readDraft",{kind="world",source={owner=owner,id=sourceId}})
+ assert(type(sourceId)=="string" and #sourceId<=64,"Invalid private world ID")
+ local id=self.catalog:findWorldSource(owner,sourceId,identity)
+ return id,id and self.catalog:getDraft("world",id)
+end
+
+function Service:saveModeDraft(actor,mode,expected)
+ assert(type(mode)=="table","Expected a mode draft")
+ self:check(actor,"editMode",{id=mode.id,kind="mode"})
+ return self.catalog:saveDraft("mode",mode.id,expected,self.registry:normalize(mode))
+end
+
+function Service:saveWorldDraft(actor,id,source,metadata,expected)
+ Data.keys(source,{owner=true,id=true,revision=true,identity=true})
+ assert(Data.finite(source.owner) and source.owner%1==0 and source.owner>0
+  and type(source.id)=="string" and #source.id<=64 and source.id:match("^[a-zA-Z][a-zA-Z0-9_-]*$")
+  and Data.finite(source.revision) and source.revision%1==0 and source.revision>0,"Invalid private world reference")
+ assert(Data.id(id) and (source.identity==nil or Data.id(source.identity)),"Invalid Arena world ID")
+ self:check(actor,"editWorld",{id=id,source=source,kind="world"})
+ local previous=self.catalog:getDraft("world",id)
+ local linked=previous and previous.value.source
+ assert(not linked or (linked.owner==source.owner and linked.id==source.id and linked.identity==source.identity),"Arena world ID is linked to a different private world")
+ local document=self.loadWorld(source.owner,source.id,source.revision,source.identity)
+ local normalized=Metadata.normalize(metadata,document)
+ return self.catalog:saveDraft("world",id,expected,{id=id,source=Data.copy(source),metadata=normalized})
+end
+
+local function publicText(service,actor,value,limit)
+ if not service.filterText or not value or value=="" then return value end
+ local filtered=service.filterText(actor,value)
+ Data.text(filtered,limit,true)
+ return filtered
+end
+
+function Service:publish(actor,kind,id,draftRevision,publicationRevision)
+ local draft=assert(self.catalog:getDraft(kind,id),"Arena draft not found")
+ self:check(actor,if kind=="world" then "publishWorld" else "publishMode",draft.value)
+ assert(draft.revision==draftRevision,"Arena draft revision conflict")
+ local value,summary
+ if kind=="world" then
+  local source=draft.value.source
+  local document,bodies=self.loadWorld(source.owner,source.id,source.revision,source.identity)
+  local metadata=Metadata.normalize(draft.value.metadata,document)
+  for modeId,overrides in metadata.modeRules do
+   local publication=self.catalog:getVersion("mode",modeId) or self.catalog:getDraft("mode",modeId)
+   local definition=assert(publication and publication.value,"Unknown world rule mode: "..modeId)
+   local implementation=assert(self.registry:get(definition.implementation,definition.implementationVersion),"Rule implementation is unavailable")
+   Rules.resolve(implementation.rules,definition.rules,overrides,self.registry.resolveReference,{worldPermissions=definition.worldOverrides})
+  end
+  if source.identity then
+   assert(document.gameplay and document.gameplay.sourceIdentity==source.identity,"The saved world was replaced")
+   local ready=false
+   for _,pointer in self.catalog:list("mode") do
+    if not pointer.active then continue end
+    local mode=self.catalog:getVersion("mode",pointer.id,pointer.version).value
+    for _,format in mode.formats do
+     if Compatibility.evaluate(self.registry,mode,id,{document=document,metadata=metadata,bodies=bodies},format).eligible then
+      ready=true;break
+     end
+    end
+    if ready then break end
+   end
+   assert(ready,"World needs a compatible published game mode and team format")
+  end
+  value={source=source,document=Data.copy(document),metadata=metadata}
+  value.document.name=publicText(self,actor,document.name,120)
+  metadata.description=publicText(self,actor,metadata.description,1000)
+  summary={name=value.document.name,enabled=metadata.enabled,formats=metadata.formats,usages=metadata.usages,thumbnail=metadata.thumbnail}
+ else
+  value=self.registry:normalize(draft.value)
+  assert(not value.archived,"Archived game modes cannot be published")
+  local selection=value.selection
+  for _,worldId in selection.worldIds or (selection.worldId and {selection.worldId}) or {} do
+   assert(self.catalog:getPointer("world",worldId) or self.catalog:getDraft("world",worldId),"Unknown assigned Arena world: "..worldId)
+  end
+  value.name=publicText(self,actor,value.name,100)
+  value.description=publicText(self,actor,value.description,1000)
+  value.instructions=publicText(self,actor,value.instructions,5000)
+  summary={name=value.name,enabled=value.enabled,formats=value.formats,thumbnail=value.thumbnail}
+ end
+ return self.catalog:publish(kind,id,publicationRevision,draftRevision,actor,value,summary)
+end
+
+function Service:setActive(actor,kind,id,expected,active)
+ local snapshot=assert(self.catalog:getVersion(kind,id),"Arena publication not found")
+ self:check(actor,if kind=="world" then "publishWorld" else "publishMode",snapshot.value)
+ return self.catalog:setActive(kind,id,expected,active)
+end
+
+function Service:listPublished(kind)
+ return self.catalog:list(kind)
+end
+
+function Service:getPublished(kind,id,version)
+ return self.catalog:getVersion(kind,id,version)
+end
+
+function Service:describeImplementations()
+ return self.registry:describe()
+end
+
+-- Supports drafts for the authoring UI. Public rotation uses published versions only.
+function Service:evaluate(mode,worldId,world,format,options)
+ local normalized={document=world.document,metadata=Metadata.normalize(world.metadata,world.document),bodies=world.bodies}
+ return Compatibility.evaluate(self.registry,self.registry:normalize(mode),worldId,normalized,format,options)
+end
+
+local function userId(value)
+ return Data.finite(value) and value%1==0 and value>0
+end
+
+function Service:checkPrivate(actor,action,subject)
+ assert(userId(actor) and self.authorizePrivate and self.authorizePrivate(actor,action,subject)==true,
+  "Private Arena match authorization required")
+end
+
+-- The future match service supplies a trusted lobby grant and expiry. This
+-- method validates the host's own world, prepares an immutable world, and
+-- returns an opaque match reference without touching official rotation.
+function Service:preparePrivateWorld(actor,request)
+ Data.keys(request,{matchId=true,participants=true,expiresAt=true,worldId=true,worldRevision=true,
+  metadata=true,worldIdentity=true,modeId=true,modeVersion=true,format=true,rules=true})
+ assert(Data.id(request.matchId) and Data.id(request.modeId),"Invalid private match identity")
+ assert(type(request.modeVersion)=="string","Private match needs a pinned game mode version")
+ self:checkPrivate(actor,"prepare",request)
+ assert(Data.finite(request.expiresAt) and request.expiresAt>self.clock(),"Invalid private match expiry")
+ assert(type(request.worldId)=="string" and #request.worldId<=64 and request.worldId:match("^[a-zA-Z][a-zA-Z0-9_-]*$"),
+  "Invalid private world ID")
+ assert(Data.finite(request.worldRevision) and request.worldRevision%1==0 and request.worldRevision>0,"Invalid private world revision")
+ Data.array(request.participants,1024)
+ local permitted={[tostring(actor)]=true}
+ for _,participant in request.participants do
+  assert(userId(participant),"Invalid private match participant ID")
+  permitted[tostring(participant)]=true
+ end
+ local pointer=self.catalog:getPointer("mode",request.modeId)
+ assert(pointer and pointer.active and pointer.version==request.modeVersion,"Private match needs an available published game mode")
+ local mode=assert(self.catalog:getVersion("mode",request.modeId,request.modeVersion),"Unknown game mode version")
+ assert(request.worldIdentity==nil or Data.id(request.worldIdentity),"Invalid private match world identity")
+ local document,bodies=self.loadWorld(actor,request.worldId,request.worldRevision,request.worldIdentity)
+ local identity=document.gameplay and document.gameplay.sourceIdentity
+ assert(not identity or identity==request.worldIdentity,"Private match must pin the saved world identity")
+
+ local metadata=Metadata.normalize(request.metadata,document)
+ local evaluation=Compatibility.evaluate(self.registry,mode.value,request.worldId,{document=document,metadata=metadata,bodies=bodies},request.format,
+  {private=true,privateRules=request.rules})
+ if not evaluation.eligible then
+  return nil,evaluation
+ end
+ local snapshot=self.catalog:savePrivateWorld(request.matchId,{
+  document=document,metadata=metadata,mode={id=mode.id,version=mode.version},format=request.format,
+  rules=evaluation.rules,permitted=permitted,expiresAt=request.expiresAt,
+ })
+ return {kind="private",matchId=request.matchId,version=snapshot.version}
+end
+
+-- Match hosts may use this common envelope regardless of world provenance.
+-- Private guests can resolve only an unexpired, admitted snapshot.
+function Service:resolveWorld(actor,reference)
+ if reference.kind=="published" then
+  assert(type(reference.version)=="string","Match world version must be pinned")
+  local snapshot=self.catalog:getVersion("world",reference.id,reference.version)
+  if not snapshot then return nil end
+  return {reference=Data.copy(reference),document=snapshot.value.document,metadata=snapshot.value.metadata}
+ end
+ assert(reference.kind=="private" and Data.id(reference.matchId) and type(reference.version)=="string","Unknown match world reference")
+ self:checkPrivate(actor,"read",reference)
+ local snapshot=self.catalog:getPrivateWorld(reference.matchId,reference.version)
+ if not snapshot or snapshot.value.expiresAt<=self.clock() or not snapshot.value.permitted[tostring(actor)] then return nil end
+ local value=snapshot.value
+ return {reference=Data.copy(reference),document=value.document,metadata=value.metadata,
+  mode=value.mode,format=value.format,rules=value.rules,competitive=false,rewardsEligible=false}
+end
+
+function Service:rotation(formatId)
+ local worlds,modes={},{}
+ for _,entry in self.catalog:list("world") do
+  if entry.active and entry.summary.enabled and table.find(entry.summary.formats,formatId) then
+   table.insert(worlds,self.catalog:getVersion("world",entry.id,entry.version))
+  end
+ end
+ for _,entry in self.catalog:list("mode") do
+  if not entry.active or not entry.summary.enabled or not table.find(entry.summary.formats,formatId) then continue end
+  local mode=self.catalog:getVersion("mode",entry.id,entry.version)
+  local implementation=self.registry:get(mode.value.implementation,mode.value.implementationVersion)
+  if not implementation or not self.registry:runtime(mode.value.implementation,mode.value.implementationVersion) then continue end
+  local compatible={}
+  for _,world in worlds do
+   local validation=Compatibility.evaluate(self.registry,mode.value,world.id,world.value,formatId)
+   if validation.eligible then table.insert(compatible,{id=world.id,version=world.version,rules=validation.rules}) end
+  end
+  if #compatible>0 then table.insert(modes,{id=mode.id,version=mode.version,worlds=compatible,requiredWorld=mode.value.selection.policy=="RequiredWorld"}) end
+ end
+ return modes
+end
+
+return Service

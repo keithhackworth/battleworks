@@ -6,7 +6,7 @@ local items = {
 	{ id = "home", text = "Home", route = "home" },
 	{ id = "battle", text = "Training Grounds", route = "battle" },
 	{ id = "campaign", text = "Campaign", route = "campaign" },
-	{ id = "competitions", text = "Competitions", route = "competitions" },
+	{ id = "competitions", text = "Battle Arena", route = "competitions" },
 	{ id = "motor_pool", text = "Motor Pool", route = "motor_pool" },
 	{ id = "replay_lab", text = "Replay Lab", route = "replay_lab" },
 	{ id = "gear", text = "Gear", route = "gear" },

@@ -25,6 +25,69 @@ function attachedPose(parent,link){
  return {position:pose.slice(12,15),rotation:angles.map(n=>(n*180/Math.PI+360)%360)};
 }
 function fresh(worldId='new_world',name='New World') {return {schemaVersion:2,id:worldId,name,description:'',settings:{width:230,depth:230,ground:{material:'Grass',color:[100,112,86]},boundary:true},objects:[],spawns:[{id:'boomer_spawn',tank:'Boomer',position:[-22,0,34.5],heading:90},{id:'rattler_spawn',tank:'Rattler',position:[22,0,34.5],heading:270}],gameplay:{}};}
+function validateGameplay(gameplay,ids,objects,width,depth){
+ keys(gameplay,['markers','objectives','sourceIdentity'],'gameplay');
+ const arenaId=(value,at)=>{
+  if(typeof value!=='string'||!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(value))fail(at,'invalid Arena identifier');
+ };
+ if(own(gameplay,'sourceIdentity'))arenaId(gameplay.sourceIdentity,'gameplay.sourceIdentity');
+ const markerTypes={
+  TeamSpawn:{team:true,group:false,properties:{elevation:[-2000,2000,false,true]}},
+  TeamSpawnGroup:{team:true,group:false,capacity:true,properties:{spacing:[1,100],elevation:[-2000,2000,false,true]}},
+  RaceStart:{group:true,properties:{width:[1,200]}},
+  RaceCheckpoint:{group:true,properties:{width:[1,200],sequence:[1,512,true]}},
+  RaceFinish:{group:true,properties:{width:[1,200]}},
+  ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
+ };
+ const unique=(entry,at)=>{
+  arenaId(entry.id,at+'.id');
+  if(ids.has(entry.id))fail(at,'duplicate gameplay ID');
+  ids.add(entry.id);
+ };
+ for(const key of ['markers','objectives']){
+  if(own(gameplay,key)&&(!Array.isArray(gameplay[key])||gameplay[key].length>512))fail('gameplay.'+key,'expected up to 512 records');
+ }
+ const objectIds=new Set(objects.map(object=>object.id));
+ for(const [index,marker] of (gameplay.markers||[]).entries()){
+  const at='gameplay.markers['+index+']';
+  keys(marker,['id','kind','heading','position','team','group','modeId','capacity','properties'],at);
+  const definition=Object.hasOwn(markerTypes,marker.kind)&&markerTypes[marker.kind];
+  if(!definition)fail(at,'unsupported gameplay marker');
+  unique(marker,at);
+  vector(marker.position,3,-2000,2000,at+'.position');
+  if(marker.position[1]!==0||Math.abs(marker.position[0])>width/2||Math.abs(marker.position[2])>depth/2)fail(at,'marker must be anchored inside the world');
+  if(!Number.isFinite(marker.heading))fail(at,'invalid heading');
+  for(const field of ['team','group']){
+   if(own(marker,field)&&!own(definition,field))fail(at,'unsupported '+field);
+   if(own(marker,field)||definition[field])arenaId(marker[field],at+'.'+field);
+  }
+  if(own(marker,'modeId'))arenaId(marker.modeId,at+'.modeId');
+  if(definition.capacity){number(marker.capacity,1,64,at+'.capacity');if(!Number.isInteger(marker.capacity))fail(at,'capacity must be an integer');}
+  else if(own(marker,'capacity'))fail(at,'unsupported capacity');
+  const props=Array.isArray(marker.properties)&&marker.properties.length===0?{}:marker.properties;
+  keys(props,Object.keys(definition.properties),at+'.properties');
+  for(const [field,[min,max,integer,optional]] of Object.entries(definition.properties)){
+   if(optional&&!own(props,field))continue;
+   number(props[field],min,max,at+'.'+field);
+   if(integer&&!Number.isInteger(props[field]))fail(at,field+' must be an integer');
+  }
+ }
+ for(const [index,objective] of (gameplay.objectives||[]).entries()){
+  const at='gameplay.objectives['+index+']';
+  keys(objective,['id','objectId','team','modeId','properties'],at);
+  unique(objective,at);
+  if(!objectIds.has(objective.objectId))fail(at,'missing objective asset');
+  for(const field of ['team','modeId'])if(own(objective,field))arenaId(objective[field],at+'.'+field);
+  if(own(objective,'properties')){
+   const properties=Array.isArray(objective.properties)&&objective.properties.length===0?{}:objective.properties;
+   if(!properties||typeof properties!=='object'||Array.isArray(properties)||Object.keys(properties).length>32)fail(at,'invalid objective properties');
+   for(const [field,value] of Object.entries(properties)){
+    arenaId(field,at+'.properties');
+    if(typeof value!=='boolean'&&!Number.isFinite(value)&&!(typeof value==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.\/-]{0,119}$/.test(value)))fail(at,'invalid objective property');
+   }
+  }
+ }
+}
 function validate(input,items){
  // HttpService encodes an empty Luau table as []; normalize only this reserved empty object.
  if(input && Array.isArray(input.gameplay) && input.gameplay.length===0)input={...input,gameplay:{}};
@@ -81,7 +144,6 @@ function validate(input,items){
   }
  }
  keys(ground,['material','color'],'settings.ground');if(!Materials.includes(ground.material))fail('settings.ground.material','unsupported material');vector(ground.color,3,0,255,'settings.ground.color');
- keys(input.gameplay,[],'gameplay');
  if(!Array.isArray(input.objects)||input.objects.length>MaxObjects)fail('objects',`expected array of up to ${MaxObjects} objects`);
  const catalog=new Map(items.map(i=>[i.id,i])),ids=new Set();
  const objects=input.objects.map((o,index)=>{
@@ -191,6 +253,7 @@ function validate(input,items){
   return {...structuredClone(p),heading:((p.heading%360)+360)%360};
  });
  for(let i=0;i<spawns.length;i++)for(let j=0;j<i;j++)if(Math.hypot(spawns[i].position[0]-spawns[j].position[0],spawns[i].position[2]-spawns[j].position[2])<(numbered?40:14))fail('spawns','starting areas overlap');
+ validateGameplay(input.gameplay,ids,objects,width,depth);
  return {...structuredClone(input),objects:objects.sort((a,b)=>a.id.localeCompare(b.id)),spawns:spawns.sort((a,b)=>numbered?a.slot-b.slot:a.tank.localeCompare(b.tank))};
 }
 function compileDocument(input,items){

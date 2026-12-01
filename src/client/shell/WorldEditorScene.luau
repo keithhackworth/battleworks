@@ -22,6 +22,30 @@ local function part(parent,name,size,frame,color,transparency)
  local p=Instance.new("Part");p.Name=name;p.Anchored=true;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false
  p.Size=size;p.CFrame=frame;p.Color=color;p.Transparency=transparency or 0;p.Parent=parent;return p
 end
+local Markers=require(Shared.GameplayMarkers)
+local function markerModel(parent,marker,height,editable)
+ local model=Instance.new("Model");model.Name="GameplayMarker";model.Parent=parent
+ if editable then model:SetAttribute("EditorObjectId",marker.id) end
+ local definition=Markers.types[marker.kind]
+ local color=Color3.fromRGB(table.unpack(definition.color))
+ if marker.team then
+  local hue=0
+  for index=1,#marker.team do hue=(hue*31+marker.team:byte(index))%360 end
+  color=Color3.fromHSV(hue/360,.67,.95)
+ end
+ local pose=CFrame.new(marker.position[1],height+.3,marker.position[3])*CFrame.Angles(0,-math.rad(marker.heading),0)
+ local props=marker.properties
+ local size=if definition.shape=="line" then Vector3.new(props.width,.2,2)
+  elseif definition.shape=="group" then Vector3.new((marker.capacity-1)*props.spacing+8,.2,8)
+  elseif definition.shape=="zone" then Vector3.new(props.radius*2,.2,props.radius*2) else Vector3.new(8,.2,8)
+ local base=part(model,"MarkerArea",size,pose,color,.45);base.CanQuery=editable
+ if definition.shape=="zone" then base.Shape=Enum.PartType.Cylinder;base.Size=Vector3.new(.2,size.X,size.Z);base.CFrame=pose*CFrame.Angles(0,0,math.pi/2) end
+ part(model,"Facing",Vector3.new(.5,.23,4),pose*CFrame.new(0,.2,-3),color)
+ for _,sign in {-1,1} do
+  part(model,"Arrow",Vector3.new(.5,.23,2),pose*CFrame.new(.65*sign,.2,-4.5)*CFrame.Angles(0,-sign*math.pi/4,0),color)
+ end
+ return model
+end
 function Scene:drawMotion(points,closed,selected)
  self.motionMarkers=self.motionMarkers or {}
  self.motionLines=self.motionLines or {}
@@ -106,7 +130,7 @@ function Scene.new(viewport,assets,document)
  local root=Instance.new("Folder");root.Name="Objects";root.Parent=world
  local gizmos=Instance.new("Folder");gizmos.Name="Anchors";gizmos.Parent=world
  local snapGizmos=Instance.new("Folder");snapGizmos.Name="SnapHandles";snapGizmos.Parent=world
- local self=setmetatable({world=world,camera=camera,root=root,gizmos=gizmos,snapGizmos=snapGizmos,models={},assets=assets,document=document,mode="Move",wire={},snapEnds={},snapLabels={},soundMarkers={},viewport=viewport},Scene)
+ local self=setmetatable({world=world,camera=camera,root=root,gizmos=gizmos,snapGizmos=snapGizmos,models={},assets=assets,document=document,mode="Move",wire={},snapEnds={},snapLabels={},soundMarkers={},markerBadges={},viewport=viewport},Scene)
  for _,endpoint in {"A","B","C","D"} do
   local p=part(snapGizmos,"Snap"..endpoint,Vector3.new(2,2,2),CFrame.new(),if endpoint=="A" then Color3.fromRGB(80,215,255) else Color3.fromRGB(255,183,92),1)
   p.Shape=Enum.PartType.Ball;p.Material=Enum.Material.Neon;p:SetAttribute("EditorHandle","Snap"..endpoint);self.snapEnds[endpoint]=p
@@ -259,7 +283,7 @@ function Scene:sync(document,catalog,preview)
   record.model:Destroy();self.models[id]=nil
  end end
  local starts={}
- for _,spawn in document.spawns do if spawn.slot then
+ for _,spawn in document.spawns do if spawn.slot and not self.markersHidden then
   starts[spawn.id]=true
   local height=Heightfield.sample(settings.terrain,settings.width,settings.depth,spawn.position[1],spawn.position[3])
   local key=table.concat(spawn.position,",")..":"..spawn.heading..":"..spawn.slot..":"..height
@@ -272,7 +296,35 @@ function Scene:sync(document,catalog,preview)
    self.spawnModels[spawn.id]={key=key,spawn=true,model=model,entry=spawn,x=spawn.position[1],z=spawn.position[3],height=height,heading=spawn.heading,slot=spawn.slot}
   end
  end end
- for id,record in self.spawnModels do if not starts[id] then record.model:Destroy();self.spawnModels[id]=nil end end
+ if not self.markersHidden then
+  for _,marker in Markers.list(document) do
+   starts[marker.id]=true
+   local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+   local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0}
+   for _,name in {"sequence","width","spacing","radius"} do table.insert(key,marker.properties[name] or 0) end
+   key=table.concat(key,":")
+   local old=self.spawnModels[marker.id]
+   if not old or old.key~=key then
+    if old then old.model:Destroy() end
+    local record={key=key,spawn=true,model=markerModel(self.root,marker,height,true),entry=marker,height=height}
+    local badge=self.markerBadges[marker.id]
+    if not badge then
+     badge=Instance.new("TextLabel");badge.Name="GameplayMarkerLabel";badge.AnchorPoint=Vector2.new(.5,1)
+     badge.Size=UDim2.fromOffset(150,20);badge.TextSize=13;badge.Font=Enum.Font.GothamBold
+     badge.BackgroundColor3=Color3.fromRGB(24,31,23);badge.BackgroundTransparency=.22;badge.BorderSizePixel=0
+     badge.TextColor3=Color3.fromRGB(255,255,245);badge.ZIndex=4;badge.Parent=self.viewport
+     self.markerBadges[marker.id]=badge
+    end
+    badge.Text=Markers.label(marker)
+    self.spawnModels[marker.id]=record
+   end
+  end
+ end
+ for id,record in self.spawnModels do
+  if starts[id] then continue end
+  record.model:Destroy();self.spawnModels[id]=nil
+  if self.markerBadges[id] then self.markerBadges[id]:Destroy();self.markerBadges[id]=nil end
+ end
 end
 function Scene:markStructure(record,traction)
  record.traversalDirty=false;record.traversalChecked=true
@@ -364,6 +416,17 @@ function Scene:updateSoundMarkers()
   end
  end
 end
+function Scene:updateMarkerLabels()
+ local size=self.viewport.AbsoluteSize
+ for id,badge in self.markerBadges do
+  local record=self.spawnModels[id]
+  local ground=record.entry.position
+  local point=Vector3.new(ground[1],record.height+2,ground[3])
+  local pixel=Math.project(self.camera.CFrame,size,point,self.camera.FieldOfView)
+  badge.Visible=pixel~=nil and pixel.X>=0 and pixel.X<=size.X and pixel.Y>=0 and pixel.Y<=size.Y
+  if badge.Visible then badge.Position=UDim2.fromOffset(pixel.X,pixel.Y) end
+ end
+end
 function Scene:updateTankScale(view,offset,distance)
  local size=self.viewport.AbsoluteSize
  if size.X<=0 or size.Y<=0 then return end
@@ -424,14 +487,14 @@ function Scene:startPreview(spawn,valid)
  local settings=self.document.settings
  local x,z=spawn.position[1],spawn.position[3]
  local position=Vector3.new(x,Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z),z)
- if self.startGhost and self.startGhostSlot==spawn.slot and self.startGhostValid==valid then
+ if self.startGhost and self.startGhostSlot==(spawn.slot or spawn.kind) and self.startGhostValid==valid then
   self.startGhost:PivotTo(CFrame.new(position-self.startGhostPosition)*self.startGhost:GetPivot())
   self.startGhostPosition=position
   return
  end
  if self.startGhost then self.startGhost:Destroy() end
- self.startGhost=StartingAreas.make(self.world,spawn,false,position.Y)
- self.startGhostSlot=spawn.slot;self.startGhostValid=valid;self.startGhostPosition=position
+ self.startGhost=if spawn.kind then markerModel(self.world,spawn,position.Y,false) else StartingAreas.make(self.world,spawn,false,position.Y)
+ self.startGhostSlot=spawn.slot or spawn.kind;self.startGhostValid=valid;self.startGhostPosition=position
  for _,p in self.startGhost:GetDescendants() do if p:IsA("BasePart") then p.Transparency=.4;if not valid then p.Color=Color3.fromRGB(245,90,75) end end end
 end
 function Scene:ghost(entry,item,valid)
@@ -734,6 +797,7 @@ function Scene:pick(origin,direction,pixel,viewportSize)
  while p and p~=self.world do local id=p:GetAttribute("EditorObjectId");if id then return id,nil,nil,hit.Position end;p=p.Parent end
 end
 function Scene:destroy()
+ for _,badge in self.markerBadges do badge:Destroy() end
  for _,record in self.models do if record.badge then record.badge:Destroy() end end
  if self.tankScale then self.tankScale:Destroy() end
  if self.terrain then self.terrain:destroy() end

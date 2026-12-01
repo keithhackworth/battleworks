@@ -276,7 +276,7 @@ assignment.name="Merlin"
 assignment.source="with thread(2):\n    fire()"
 check(not garage.OnServerInvoke(first,"AcceptAssignmentZone",b,assignment,assignmentEpoch).ok
  and royale.members[101].tank==manual,"incompatible code fails before consuming ownership or releasing control")
-assignment.source='print("Merlin ready")'
+assignment.source='print("Merlin ready")\nforward(1)'
 local hitbox=manual.hitbox
 local originalKind,originalWeapon=manual.slot.kind,manual.slot.assembly.Weapon
 local accepted=garage.OnServerInvoke(first,"AcceptAssignmentZone",b,assignment,assignmentEpoch)
@@ -387,6 +387,7 @@ check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and m
 royale:release(royale.members[101],"Exited public tank.")
 check(not manual.state.paint and not manual.temporaryPaint,"exiting the public tank restores original paint")
 end
+do
 roots[102],humanoids[102]=character(second)
 players.PlayerAdded:Fire(second)
 enterPlayground(second)
@@ -409,6 +410,52 @@ check(royale:request(second,"Auto",borrower.lastRequest+1,redeployed.id,borrowed
 royale:release(borrower,"Returned borrowed tank.")
 check(redeployed.state.paint.trim==palette.trim and redeployed.state.tankName=="Merlin III",
  "leaving the borrowed tank preserves both paint and nameplate")
+end
+do
+ local member=royale.members[101]
+ check(royale:menu(member),"owner returns to Motor Pool")
+ local inspection=garage.OnServerInvoke(first,"ReadOwnedTank",ownedId)
+ check(inspection.ok and inspection.tank.name=="Merlin III" and inspection.tank.program.source==assignment.source
+  and #inspection.tank.inventory>0,"Motor Pool inspects the real owned tank and its saved program")
+ check(not garage.OnServerInvoke(second,"ReadOwnedTank",ownedId).ok,"another player cannot inspect private configuration")
+ local motorDraft={bus=Hardware.categoryDraft(inspection.tank.bus),paint={primary="221144",secondary="558866",trim="FF7733"},revision=inspection.tank.revision}
+ local drive=motorDraft.bus.allocations.drivetrain
+ motorDraft.bus.allocations.drivetrain=0
+ check(not garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft).ok,
+  "Motor Pool rejects bus edits that disable hardware required by the assigned program")
+ motorDraft.bus.allocations.drivetrain=drive
+ motorDraft.bus.tuning.weapon=.83
+ local applied=garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft)
+ check(applied.ok and applied.tank.paint.trim=="FF7733" and applied.tank.bus.tuning.weapon==.83,
+  "Motor Pool saves bus and paint without using a configuration bay")
+ check(not garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft).ok,"an outdated Motor Pool draft cannot overwrite a newer save")
+ check(garage.OnServerInvoke(first,"ValidateOwnedTank",ownedId).ok,"saved owned configuration is deployment ready")
+ wall+=1
+ check(royale:join(member,ownedId,"TrainingGrounds") and member.tank and member.tank.ownedTankId==ownedId
+  and member.tank.state.paint.trim=="FF7733" and member.tank.hardware.tuning.weapon==.83 and member.tank.ownedSource==assignment.source
+  and controls[101].canSwitchMode,
+  "explicit Training Grounds deployment seats the selected tank with its saved bus, paint and program")
+end
+;(function()
+ local member=royale.members[102]
+ manual.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+ roots[102].CFrame=CFrame.new(manual.state.position+Vector3.new(0,3,0))
+ wall+=1
+ check(royale:enter(second,manual.id,manual.state.controlEpoch),"second recruit enters a public personality tank")
+ local epoch=manual.state.controlEpoch
+ local bay=garage.OnServerInvoke(second,"ReadZone",manual.id,nil,epoch)
+ check(bay.ok,"stock assignment bay opens: "..tostring(bay.message))
+ local draft=bay.choices[1].draft
+ draft.name="Stock assignment"
+ local source=manual.personality.source
+ local claimed=garage.OnServerInvoke(second,"AcceptAssignmentZone",manual.id,draft,epoch)
+ check(claimed.ok,"claim without an editor override preserves the personality: "..tostring(claimed.message))
+ local record=profileMemory:read("player:102")
+ local saved=record.tanks[record.starterAssignment.tankId]
+ check(record.programLibrary[saved.software.programId].source==source and member.tank.ownedSource==source,
+  "the exact stock source is saved and loaded on the owned tank")
+end)()
+
 os.clock=oldClock
 print("Playground fifteen-personality integration passed: "..count.." assertions")
 end

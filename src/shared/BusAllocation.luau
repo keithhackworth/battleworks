@@ -1,0 +1,67 @@
+-- Edit normalized percentages while retaining the authoritative hardware format.
+local Allocation = {}
+local epsilon = 1e-8
+local function donorMinimum(device)
+ return math.max(device.minimum or 0, device.reserved or 0)
+end
+
+function Allocation.total(devices, bus)
+ local total = 0
+ for _, device in devices do
+  if device.bus == bus then total += device.allocation end
+ end
+ return total
+end
+
+function Allocation.adjust(devices, id, requested)
+ local target = devices[id]
+ requested = math.clamp(requested, target.minimum or 0, target.maximum or 100)
+ if requested <= target.allocation then
+  target.allocation = requested
+  return
+ end
+ local unused = math.max(0, 100 - Allocation.total(devices, target.bus))
+ local remainder = math.max(0, requested - target.allocation - unused)
+ local donors = {}
+ for name, device in devices do
+  if name ~= id and device.bus == target.bus and device.allocation > donorMinimum(device) then
+   table.insert(donors, device)
+  end
+ end
+ while remainder > epsilon and #donors > 0 do
+  local share = remainder / #donors
+  for index = #donors, 1, -1 do
+   local device = donors[index]
+   local minimum = donorMinimum(device)
+   local reduction = math.min(share, device.allocation - minimum)
+   device.allocation -= reduction
+   remainder -= reduction
+   if device.allocation <= minimum + epsilon then table.remove(donors, index) end
+  end
+ end
+ target.allocation = math.max(target.allocation, requested - math.max(0, remainder))
+end
+
+function Allocation.assign(devices, id, destination, busCount)
+ if destination < 1 or destination > busCount or destination % 1 ~= 0 then return false end
+ local device = devices[id]
+ if destination == device.bus then return true end
+ if Allocation.total(devices, destination) + device.allocation > 100 + epsilon then return false end
+ device.bus = destination
+ return true
+end
+
+function Allocation.categoryDevices(draft, meshMinimum)
+ local devices = {}
+ for name, amount in draft.allocations do
+  devices[name] = {
+   bus = 1, allocation = amount,
+   -- An operational Mesh reserves its threshold during redistribution. The
+   -- operator can explicitly reduce its slider to deactivate it.
+   reserved = if name == "retaliatorMesh" and amount >= meshMinimum then meshMinimum else 0,
+  }
+ end
+ return devices
+end
+
+return Allocation

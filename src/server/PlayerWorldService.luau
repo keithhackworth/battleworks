@@ -29,6 +29,16 @@ function Service:validate(document)
  assert(type(document)=="table" and #self.http:JSONEncode(document)<=260000,"World exceeds 260 KB")
  return Adapter.validate(document,self.items,self.assets)
 end
+-- Server-only adapter for Arena publication. The Arena service authorizes the
+-- publisher before asking for this explicitly pinned private draft revision.
+function Service:loadArenaSource(owner,id,revision,identity)
+ local entry=self.store:load(owner,id)
+ assert(entry.revision==revision,"Private world revision changed. Refresh the Arena draft.")
+ assert(not identity or (entry.document.gameplay and entry.document.gameplay.sourceIdentity==identity),"The saved world was replaced")
+ local shared=game.ReplicatedStorage.Shared
+ local document,specs=self:validate(require(shared.ArenaData).copy(entry.document))
+ return document,require(shared.ArenaMarkerValidation).collisionBoxes(document,specs)
+end
 function Service:request(player,action,payload)
  local owner=player.UserId
  local allowed={List=true,Load=true,Save=true,Delete=true,Playground=true,PlaygroundEnter=true,Play=true,Bootstrap=true}
@@ -61,7 +71,22 @@ function Service:request(player,action,payload)
   if action=="Save" then
    assert(type(payload)=="table","Missing world")
    local document=self:validate(payload.document)
+   document.gameplay.sourceIdentity=nil
+   if self.http.GenerateGUID then
+    if payload.revision and payload.revision>0 then
+     local old=self.store:load(owner,document.id)
+     assert(old.revision==payload.revision,"World revision changed")
+     document.gameplay.sourceIdentity=old.document.gameplay and old.document.gameplay.sourceIdentity
+    end
+    if not document.gameplay.sourceIdentity then
+     self.sourceIdentities=self.sourceIdentities or {}
+     local key=tostring(owner)..":"..document.id
+     document.gameplay.sourceIdentity=self.sourceIdentities[key] or "w_"..self.http:GenerateGUID(false)
+     self.sourceIdentities[key]=document.gameplay.sourceIdentity
+    end
+   end
    local result=self.store:save(owner,document,payload.revision)
+   if self.sourceIdentities then self.sourceIdentities[tostring(owner)..":"..document.id]=nil end
    local active=self.activePlayground
    if active and active.owner==owner and active.id==document.id and active.revision~=result.revision then self.activePlayground=nil end
    return result
@@ -69,6 +94,7 @@ function Service:request(player,action,payload)
   if action=="Delete" then
    assert(type(payload)=="table","Missing saved world")
    local result=self.store:delete(owner,payload.id,payload.revision)
+   if self.sourceIdentities then self.sourceIdentities[tostring(owner)..":"..payload.id]=nil end
    if self.activePlayground and self.activePlayground.owner==owner and self.activePlayground.id==payload.id then self.activePlayground=nil end
    return result
   end
@@ -124,6 +150,10 @@ function Service:request(player,action,payload)
 end
 function Service:remove(player)
  local owner=player.UserId
+ if self.sourceIdentities then
+  local prefix=tostring(owner)..":"
+  for id in self.sourceIdentities do if id:sub(1,#prefix)==prefix then self.sourceIdentities[id]=nil end end
+ end
  self.requests[owner]=nil;self.pending[owner]=nil;self.ready[owner]=nil;self.store:forget(owner)
 end
 return Service

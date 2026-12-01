@@ -1,0 +1,604 @@
+local Skin=require(script.Parent.WorldEditorSkin)
+local Fields=require(script.Parent.ArenaModeFields)
+local Data=require(game.ReplicatedStorage.Shared.ArenaData)
+local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
+local GuiService=game:GetService("GuiService")
+local Input=game:GetService("UserInputService")
+local Workspace={}
+Workspace.__index=Workspace
+
+local warning=Color3.fromRGB(244,151,126)
+local function make(class,parent,props)
+ local instance=Instance.new(class)
+ for key,value in props do instance[key]=value end
+ instance.Parent=parent
+ return instance
+end
+local function frame(parent,name,color)
+ return make("Frame",parent,{Name=name,BorderSizePixel=0,BackgroundColor3=color or Skin.recess,
+  BackgroundTransparency=if color then 0 else 1})
+end
+local function label(parent,caption,size,color)
+ return make("TextLabel",parent,{Text=caption,BackgroundTransparency=1,Font=Skin.font,TextSize=size or 14,
+  TextColor3=color or Skin.ink,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true})
+end
+local function outline(control,color)
+ return make("UIStroke",control,{Color=color or Skin.edge,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border})
+end
+local function button(parent,name,caption)
+ return make("TextButton",parent,{Name=name,Text=caption,Font=Skin.font,TextSize=13,BackgroundColor3=Skin.olive,
+  TextColor3=Skin.ink,BorderSizePixel=0,Selectable=true,TextWrapped=true})
+end
+local function addList(parent,gap)
+ return make("UIListLayout",parent,{Padding=UDim.new(0,gap),SortOrder=Enum.SortOrder.LayoutOrder})
+end
+local function field(parent,name,text,multiline,editable)
+ local box=make("TextBox",parent,{Name=name,ClearTextOnFocus=false,MultiLine=multiline,TextEditable=editable,
+  Text=text,Font=Skin.font,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=if multiline then Enum.TextYAlignment.Top else Enum.TextYAlignment.Center,
+  TextWrapped=multiline,TextColor3=if editable then Skin.ink else Skin.muted,BackgroundColor3=Skin.recess,BorderSizePixel=0,TextSize=14})
+ make("UIPadding",box,{PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,6),PaddingTop=UDim.new(0,if multiline then 6 else 0)})
+ local edge=outline(box)
+ box.Focused:Connect(function() edge.Color=Skin.gold end)
+ box.FocusLost:Connect(function() edge.Color=edge:GetAttribute("Invalid") and warning or Skin.edge end)
+ return box,edge
+end
+
+local function controlMark(parent,name,kind,value,callback,accessibleLabel,leftAligned)
+ local control=button(parent,name,"")
+ control.BackgroundTransparency=1;control.AutoButtonColor=false
+ control:SetAttribute("Label",accessibleLabel)
+ local wide=kind=="Toggle"
+ local round=wide or kind=="Radio"
+ local width=if wide then 38 else 17
+ local border=frame(control,"Indicator",Skin.recess)
+ border.AnchorPoint=Vector2.new(.5,.5);border.Position=if leftAligned then UDim2.new(0,13,.5,0) else UDim2.fromScale(.5,.5);border.Size=UDim2.fromOffset(width,18)
+ if round then make("UICorner",border,{CornerRadius=UDim.new(.5,0)}) end
+ local edge=outline(border)
+ local mark=frame(border,"Mark",Skin.gold)
+ if round then make("UICorner",mark,{CornerRadius=UDim.new(.5,0)}) end
+ mark.AnchorPoint=Vector2.new(.5,.5);mark.Size=UDim2.fromOffset(if wide then 12 else 9,if wide then 12 else 9)
+ local checked,hover,focused=value,false,false
+ local function render()
+  local disabled=control.Interactable==false
+  edge.Color=if disabled then Skin.muted elseif focused or hover then Skin.ink elseif checked then Skin.gold else Skin.edge
+  mark.Visible=wide or checked
+  mark.BackgroundColor3=if checked and not disabled then Skin.gold else Skin.muted
+  mark.Position=UDim2.fromScale(if wide then (if checked then .74 else .26) else .5,.5)
+  control:SetAttribute("Checked",checked)
+ end
+ control.Activated:Connect(function()
+  if control.Interactable==false or (kind=="Radio" and checked) then return end
+  checked=not checked
+  render()
+  callback(checked)
+ end)
+ control.MouseEnter:Connect(function() hover=true;render() end)
+ control.MouseLeave:Connect(function() hover=false;render() end)
+ control.SelectionGained:Connect(function() focused=true;render() end)
+ control.SelectionLost:Connect(function() focused=false;render() end)
+ control:GetPropertyChangedSignal("Interactable"):Connect(render)
+ render()
+ return control
+end
+
+local function status(mode,revision,pointer)
+ if mode.archived then return "Archived" end
+ if pointer then
+  if not pointer.active then return "Withdrawn" end
+  if revision==pointer.draftRevision then return "Published" end
+  return "Published · newer draft"
+ end
+ return if revision==0 then "New draft" else "Draft"
+end
+
+function Workspace.new(dialog,data,mode,revision,schema)
+ local self=setmetatable({dialog=dialog,data=data,mode=mode,revision=revision,schema=schema,baseline=Data.copy(mode),
+  category="General",errors={},selectionCache={},scrollPositions={}},Workspace)
+ self.root=frame(dialog.panel,"GameModeWorkspace",Skin.olive)
+ self.root.Size=UDim2.fromScale(1,1)
+ local header=frame(self.root,"MetadataHeader",Skin.recess)
+ header.Size=UDim2.new(1,0,0,73)
+ Skin.metal(header,Skin.olive,.27)
+ self.title=label(self.root,"GAME MODE MANAGER",15,Skin.gold)
+ self.title.Position=UDim2.fromOffset(12,4);self.title.Size=UDim2.new(1,-60,0,24)
+ self.identity=label(self.root,"",14)
+ self.identity.Position=UDim2.fromOffset(12,28);self.identity.Size=UDim2.new(1,-24,0,23)
+ self.identity.TextWrapped=false;self.identity.TextTruncate=Enum.TextTruncate.AtEnd
+ self.publication=label(self.root,"",12,Skin.muted)
+ self.publication.Position=UDim2.fromOffset(12,52);self.publication.Size=UDim2.new(1,-24,0,19)
+ local close=self:button(self.root,"Close","Close",function() dialog:hide() end)
+ close.Position=UDim2.new(1,-65,0,4);close.Size=UDim2.fromOffset(58,25)
+ self.rail=Skin.inset(self.root,"Categories")
+ self.railButtons={}
+ self.railGrid=make("UIGridLayout",self.rail,{CellPadding=UDim2.fromOffset(3,3),SortOrder=Enum.SortOrder.LayoutOrder})
+ for index,category in Fields.categories do
+  local control=self:button(self.rail,"Category"..index,category,function() self:select(category) end)
+  control.LayoutOrder=index
+  control.Size=UDim2.new(1,0,0,36)
+  self.railButtons[category]=control
+ end
+ self.scroll=make("ScrollingFrame",self.root,{Name="Configuration",BackgroundColor3=Skin.recess,BorderSizePixel=0,
+  ScrollBarThickness=5,ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y})
+ make("UIPadding",self.scroll,{PaddingTop=UDim.new(0,7),PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,9),PaddingBottom=UDim.new(0,7)})
+ addList(self.scroll,5)
+ self.footer=Skin.inset(self.root,"Actions")
+ self.notice=label(self.footer,"",12)
+ self.notice.Position=UDim2.fromOffset(5,0);self.notice.Size=UDim2.new(1,-10,0,25)
+ self.actions=frame(self.footer,"ActionButtons")
+ self.actions.Position=UDim2.fromOffset(4,26);self.actions.Size=UDim2.new(1,-8,1,-30)
+ self.grid=make("UIGridLayout",self.actions,{CellPadding=UDim2.fromOffset(4,4),SortOrder=Enum.SortOrder.LayoutOrder})
+ self.back=self:button(self.actions,"Back","Back to Modes",function()
+  self:confirm(function() dialog:openGames(nil,true) end)
+ end)
+ self.validate=self:button(self.actions,"Validate","Validate",function() self:validateDraft() end)
+ self.save=self:button(self.actions,"SaveDraft","Save Draft",function() self:saveDraft() end)
+ self.publish=self:button(self.actions,"Publish","Publish",function() self:lifecycle("ArenaPublishMode","Publication updated.") end,true)
+ for index,control in {self.back,self.validate,self.save,self.publish} do control.LayoutOrder=index end
+ self.connection=self.root:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() self:layout() end)
+ self:layout()
+ self:render()
+ if Input.PreferredInput==Enum.PreferredInput.Gamepad then GuiService.SelectedObject=self.railButtons.General end
+ return self
+end
+
+-- Skin owns the visual states for navigation and commands; row controls use a
+-- separate indicator so the label and switch remain distinguishable.
+function Workspace:on(signal,callback) return signal:Connect(callback) end
+function Workspace:button(parent,name,caption,callback,gold)
+ local control=button(parent,name,caption)
+ Skin.button(if self.buildingRows then self.rowStyle else self,control,{size=12,gold=gold})
+ control.Activated:Connect(function() if control.Interactable~=false then callback() end end)
+ return control
+end
+function Workspace:layout()
+ local size=self.root.AbsoluteSize
+ local width=size.X
+ local compact=width>0 and width<560
+ local nav=math.clamp(math.floor(width*.26),103,182)
+ local footerHeight=if compact then 90 else 58
+ local available=size.Y-footerHeight-82
+ local short=size.Y>0 and available<171
+ local railHeight=math.clamp(math.floor((available-15)/6),26,36)
+ self.rail.Position=UDim2.fromOffset(7,75)
+ self.rail.Size=if short then UDim2.new(1,-14,0,55) else UDim2.new(0,nav,1,-footerHeight-82)
+ self.railGrid.FillDirectionMaxCells=if short then 3 else 1
+ self.railGrid.CellSize=if short then UDim2.new(1/3,-2,0,25) else UDim2.new(1,0,0,railHeight)
+ self.scroll.Position=if short then UDim2.fromOffset(7,135) else UDim2.fromOffset(nav+12,75)
+ self.scroll.Size=if short then UDim2.new(1,-14,1,-footerHeight-142) else UDim2.new(1,-nav-19,1,-footerHeight-82)
+ self.footer.Position=UDim2.new(0,7,1,-footerHeight)
+ self.footer.Size=UDim2.new(1,-14,0,footerHeight-4)
+ local columns=if compact then 2 else 4
+ self.grid.FillDirectionMaxCells=columns
+ self.grid.CellSize=UDim2.new(1/columns,-3,0,26)
+ for i,heading in self.overrideHeadings or {} do
+  local name=if i==1 then "Host" else "World"
+  heading.Text=if width>0 and width<530 then name else name.." override"
+ end
+end
+function Workspace:dirty() return not State.equal(self.mode,self.baseline) end
+function Workspace:setNotice(message,isError)
+ self.notice.Text=message or ""
+ self.notice.TextColor3=if isError then warning else Skin.muted
+end
+function Workspace:updateChrome()
+ local pointer=self.data.publications[self.mode.id]
+ self.identity.Text=if self.mode.name:find("%S") then self.mode.name else "Untitled game mode"
+ self.publication.Text=status(self.mode,self.revision,pointer).."  ·  "..(if self.mode.enabled then "Enabled" else "Disabled")
+  ..(if self:dirty() then "  ·  Unsaved changes" else "")
+ local categories={}
+ for id in self.errors do
+  local category=Fields.category(id,self.schema.rules)
+  if category then categories[category]=true end
+ end
+ for category,control in self.railButtons do
+  control.Text=category..(if categories[category] then "  !" else "")
+  Skin.select(control,self.category==category)
+ end
+ self.publish.Text=if pointer and pointer.active then "Update Publication" else "Publish"
+ local dirty=self:dirty()
+ self.publish.Interactable=self.revision>0 and not self.mode.archived and not dirty
+ for _,control in self.lifecycleButtons or {} do control.Interactable=not dirty;Skin.refresh(control) end
+ Skin.refresh(self.publish)
+end
+function Workspace:changed(id)
+ if id then
+  self.errors[id]=nil
+  local row=self.rows and self.rows[id]
+  if row and row.error then
+   row.error.Visible=false
+   if row.errorBorder then row.errorBorder:Destroy();row.errorBorder=nil end
+   row.frame.Size=UDim2.new(1,0,0,row.height)
+   if row.edge then row.edge:SetAttribute("Invalid",false);row.edge.Color=Skin.gold end
+  end
+ end
+ self:updateChrome()
+end
+function Workspace:confirm(callback)
+ if self.dialog.busy then return end
+ if not self:dirty() then callback();return end
+ if self.confirmation then return end
+ self:setNotice("Discard the unsaved changes?",true)
+ self.confirmation={}
+ for _,control in {self.back,self.validate,self.save,self.publish} do control.Visible=false end
+ local function restore()
+  for _,control in self.confirmation do control:Destroy() end
+  self.confirmation=nil
+  for _,control in {self.back,self.validate,self.save,self.publish} do control.Visible=true end
+  self:setNotice()
+ end
+ local keep=self:button(self.actions,"KeepEditing","Keep Editing",restore)
+ local discard=self:button(self.actions,"DiscardChanges","Discard Changes",function() restore();callback() end)
+ self.confirmation={keep,discard}
+end
+function Workspace:destroy()
+ Skin.release(self)
+ if self.rowStyle then Skin.release(self.rowStyle) end
+ self.connection:Disconnect()
+ self.root:Destroy()
+end
+function Workspace:select(category,id)
+ self.scrollPositions[self.category]=self.scroll.CanvasPosition
+ self.category=category
+ self:render()
+ local row=id and self.rows[id]
+ if row then
+  task.defer(function()
+   if row.frame.Parent~=self.scroll then return end
+   local y=row.frame.AbsolutePosition.Y-self.scroll.AbsolutePosition.Y+self.scroll.CanvasPosition.Y
+   self.scroll.CanvasPosition=Vector2.new(0,math.max(0,y-8))
+  end)
+ end
+end
+function Workspace:insert(node)
+ self.order+=1
+ node.LayoutOrder=self.order
+ return node
+end
+function Workspace:heading(caption)
+ local heading=self:insert(label(self.scroll,caption:upper(),14,Skin.gold))
+ heading.Size=UDim2.new(1,0,0,28)
+end
+function Workspace:help(caption)
+ local description=self:insert(label(self.scroll,caption,12,Skin.muted))
+ description.Size=UDim2.new(1,0,0,18)
+ description.AutomaticSize=Enum.AutomaticSize.Y
+end
+function Workspace:row(id,height)
+ local row=self:insert(frame(self.scroll,id.."Row"))
+ row.Size=UDim2.new(1,0,0,height)
+ local data={frame=row,height=height}
+ self.rows[id]=data
+ local message=self.errors[id]
+ if message then
+  local errorLabel=label(row,message,12,warning)
+  errorLabel.Position=UDim2.fromOffset(2,height);errorLabel.Size=UDim2.new(1,-4,0,34)
+  row.Size=UDim2.new(1,0,0,height+34)
+  data.error=errorLabel
+  data.errorBorder=outline(row,warning)
+ end
+ return row,data
+end
+function Workspace:bindField(box,edge,row,id,changed)
+ row.edge=edge
+ if self.errors[id] then edge.Color=warning;edge:SetAttribute("Invalid",true) end
+ box:GetPropertyChangedSignal("Text"):Connect(function() changed(box.Text);self:changed(id) end)
+end
+
+function Workspace:general()
+ for _,id in Fields.general do
+  local isToggle=id=="enabled"
+  local multiline=id=="description" or id=="instructions"
+  local fixed=id=="id" and self.revision>0
+  local height=if isToggle then 34 elseif multiline then 87 else 52
+  local row,data=self:row(id,height)
+  local caption=label(row,Fields.label(id),13)
+  caption.Size=UDim2.new(1,-50,0,21)
+  if isToggle then
+   local control=controlMark(row,"Enabled","Toggle",self.mode.enabled,function(value) self.mode.enabled=value;self:changed(id) end,Fields.label(id))
+   control.Position=UDim2.new(1,-50,0,0);control.Size=UDim2.fromOffset(48,29)
+   control.Interactable=not self.mode.archived
+  else
+   local value=self.mode[id] or ""
+   local box,edge=field(row,id,value,multiline,not fixed)
+   box.Position=UDim2.fromOffset(0,22);box.Size=UDim2.new(1,0,0,height-25)
+   self:bindField(box,edge,data,id,function(text) self.mode[id]=if id=="thumbnail" and text=="" then nil else text end)
+  end
+  if id=="id" then self:help("Used internally. The display name is what players see. This ID is fixed after the first save.") end
+  if id=="thumbnail" then
+   local preview=self:insert(make("ImageLabel",self.scroll,{Name="ThumbnailPreview",BackgroundColor3=Skin.olive,BorderSizePixel=0,
+    Size=UDim2.fromOffset(128,72),ScaleType=Enum.ScaleType.Fit}))
+   outline(preview)
+   local function update()
+    local value=self.mode.thumbnail
+    preview.Visible=value~=nil and pcall(Data.asset,value)
+    preview.Image=if preview.Visible then "rbxassetid://"..value else ""
+   end
+   row:FindFirstChild(id):GetPropertyChangedSignal("Text"):Connect(update)
+   update()
+  end
+ end
+ if not self.schema.playable then self:help("This rule schema supports authoring. Match play is unavailable.") end
+ if self.revision>0 then
+  self:heading("Mode management")
+  self:help("These actions apply to the saved draft. Save pending edits before changing its lifecycle.")
+  for _,entry in {{action="ArenaDisableMode",label="Disable Mode",message="Mode disabled."},{action="ArenaArchiveMode",label="Archive Mode",message="Mode archived."}} do
+   if self.mode.archived then break end
+   local operation=self:insert(self:button(self.scroll,entry.action,entry.label,function()
+    self:lifecycle(entry.action,entry.message)
+   end))
+   operation.Size=UDim2.new(1,0,0,29)
+   table.insert(self.lifecycleButtons,operation)
+  end
+  local duplicate=self:insert(self:button(self.scroll,"Duplicate","Duplicate as New Mode",function()
+   local copy=Data.copy(self.mode)
+   copy.id="";copy.name=self.mode.name.." copy";copy.archived=nil;copy.enabled=false
+   self:confirm(function()
+    self.dialog:editMode(self.data,copy,0)
+   end)
+  end))
+  duplicate.Size=UDim2.new(1,0,0,29)
+ end
+end
+
+local function column(control,x,width,height,top)
+ control.Position=UDim2.new(x,2,0,top or 0)
+ control.Size=UDim2.new(width,-4,0,height)
+end
+local columns={{0,.40},{.40,.28},{.68,.16},{.84,.16}}
+function Workspace:ruleGrid()
+ local schema=self.schema.rules
+ local ids=Fields.rules(self.category,schema)
+ if #ids==0 then return end
+ local header=self:insert(frame(self.scroll,"RuleColumns",Skin.olive))
+ header.Size=UDim2.new(1,0,0,27)
+ local narrow=self.root.AbsoluteSize.X>0 and self.root.AbsoluteSize.X<530
+ local titles=if narrow then {"Setting","Default value","Host","World"} else {"Setting","Default value","Host override","World override"}
+ for i,caption in titles do
+  local cell=label(header,caption,if i<3 then 12 else 11,Skin.ink)
+  if i>=3 then self.overrideHeadings[i-2]=cell end
+  column(cell,columns[i][1],columns[i][2],27)
+ end
+ self:help("Host override lets a private match host change the rule. World override lets an eligible world override it.")
+ for _,id in ids do
+  local rule=schema[id]
+  if not Fields.available(self.mode,schema,id) and not self.errors[id] then continue end
+  local help,unit=Fields.detail(id,rule)
+  local height=if help then 61 else 36
+  local row,data=self:row(id,height)
+  local caption=label(row,Fields.label(id,rule)..(if unit then " ("..unit..")" else ""),12)
+  column(caption,columns[1][1],columns[1][2],36)
+  if help then
+   local description=label(row,help,12,Skin.muted)
+   description.Position=UDim2.fromOffset(2,36);description.Size=UDim2.new(1,-6,0,24)
+  end
+  local value=Fields.value(self.mode,id,rule)
+  local function update(nextValue)
+   self.mode.rules[id]=nextValue
+   self:changed(id)
+  end
+  local input
+  if rule.kind=="boolean" then
+   input=controlMark(row,"Default","Toggle",value,function(on)
+    update(on);self:render(true)
+   end,Fields.label(id,rule))
+  elseif rule.kind=="enum" then
+   input=self:button(row,"Default",Fields.option(id,value),function()
+    local index=table.find(rule.values,Fields.value(self.mode,id,rule)) or 0
+    local nextValue=rule.values[index%#rule.values+1]
+    update(nextValue)
+    input.Text=Fields.option(id,nextValue)
+   end)
+  else
+   local edge
+   input,edge=field(row,"Default",tostring(value),false,true)
+   self:bindField(input,edge,data,id,function(text)
+    self.mode.rules[id]=if rule.kind=="integer" or rule.kind=="decimal" then (tonumber(text) or text) else text
+   end)
+  end
+  local numeric=rule.kind=="integer" or rule.kind=="decimal"
+  local compact=rule.kind~="boolean"
+  column(input,columns[2][1],columns[2][2],if compact then 30 else 36,if compact then 3 else 0)
+  if numeric then make("UISizeConstraint",input,{MaxSize=Vector2.new(112,30)}) end
+  for i,permission in {{flag="privateOverride",name="HostOverride",host=true},{flag="worldOverride",name="WorldOverride",host=false}} do
+   if not rule[permission.flag] then continue end
+   local checked=Fields.permission(self.mode,id,rule,permission.host)
+   local control=controlMark(row,permission.name,"Checkbox",checked,function(on)
+    Fields.setPermission(self.mode,schema,id,permission.host,on)
+    self:changed(id)
+    self:render(true)
+   end,permission.name.." / "..Fields.label(id,rule))
+   column(control,columns[i+2][1],columns[i+2][2],36)
+  end
+ end
+end
+function Workspace:teams()
+ local row=self:row("formats",59)
+ local caption=label(row,Fields.label("formats"),13)
+ caption.Size=UDim2.new(1,0,0,22)
+ local formats=Fields.formatOrder(self.schema.formats)
+ for index,id in formats do
+  local control=self:button(row,id,Fields.format(id),function()
+   local existing=table.find(self.mode.formats,id)
+   if existing then table.remove(self.mode.formats,existing) else table.insert(self.mode.formats,id) end
+   self:changed("formats")
+   self:render(true)
+  end)
+  control.Position=UDim2.new((index-1)/#formats,0,0,23)
+  control.Size=UDim2.new(1/#formats,-4,0,30)
+  Skin.select(control,table.find(self.mode.formats,id)~=nil)
+  control:SetAttribute("Checked",table.find(self.mode.formats,id)~=nil)
+ end
+end
+
+local policies={
+ {"AnyCompatibleWorld","Any Compatible World","Any eligible world that satisfies the mode’s requirements."},
+ {"AssignedWorldsOnly","Assigned Worlds Only","Only worlds explicitly assigned to this mode."},
+ {"RequiredWorld","Required World","Use one specific world and skip world voting."},
+}
+function Workspace:worlds()
+ local selection=self.mode.selection
+ for _,info in policies do
+  local current=selection.policy==info[1]
+  local row=if current then self:row("selection",48) else self:insert(frame(self.scroll,"PolicyRow"))
+  if not current then row.Size=UDim2.new(1,0,0,48) end
+  local radio=controlMark(row,info[1],"Radio",selection.policy==info[1],function()
+   self.selectionCache[selection.policy]=selection
+   self.mode.selection=self.selectionCache[info[1]] or {policy=info[1],worldIds=if info[1]=="AssignedWorldsOnly" then {} else nil}
+   self:changed("selection")
+   self:render(true)
+  end,info[2],true)
+  radio.Size=UDim2.new(1,0,0,48)
+  local caption=label(row,info[2],13)
+  caption.Position=UDim2.fromOffset(29,0);caption.Size=UDim2.new(1,-29,0,21)
+  local detail=label(row,info[3],12,Skin.muted)
+  detail.Position=UDim2.fromOffset(29,21);detail.Size=UDim2.new(1,-29,0,27)
+ end
+ if selection.policy=="AnyCompatibleWorld" then return end
+ self:heading(if selection.worldIds then "Assigned worlds" else "Required world")
+ local search=field(self.scroll,"WorldSearch",self.worldQuery or "",false,true)
+ self:insert(search);search.Size=UDim2.new(1,0,0,31);search.PlaceholderText="Search worlds"
+ local controls={}
+ local function filter()
+  local query=search.Text:lower()
+  self.worldQuery=search.Text
+  for row,text in controls do row.Visible=text:find(query,1,true)~=nil end
+ end
+ search:GetPropertyChangedSignal("Text"):Connect(filter)
+ for _,world in self.data.worlds do
+  local id=world.arenaId
+  if not id then continue end
+  local row=self:insert(frame(self.scroll,"WorldChoice"))
+  row.Size=UDim2.new(1,0,0,29)
+  local checked=selection.worldId==id or (selection.worldIds and table.find(selection.worldIds,id)~=nil)
+  local choice=controlMark(row,"WorldChoice",if selection.worldIds then "Checkbox" else "Radio",checked,function(on)
+   if selection.worldIds then
+    local existing=table.find(selection.worldIds,id)
+    if on and not existing then table.insert(selection.worldIds,id)
+    elseif not on and existing then table.remove(selection.worldIds,existing) end
+   else selection.worldId=id end
+   self:changed("selection")
+   if not selection.worldIds then self:render(true) end
+  end,world.name,true)
+  choice.Size=UDim2.new(1,0,1,0)
+  local name=label(row,world.name,13)
+  name.Position=UDim2.fromOffset(29,0);name.Size=UDim2.new(1,-29,1,0)
+  controls[row]=(world.name.." "..id):lower()
+ end
+ if not next(controls) then self:help("Save Arena configuration for a world to make it available for assignment.") end
+ filter()
+end
+
+function Workspace:render(keepScroll)
+ local scroll=self.scroll
+ local selected=GuiService.SelectedObject
+ local previousRow,previousControl
+ if selected and selected.Parent and selected:IsDescendantOf(scroll) then
+  previousRow=selected.Parent.Name
+  previousControl=selected.Name
+ end
+ if self.rowStyle then Skin.release(self.rowStyle) end
+ self.rowStyle={on=Workspace.on}
+ self.buildingRows=true
+ local position=if keepScroll then scroll.CanvasPosition else self.scrollPositions[self.category] or Vector2.zero
+ for _,control in scroll:GetChildren() do if control:IsA("GuiObject") then control:Destroy() end end
+ self.rows={};self.lifecycleButtons={};self.overrideHeadings={};self.order=0
+ self:heading(self.category)
+ if self.category=="General" then self:general()
+ elseif self.category=="World Selection" then self:worlds()
+ else
+  if self.category=="Teams & Players" then self:teams() end
+  self:ruleGrid()
+ end
+ if self.category=="World Selection" and self.validation then
+  self:heading("World compatibility")
+  self:help(self.validation)
+ end
+ scroll.CanvasPosition=position
+ self.buildingRows=false
+ if previousControl then
+  local row=scroll:FindFirstChild(previousRow)
+  local control=row and row:FindFirstChild(previousControl)
+  GuiService.SelectedObject=if control and control.Selectable then control else self.railButtons[self.category]
+ end
+ self:updateChrome()
+end
+
+function Workspace:showErrors(errors)
+ self.errors=errors
+ for _,category in Fields.categories do
+  local ordered=if category=="General" then Fields.general
+   elseif category=="World Selection" then {"selection"} elseif category=="Teams & Players" then {"formats"} else {}
+  ordered=table.clone(ordered)
+  for _,id in Fields.rules(category,self.schema.rules) do table.insert(ordered,id) end
+  for _,id in ordered do
+   if errors[id] then
+    self:setNotice("Review the marked fields.",true)
+    self:select(category,id)
+    return
+   end
+  end
+ end
+end
+function Workspace:request(action,payload,success)
+ if self.dialog.busy then return end
+ self:setNotice("Working…")
+ self.dialog:send(action,payload,success,nil,function(message)
+  local id,explanation=Fields.serverError(message,self.schema.rules)
+  if id then self:showErrors({[id]=explanation}) else self:setNotice(explanation,true) end
+ end)
+end
+function Workspace:check()
+ local errors=Fields.errors(self.mode,self.schema.rules)
+ if next(errors) then self:showErrors(errors);return false end
+ self.errors={}
+ self:updateChrome()
+ return true
+end
+function Workspace:validateDraft()
+ if not self:check() then return end
+ self:request("ArenaValidateMode",{mode=Data.copy(self.mode)},function(response)
+  local lines={}
+  for _,world in response.worlds do
+   local entries={world.name}
+   if world.error then table.insert(entries,world.error) end
+   local formats=world.status and world.status.formats or {}
+   for _,id in Fields.formatOrder(formats) do
+    local format=formats[id]
+    local detail=({automatic="Automatically compatible",assigned="Explicitly assigned",compatible="Compatible",
+     missingConfiguration="Missing configuration",incompatible="Incompatible",disabled="Disabled"})[format.status] or "Compatibility checked"
+    if #format.issues>0 then detail..=" · "..table.concat(format.issues,"; ") end
+    table.insert(entries,Fields.format(id).." · "..detail)
+   end
+   table.insert(lines,table.concat(entries,"\n"))
+  end
+  local _,info=Fields.serverError(if #lines>0 then table.concat(lines,"\n\n") else "No configured Arena worlds to check.",self.schema.rules)
+  self.validation=info
+  self:setNotice("Configuration is valid. See World Selection for compatibility.")
+  if self.category=="World Selection" then self:render(true) end
+ end)
+end
+function Workspace:saveDraft()
+ if not self:check() then return end
+ local submitted=Data.copy(self.mode)
+ self:request("ArenaSaveMode",{mode=submitted,revision=self.revision},function(response)
+  local draft=response.draft
+  self.revision=draft.revision
+  self.baseline=Data.copy(draft.value)
+  if State.equal(self.mode,submitted) then self.mode=Data.copy(draft.value) end
+  self:setNotice("Draft saved.")
+  self:render(true)
+ end)
+end
+function Workspace:lifecycle(action,message)
+ if self:dirty() then self:setNotice("Save pending changes first.",true);return end
+ local pointer=self.data.publications[self.mode.id]
+ self:request(action,{id=self.mode.id,revision=self.revision,publicationRevision=pointer and pointer.revision or 0},function(result)
+  if result.publication then
+   self.data.publications[self.mode.id]=result.publication
+   self:updateChrome()
+   self:setNotice(message)
+  else self.dialog:openGames(message,true) end
+ end)
+end
+
+return Workspace

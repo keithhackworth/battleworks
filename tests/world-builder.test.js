@@ -231,3 +231,17 @@ test('Sound Blocks retain trigger filters, local attachment, dimensions and moti
  block.sound.trail=[[8193,0,0]];
  assert.throws(()=>validate(world,items),/trail/);
 });
+
+test('Arena marker and asset objective metadata survives v2 serialization',()=>{
+ const document=fresh('arena_authoring');
+ document.objects.push({id:'objective_crate',type:'builtin.crate',position:[0,0,-60],rotation:[0,0,0],scale:1,solid:true,destructible:true,hp:100});
+ document.gameplay={
+  sourceIdentity:'w_fixture',
+  markers:[{id:'spawn_alpha',kind:'TeamSpawnGroup',team:'alpha',capacity:3,position:[-30,0,0],heading:90,properties:{spacing:16,elevation:8}}],
+  objectives:[{id:'capture_crate',objectId:'objective_crate',team:'alpha',modeId:'fixture_mode',properties:{reset:true}}],
+ };
+ assert.deepEqual(JSON.parse(serialize(document,items)).gameplay,document.gameplay);
+ const invalid=structuredClone(document);
+ invalid.gameplay.objectives[0].objectId='missing';
+ assert.throws(()=>validate(invalid,items),/missing objective asset/);
+});

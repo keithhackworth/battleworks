@@ -69,6 +69,28 @@ the uploaded images pass Roblox moderation and are accessible to the target
 experience in Studio. The importer registers images exclusively in the UI
 registry. World Editor and gameplay asset pickers use their own catalogs.
 
+## Multiplayer image access
+
+The experience needs Use permission for restricted images, even when the
+uploader can see them in Studio. The main menu dog tags are regular Image assets,
+and the World Editor toolbar shares the `editor/icons.png` image atlas.
+An unavailable atlas can hide every icon in that toolbar.
+
+Grant the BattleWorks experience Use permission for existing manifest images
+with a Roblox Open Cloud key that has `asset-permissions:write`. Use the
+experience's universe ID from Creator Dashboard.
+
+```sh
+node tools/import-ui.js --grant-to UNIVERSE_ID --dry-run
+node tools/import-ui.js --grant-to UNIVERSE_ID
+```
+
+This keeps existing asset IDs and reports images Roblox could not grant.
+Already Open Use images need no grant. For assets owned by a different creator,
+ask that creator to grant the experience Use permission in Creator Dashboard.
+If a granted image still fails, check its moderation status and the affected
+tester's Studio Output. See [Roblox asset privacy](https://create.roblox.com/docs/projects/assets/privacy).
+
 ## Client registry
 
 ```luau

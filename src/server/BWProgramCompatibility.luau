@@ -5,9 +5,14 @@ local Commands = require(Shared.BWCommands)
 local Expression = require(Shared.BWExpression)
 local Hardware = require(Shared.BWChassis)
 local Validator = {}
+local stockSources = {}
+for _, personality in require(script.Parent.PlaygroundPrograms) do stockSources[personality.source] = true end
+local stockPrograms = setmetatable({}, {__mode="k"})
 
 function Validator.parse(source)
- return Parser.parse(source)
+ local program, syntax, ast = Parser.parse(source)
+ if program and stockSources[source] then stockPrograms[program] = true end
+ return program, syntax, ast
 end
 
 local queryDevices = {
@@ -44,12 +49,19 @@ function Validator.validate(program, vehicle, bus)
   if not installed or not bus.devices[name] then issue("missing_device",name,line)
   elseif powered and Hardware.effective(bus,name,vehicle)<=0 then issue("unpowered_device",name,line) end
  end
+ local stock = stockPrograms[program] == true
  local function command(name, value, known, line)
   if name=="Scanner" then
    if known and type(value)=="number" then device("sensor"..value,true,line)
+   elseif stock and not known then
+    -- Stock personalities select among the eight physical scanner directions.
+    for _, angle in Hardware.Angles do device("sensor"..angle,true,line) end
    else issue("unverifiable_requirement","dynamic scanner selection",line) end
   elseif name=="abort_command" or name=="clear_queue" then
    if known and type(value)=="string" then device(value,false,line)
+   elseif stock and not known then
+    -- Their queue helpers use a device reported by an issued stock command.
+    -- The parsed commands already check each device they can submit to.
    else issue("unverifiable_requirement","dynamic queue device",line) end
   elseif name=="fire" then device("weapon",true,line)
   elseif name=="aim_at" or name:sub(1,6)=="turret" then device("turret",true,line)
@@ -64,7 +76,7 @@ function Validator.validate(program, vehicle, bus)
  local function walk(node)
   if type(node)~="table" or visited[node] then return end
   visited[node]=true
-  if node.kind=="call" and not node.userFunction then
+  if node.kind=="call" and node.args and not node.userFunction then
    local arg=node.args[1]
    local known,value
    if arg then

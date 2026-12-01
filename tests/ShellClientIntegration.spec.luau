@@ -23,7 +23,7 @@ arena:SetAttribute("MapWidth",160);arena:SetAttribute("MapDepth",120)
 workspace.WaitForChild=function(_,name) assert(name=="Arena");return arena end
 game.ReplicatedStorage.WaitForChild=function(_,name) assert(name=="TankNetwork");return network end
 local frame
-local run={IsStudio=function() return false end,BindToRenderStep=function(_,_,_,callback) frame=callback end}
+local run={RenderStepped=signal(),IsStudio=function() return false end,BindToRenderStep=function(_,_,_,callback) frame=callback end}
 local listener={}
 local soundService={SetListener=function(_,kind,target) listener.kind=kind;listener.target=target end}
 game.GetService=function(self,name)
@@ -99,6 +99,25 @@ frame(1/30)
 check(requests[#requests].args[1].throttle>.5 and requests[#requests].args[1].fire,"existing touch movement and fire path survives integration")
 client:setActive(false);client:setActive(true);remotes.Snapshot.OnClientEvent:Fire({["101"]=state},{["101"]={selected="101"}});frame(1/30)
 check(requests[#requests].args[1].throttle==0 and not requests[#requests].args[1].fire,"leaving clears captured touch gestures")
+local configuration=require("BWChassis").default("Dual")
+remotes.BWRuntimeState.OnClientEvent:Fire("101",{configuration=configuration})
+frame(1/30)
+named("ToggleBW").Activated:Fire()
+named("Hardware").Activated:Fire()
+local move
+for _,widget in created do
+ if widget.Text=="Move to bus ›" and widget.Parent.Name=="Allocation_weapon" then move=widget end
+end
+check(move and named("EngineeringWorkbench").Visible,"classic hardware opens the graphical multi-bus workbench")
+move.Activated:Fire()
+for _,widget in created do
+ if widget.Text=="1" and widget.Parent and widget.Parent.Parent.Name=="Destination" then widget.Activated:Fire();break end
+end
+named("ApplyHardware").Activated:Fire()
+check(requests[#requests].name=="BWHardware" and requests[#requests].args[1].devices.weapon.bus==1
+ and requests[#requests].args[1].devices.turret.bus==2,"graphical bus assignment uses the existing authoritative hardware endpoint")
+named("HardwareViewMode").Activated:Fire()
+check(named("HardwareConfiguration").Visible and named("RuntimeScroll").Visible,"advanced editing and runtime diagnostics remain accessible")
 named("ReturnToMainMenu").Activated:Fire()
 check(menus==1,"battle UI exposes return-to-menu path")
 client:setActive(false)

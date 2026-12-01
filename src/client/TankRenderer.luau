@@ -34,17 +34,18 @@ local paintRoles={
 }
 local keepFactory={FrontLight=true,Headlight=true,RearLamp=true,RearTailLight=true}
 
-function Renderer.new(id, tankType, weaponId)
+function Renderer.new(id, tankType, weaponId, inspection)
 	local self = setmetatable({ recoil = 0, phase = 0, bounce = 0, bounceVelocity = 0, movement = 0, bounceClock = 0 }, Renderer)
 	self.tankType = tankType or "Boomer"
- self.components=Components.forWeapon(self.tankType,weaponId)
+ self.inspection=inspection~=nil
+ self.components=inspection and inspection.components or Components.forWeapon(self.tankType,weaponId)
  self.weapon=self.components.Weapon; self.weaponId=self.components.Installed.Weapon
  self.gatling=self.weapon.Visual.Kind=="Gatling"
  self.jackhammer=self.components.Recoil.Kind=="Jackhammer"
  self.inertial=self.components.Mobility.Motion=="Inertial" or self.jackhammer
  self.shotState={}; Components.bind(self.shotState,self.components)
 	local rattler = self.tankType == "Rattler"
-	self.model = Instance.new("Model"); self.model.Name = "Tank_" .. id; self.model.Parent = workspace
+	self.model = Instance.new("Model"); self.model.Name = "Tank_" .. id; self.model.Parent = if inspection then inspection.parent else workspace
 	self.model:SetAttribute("TankType",self.tankType)
 	local orange = if rattler then Color3.fromRGB(25,144,62) else Color3.fromRGB(245, 116, 16)
 	local deck = if rattler then Color3.fromRGB(99,190,44) else Color3.fromRGB(255, 147, 26)
@@ -189,7 +190,7 @@ function Renderer.new(id, tankType, weaponId)
 		end
 	end
 	ScannerVisual.build(self,detail)
-	CombatVisual.attach(self)
+	if not self.inspection then CombatVisual.attach(self) end
 	return self
 end
 function Renderer:setPaint(paint)
@@ -333,6 +334,10 @@ function Renderer:update(state, dt)
 		RattlerVisual.landing(state.position,part)
 	end
 	self.landingSerial=state.landingSerial or 0
+	if self.inspection then
+		for _, record in self.paintParts do if record.overlay then record.part.Transparency = 1 end end
+		return
+	end
 	DamageVisual.update(self,state,dt,part)
 	CombatVisual.update(self,state,part,anchors,dt)
 	DamageVisual.poseMarks(self)

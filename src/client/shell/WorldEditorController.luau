@@ -1,3 +1,4 @@
+local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 local Shared=game.ReplicatedStorage.Shared
 local State=require(Shared.WorldEditorState)
 local Document=require(Shared.WorldEditorDocument)
@@ -19,6 +20,9 @@ local Run=game:GetService("RunService")
 local Http=game:GetService("HttpService")
 local Actions=game:GetService("ContextActionService")
 local Controller={};Controller.__index=Controller
+local function arenaTrace(...)
+ if Run:IsStudio() then print("[BattleWorks Arena/client]",...) end
+end
 local tools={
  Select={},
  Move={fit="Move"},
@@ -48,8 +52,28 @@ function Controller.new(context)
   if context.playWorld then context.playWorld(draft,self.library.revisions[draft.id]) else context.join() end
  end end)
  view.library=self.library
+ view.arenaDialog=require(script.Parent.ArenaEditorDialog).new(view.frame,context.worldRequest)
+ view.arenaDialog.onTestJoin=context.playArenaTest
+ view.arenaDialog.onLocate=function(id)
+  if not self.state:find(id) then return false end
+  self.markersHidden=false
+  self:setMode("StartZones")
+  self.state:select(id)
+  self:refresh()
+  self:focusSelected()
+  return true
+ end
+ view.arenaWorld.Visible=context.worldRequest~=nil
+ arenaTrace("current WorldEditorController constructed","Games visible",view.gamesMenu.Visible,"world transport",context.worldRequest~=nil)
  self.library.onStatus=function(message) view:message(message) end
  local function action(event,fn) view:on(event,function(...) if self.active then fn(...) end end) end
+ action(view.arenaWorld.Activated,function()
+  self:cancel()
+  local document=self.state.document
+  local saved=self.library.saved[document.id]
+  view.arenaDialog:openWorld(document.id,not saved or not State.equal(document,saved))
+ end)
+ action(view.arenaGames.Activated,function() self:cancel();view.arenaDialog:openGames() end)
  function view.requestHome() self:confirmLeave(context.home) end
 
  action(view.focusSelected.Activated,function() self:focusSelected() end)
@@ -248,11 +272,11 @@ function Controller.new(context)
   self.catalogWorkspace.showRecent=not self.catalogWorkspace.showRecent;self:browse()
  end)
  action(view.copyScale.Activated,function()
-  local entry=self:selected();if not entry or entry.slot then return end
+  local entry=self:selected();if not entry or entry.slot or entry.kind then return end
   self.copiedScale=entry.scale;view:message("Copied uniform scale. Select another object to apply it.")
  end)
  action(view.pasteScale.Activated,function()
-  local entry=self:selected();if not entry or entry.slot or not self.copiedScale then return end
+  local entry=self:selected();if not entry or entry.slot or entry.kind or not self.copiedScale then return end
   if self:perform(function() entry.scale=self.copiedScale end,"Applied copied scale.") then self.assetScales[entry.asset]=entry.scale end
  end)
  local function deleteSelected()
@@ -261,10 +285,59 @@ function Controller.new(context)
  end
  action(view.delete.Activated,deleteSelected)
  action(view.deleteCommand.Activated,deleteSelected)
+ self.markerKind="LegacyStart"
+ action(view.markerType.Activated,function()
+  self:cancel()
+  self.markerKind=Markers.order[table.find(Markers.order,self.markerKind)%#Markers.order+1]
+  view.markerType.Text=Markers.types[self.markerKind].label
+  view.startPlacement.Text=if self.markerKind=="LegacyStart" then "Place Next Start Zone" else "Place Marker"
+ end)
+ action(view.markerVisibility.Activated,function()
+  self.markersHidden=not self.markersHidden
+  self:refresh()
+ end)
+ for key,record in view.markerFields do
+  action(record.field.FocusLost,function()
+   local entry=self:selected()
+   local definition=entry and Markers.types[entry.kind]
+   if not definition or not definition.fields[key] or record.field.Text==tostring(Markers.get(entry,key) or "") then return end
+   self:perform(function() Markers.set(entry,key,record.field.Text) end,"Marker updated.")
+  end)
+ end
+ local function editObjective(remove)
+  local entry=self:selected()
+  if not entry or not entry.asset or entry.sound then return end
+  self:perform(function()
+   local gameplay=self.state.document.gameplay
+   gameplay.objectives=gameplay.objectives or {}
+   local existing
+   for index,objective in gameplay.objectives do
+    if objective.objectId==entry.id then existing=index;break end
+   end
+   if remove then
+    if existing then table.remove(gameplay.objectives,existing) end
+    return
+   end
+   local previous=existing and gameplay.objectives[existing]
+   local fields=view.objectiveFields
+   local objective={objectId=entry.id,id=fields.id.field.Text,
+    team=if fields.team.field.Text~="" then fields.team.field.Text else nil,
+    modeId=if fields.modeId.field.Text~="" then fields.modeId.field.Text else nil,
+    properties=previous and previous.properties or {}}
+   gameplay.objectives[existing or #gameplay.objectives+1]=objective
+  end,if remove then "Asset objective removed." else "Asset objective saved.")
+ end
+ action(view.saveObjective.Activated,function() editObjective(false) end)
+ action(view.removeObjective.Activated,function() editObjective(true) end)
  local function placeStart()
+  if self.markerKind~="LegacyStart" then
+   self:cancel();self.markersHidden=false;self.placingMarker=self.markerKind;self:refresh()
+   view:message("Click terrain to place "..Markers.types[self.markerKind].label..".")
+   return
+  end
   if #self.state.document.spawns>=5 then view:message("All five starts are placed. Select a marked area to move or delete it.");return end
   if self.mode~="StartZones" then self:setMode("StartZones") end
-  self:cancel();self.placingStart=true;view:message("Click clear ground to place the next numbered starting area. Each area holds three tanks; keep centers 40 studs apart. Esc cancels.")
+  self:cancel();self.markersHidden=false;self.placingStart=true;self:refresh();view:message("Click clear ground to place the next numbered starting area. Each area holds three tanks; keep centers 40 studs apart. Esc cancels.")
  end
  action(view.startPlacement.Activated,placeStart)
  action(view.assetSelect.Activated,function()
@@ -298,7 +371,7 @@ function Controller.new(context)
   local n=tonumber(field.Text)
   local changed=self:perform(function()
    assert(n and n==n and math.abs(n)<math.huge,"Enter a finite number")
-   if entry.slot then
+   if entry.slot or entry.kind then
     assert(key=="x" or key=="z" or key=="yaw","Starting areas stay on the ground; edit X, Z or yaw")
     if key=="yaw" then entry.heading=n else entry.position[if key=="x" then 1 else 3]=n end
     return
@@ -480,7 +553,10 @@ function Controller.new(context)
  end)
  action(view.generate.Activated,function() self:export() end)
  action(view.import.Activated,function() self:import() end)
- action(view.worlds.Activated,function() self:cancel();self.library:open(self.state.document,"test") end)
+ action(view.worlds.Activated,function()
+  self:cancel()
+  view.arenaDialog:openTest(State.copy(self.state.document),function() self.library:open(self.state.document,"test") end)
+ end)
  return self
 end
 function Controller:checkResizeSize(entry)
@@ -603,7 +679,7 @@ function Controller:refreshSound(entry)
  view.addPaintAudio.Interactable=trail~=nil and trail.available==true
  if self.mode=="Audio" and not sound then
   local relationships={}
-  if entry and not entry.slot then
+  if entry and not entry.slot and not entry.kind then
    for _,asset in self.state.document.objects do
     if asset.sound then
      local attached=asset.attachment and asset.attachment.parent==entry.id
@@ -1000,15 +1076,34 @@ function Controller:refresh()
  if UIS:GetFocusedTextBox()~=self.view.groundColor then
   self.view.groundColor.Text=string.format("%d, %d, %d",table.unpack(ground.color))
  end
+ self.view.markerVisibility.Text=if self.markersHidden then "Show Gameplay Markers" else "Hide Gameplay Markers"
  self.view.terrainVisibility.Text=if self.terrainHidden then "Show Terrain" else "Hide Terrain"
  self.view.soundVisibility.Text=if self.soundBlocksHidden then "Show Audio" else "Hide Audio"
  if self.scene then
   self.scene.traversability=self.traversability
+  self.scene.markersHidden=self.markersHidden
   self.scene.terrainHidden=self.terrainHidden
   self.scene.soundBlocksHidden=self.soundBlocksHidden
   self.scene:sync(self.state.document,self.catalog)
  end
  local selected=self:selected();self.view:selection(selected,selected and self.catalog.byPath[selected.asset]);self:refreshSound(selected)
+ for key,record in self.view.markerFields do
+  local definition=selected and Markers.types[selected.kind]
+  if UIS:GetFocusedTextBox()~=record.field then
+   record.field.Text=if definition and definition.fields[key] then tostring(Markers.get(selected,key) or "") else ""
+  end
+ end
+ local objective
+ if selected and selected.asset then
+  for _,entry in self.state.document.gameplay.objectives or {} do
+   if entry.objectId==selected.id then objective=entry;break end
+  end
+ end
+ if self.objectiveSelection~=(selected and selected.id) or self.view.assetObjective~=objective then
+  self.objectiveSelection=selected and selected.id
+  self.view.assetObjective=objective
+  for key,record in self.view.objectiveFields do record.field.Text=if objective then objective[key] or "" else "" end
+ end
  self.view:presentSelection(selected)
  if self.scene then self.scene:selection(selected and selected.id,self.distance) end
  self:updateGrid()
@@ -1224,9 +1319,9 @@ function Controller:focusSelected()
  local selected=self:selected()
  if not selected then self:frameWorld();return end
  self.focus=Vector3.new(table.unpack(selected.position))
- local record=self.scene and self.scene.models[selected.id]
+ local record=self.scene and (self.scene.models[selected.id] or self.scene.spawnModels[selected.id])
  local size
- if record then local _,bounds=record.model:GetBoundingBox();size=bounds end
+ if record then local pose,bounds=record.model:GetBoundingBox();size=bounds;if selected.kind then self.focus=pose.Position end end
  self.distance=if size then math.clamp(size.Magnitude*1.8,20,1600) else 48
 end
 function Controller:zoom(delta)
@@ -1245,7 +1340,7 @@ function Controller:pointer(mouse,motion)
  if not self.scene then return nil,nil,nil,mouse end
  local origin,direction=Math.ray(self.scene.camera.CFrame,self.view.viewport.AbsoluteSize,mouse-self.view.viewport.AbsolutePosition,self.scene.camera.FieldOfView)
  local settings=self.state.document.settings
- local followsTerrain=self.mode=="Terrain" or motion or self.placingStart
+ local followsTerrain=self.mode=="Terrain" or motion or self.placingStart or self.placingMarker
  local point=if followsTerrain and settings.terrain then Heightfield.pick(settings.terrain,settings.width,settings.depth,origin,direction) else Math.ground(origin,direction)
  if followsTerrain and point and (math.abs(point.X)>settings.width/2 or math.abs(point.Z)>settings.depth/2) then point=nil end
  return point,origin,direction,mouse
@@ -1292,6 +1387,11 @@ function Controller:candidate(point)
  return {id="placement_preview",type=item.id,asset=item.model,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},rotation={0,0,0},scale=self.assetScales[item.model] or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,bounds=State.copy(item.size),sound=if Audio.isAsset(item.model) then State.copy(Audio.Default) else nil}
 end
 function Controller:place(point)
+ if self.placingMarker and point then
+  local kind=self.placingMarker
+  self:perform(function() self.state:addMarker(kind,point) end,"Marker placed. Drag to move or edit its heading and properties.")
+  return
+ end
  if self.placingStart and point then
   self:perform(function()self.state:addStart(point)end,"Starting area placed. Drag it to move; set yaw to change facing.")
   return
@@ -1323,7 +1423,7 @@ function Controller:cancel()
   self.state:restore(self.gesture.before);self.gesture=nil
   if self.scene then self.scene.draggingSnap=false;self.scene:sync(self.state.document,self.catalog) end
  end
- self.placing=nil;self.placingStart=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
+ self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
  self.snapPreview=nil
  if self.scene then self.scene:snapFeedback(nil);self.scene:clearEdgeTargets();self.scene:setSnap(self.edgeSnap,self.state.pins,self.snapSide) end
  if self.scene then self.scene:clearGhost();self.scene:startPreview(nil) end
@@ -1515,7 +1615,7 @@ function Controller:begin(input,processed)
   return
  end
  if touch then
-  if self.placing or self.placingStart then self:place(point)
+  if self.placing or self.placingStart or self.placingMarker then self:place(point)
   elseif self.mode~="Terrain" then
    local pixel=mouse-self.view.viewport.AbsolutePosition
    local id=self.scene:pick(origin,direction,pixel,self.view.viewport.AbsoluteSize)
@@ -1540,7 +1640,7 @@ function Controller:begin(input,processed)
   end
   return
  end
- if self.placing or self.placingStart then self:place(point);return end
+ if self.placing or self.placingStart or self.placingMarker then self:place(point);return end
  local pixel=mouse-self.view.viewport.AbsolutePosition
  local painting=self.gesture
  if painting and painting.kind=="PaintSoundTrail" then
@@ -1593,7 +1693,7 @@ function Controller:begin(input,processed)
   return
  end
  local entry=self:selected()
- if entry and entry.slot then
+ if entry and (entry.slot or entry.kind) then
   local start=Math.ground(origin,direction)
   if (id or handle) and start and (self.mode=="Move" or self.mode=="StartZones") then self.gesture={kind="StartMove",id=entry.id,before=self.state:snapshot(),base=State.copy(entry),start=start,axis=handle} end
   return
@@ -1707,6 +1807,7 @@ function Controller:step(dt)
  scene.camera.CFrame=CFrame.lookAt(self.focus+cameraOffset,self.focus)
  scene:updateTankScale(self.view,cameraOffset,self.distance)
  if next(scene.soundMarkers) then scene:updateSoundMarkers() end
+ if next(scene.markerBadges) then scene:updateMarkerLabels() end
  local point,origin,direction=self:pointer()
  if self.mode=="Terrain" then
   local brushPoint=if not self.cameraDrag and not self.paused and self.view:isScene(mouse) then point else nil
@@ -1723,7 +1824,9 @@ function Controller:step(dt)
   elseif stroke then stroke.previous=nil;stroke.elapsed=0 end
   return
  end
- if self.placingStart and point and self.view:isScene(mouse) then
+ if self.placingMarker and point and self.view:isScene(mouse) then
+  scene:startPreview(Markers.new(self.placingMarker,"preview",self.state:snapValue(point.X),self.state:snapValue(point.Z)),true)
+ elseif self.placingStart and point and self.view:isScene(mouse) then
   local used={};for _,p in self.state.document.spawns do used[p.slot]=true end
   local slot=1;while used[slot] do slot+=1 end
   local spawn={id="start_"..slot,slot=slot,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},heading=0}
@@ -1822,6 +1925,29 @@ function Controller:export()
  self.view.json.Text=result;self.view.json:CaptureFocus();self.view.json.SelectionStart=1;self.view.json.CursorPosition=(utf8.len(result) or #result)+1
  self.view:message("JSON export is optional. Use My Worlds / Save & Play to save and launch directly in the game.")
 end
+function Controller:refreshArenaPermissions()
+ local request=self.context.worldRequest
+ local check={}
+ self.arenaPermissionCheck=check
+ self.view:setArenaDeveloper(false)
+ if not request then arenaTrace("permissions unavailable: no world transport");return end
+ local function refresh(attempt)
+  if not self.active or self.arenaPermissionCheck~=check then return end
+  arenaTrace("requesting ArenaPermissions","attempt",attempt)
+  local ok,response=pcall(request,"ArenaPermissions")
+  if not self.active or self.arenaPermissionCheck~=check then return end
+  local valid=ok and type(response)=="table" and response.ok==true and type(response.developer)=="boolean"
+  local developer=valid and response.developer==true
+  local detail=if valid then "decision received" elseif ok and type(response)=="table" then response.message or "missing developer capability"
+   elseif ok then "missing response" else tostring(response)
+  arenaTrace("permissions response","valid",valid,"developer",developer,"detail",detail)
+  self.view:setArenaDeveloper(developer)
+  arenaTrace("current menu rendered","Games visible",self.view.gamesMenu.Visible,"editor visible",self.frame.Visible)
+  if not valid and attempt<3 then task.delay(attempt,function() refresh(attempt+1) end) end
+ end
+ task.spawn(function() refresh(1) end)
+end
+
 function Controller:enter(playtest)
  assert(self.context.session.mode=="Menu","Leave battle before editing")
  self.context.gameplay:setActive(false)
@@ -1834,6 +1960,7 @@ function Controller:enter(playtest)
   self.library.saved[draft.id]=State.copy(playtest.document)
  end
  self.active=true;self.paused=false;self.windowUnfocused=false;self.frame.Visible=true;self.view.overlay.Visible=false
+ self:refreshArenaPermissions()
  game:GetService("GuiService").SelectedObject=nil
  local function openScene()
   local loaded,reason=self:loadCatalog()
@@ -1937,6 +2064,12 @@ function Controller:enter(playtest)
  end)
 end
 function Controller:confirmLeave(proceed)
+ local dialog=self.view.arenaDialog
+ local workspace=dialog.modeWorkspace
+ if workspace and (workspace:dirty() or dialog.busy) then
+  workspace:confirm(function() dialog:hide(true);self:confirmLeave(proceed) end)
+  return
+ end
  local document=self.state.document
  local saved=self.library.saved[document.id] or self.state.saved
  if not State.equal(document,saved) then
@@ -1946,6 +2079,8 @@ function Controller:confirmLeave(proceed)
  end
 end
 function Controller:exit()
+ self.arenaPermissionCheck=nil
+ if not self.view.arenaDialog.testing then self.view.arenaDialog:hide(true) end
  self.view:resetPresentation()
  self:closeSoundPicker()
  self.library:hide()
@@ -1958,5 +2093,5 @@ function Controller:exit()
 end
 function Controller:moveFocus() game:GetService("GuiService").SelectedObject=self.view.fileMenu end
 function Controller:activateSelected() self:confirmLeave(self.context.home) end
-function Controller:destroy() self:exit();self.library:destroy();self.view:destroy() end
+function Controller:destroy() self.view.arenaDialog:hide(true);self:exit();self.library:destroy();self.view:destroy() end
 return Controller

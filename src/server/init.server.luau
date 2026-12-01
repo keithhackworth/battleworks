@@ -561,7 +561,7 @@ local function restorePublicLoadout(tank)
  slot.generation=state.generation
 end
 
-local function createTank(id,player,kind,index,assembly)
+local function createTank(id,player,kind,index,assembly,spawnPose)
  local owner=if player then player.UserId else 0
 
 		local size=Components.get(kind).Chassis.Hitbox
@@ -571,7 +571,8 @@ local function createTank(id,player,kind,index,assembly)
 		hitbox:SetAttribute("OwnerId",owner); hitbox:SetAttribute("TankId",id)
 		local tank={assembly=assembly,public=player==nil,owner=owner,playerName=(if player then player.Name else "Arena"),kind=kind,seed=(math.abs(owner)+(if not player then index*104729 else 0)+(if kind=="Rattler" then 7919 else 0))%2147483646+1,hitbox=hitbox,lastPacket=0}
 		tank.worldSettings=worldSettings; tank.worldObjects=worldObjects
-  tank.spawnIndex=index; tank.findSpawn=if not player or multiplayer or (worldSettings and WorldSettings.numbered(worldSettings)) then findSpawn else nil
+  tank.spawnIndex=index; tank.findSpawn=if spawnPose then function() return Vector3.new(spawnPose.x,spawnPose.y,spawnPose.z),spawnPose.yaw end
+   elseif not player or multiplayer or (worldSettings and WorldSettings.numbered(worldSettings)) then findSpawn else nil
 		if not Battle.resetTank(tank,mapSize,index,"Battle started.") then
    if not player then hitbox:Destroy();return nil end
    -- A full authored map leaves the player waiting for a free spawn, with no
@@ -634,31 +635,25 @@ local function releaseOwnedRuntime(tank)
   end
  end
 end
-deployOwned=function(member,selectedId)
- local session=sessions[member.player.UserId]
- local profile=session and session.appearance
- if not profile then return nil end
- local record=profile.record
- local owned=record.tanks or {}
- local id=selectedId
- if not id then
-  id=next(owned)
-  if id and next(owned,id) then return nil,"Choose a tank in Motor Pool before entering Training Grounds." end
- end
- if not id then return nil end
- local saved=owned[id]
+local function resolveOwnedConfiguration(record,id,busDraft,snapshotOnly)
+ local saved=record.tanks and record.tanks[id]
  if not saved then return nil,"That tank is not in your Motor Pool." end
- local runtimeId=ownedRuntimeId(member.player.UserId,id)
- local existing=tanks[runtimeId]
- if existing then
-  if existing.occupant then return nil,"Your tank is currently occupied." end
-  if existing.state.health>0 then return existing end
-  removeTank(runtimeId,existing)
- end
  local equipment=saved.hardware and saved.hardware.equipmentBySlot
  if not equipment then return nil,"Saved equipment is unavailable." end
+ local assigned={}
+ for otherId,other in record.tanks do
+  if otherId~=id then
+   for _,instance in (other.hardware and other.hardware.equipmentBySlot) or {} do assigned[instance]=true end
+  end
+ end
+ for _,instance in equipment do
+  if assigned[instance] or not (record.equipmentInventory and record.equipmentInventory[instance]) then
+   return nil,"An installed equipment instance is missing, duplicated, or assigned to another tank."
+  end
+  assigned[instance]=true
+ end
  local function catalog(slot)
-  local item=record.equipmentInventory and record.equipmentInventory[equipment[slot]]
+  local item=record.equipmentInventory[equipment[slot]]
   return item and item.catalogId
  end
  local assembly={Id=saved.model,Chassis=catalog("Chassis"),Drivetrain=catalog("Drivetrain"),
@@ -667,17 +662,57 @@ deployOwned=function(member,selectedId)
  for _,angle in Hardware.Angles do assembly.Sensors[angle]=catalog("sensor"..angle) end
  local ok,vehicle=pcall(Components.resolve,assembly)
  if not ok then return nil,"The saved tank assembly is invalid." end
- local hardware=saved.configuration and Hardware.fromCategories(saved.configuration.bus,vehicle,vehicle.Computer.Tier)
- if not hardware then return nil,"The saved bus configuration is invalid." end
+ local hardware=Hardware.fromCategories(busDraft or (saved.configuration and saved.configuration.bus),vehicle,vehicle.Computer.Tier)
+ if not hardware then return nil,"The tank's bus configuration is invalid." end
  local programId=saved.software and saved.software.programId
  local program=programId and record.programLibrary and record.programLibrary[programId]
- local parsed
- if programId then
+ local parsed,programError
+ if programId and not snapshotOnly then
   local compatibility=require(script.BWProgramCompatibility)
   parsed=program and compatibility.parse(program.source)
-  if not parsed or not compatibility.validate(parsed,vehicle,hardware).ok then
-   return nil,"The saved Bunny program is incompatible with this tank."
+  if not parsed then
+   programError="The assigned Bunny program is missing or contains invalid syntax."
+  else
+   local validation=compatibility.validate(parsed,vehicle,hardware)
+   if not validation.ok then
+    local issues={}
+    for _,issue in validation.issues do table.insert(issues,issue.requirement.." ("..issue.code:gsub("_"," ")..")") end
+    programError="Assigned Bunny program: "..table.concat(issues,", ")
+   end
   end
+ end
+ return {saved=saved,assembly=assembly,hardware=hardware,program=program,parsed=parsed,programError=programError}
+end
+
+deployOwned=function(member,selectedId)
+ local session=sessions[member.player.UserId]
+ local profile=session and session.appearance
+ if not profile then return nil end
+ local owned=profile.record.tanks or {}
+ local id=selectedId
+ if not id then
+  id=next(owned)
+  if id and next(owned,id) then return nil,"Choose a tank in Motor Pool before entering Training Grounds." end
+ end
+ if not id then return nil end
+ local resolved,why=resolveOwnedConfiguration(profile.record,id)
+ if not resolved then return nil,why end
+ if resolved.programError then return nil,resolved.programError end
+ local saved,assembly,hardware,program,parsed=resolved.saved,resolved.assembly,resolved.hardware,resolved.program,resolved.parsed
+ local runtimeId=ownedRuntimeId(member.player.UserId,id)
+ local existing=tanks[runtimeId]
+ if existing then
+  if existing.occupant then return nil,"Your tank is currently occupied." end
+  if existing.state.health>0 then
+   existing.ownedHardware=hardware;existing.hardware=Hardware.copy(hardware)
+   existing.ownedPaint=saved.appearance and saved.appearance.colorOverrides
+   existing.state.paint=existing.ownedPaint
+   existing.ownedSource=program and program.source;existing.ownedProgram=parsed
+   existing.tankName=saved.name;existing.state.tankName=saved.name
+   BWController.applyHardware(existing)
+   return existing
+  end
+  removeTank(runtimeId,existing)
  end
  local tank=createTank(runtimeId,nil,saved.model,#royale.slots+1,assembly)
  if not tank then return nil,"No clear spawn is available for your tank." end
@@ -748,6 +783,7 @@ end
 Players.PlayerAdded:Connect(registerPlayer)
 Players.PlayerRemoving:Connect(function(player)
  if lab and royale then lab:clear(royale,player,true) end
+ if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:depart(player.UserId) end
  if royale then royale:remove(player)else leaveBattle(player)end
  sessions[player.UserId]=nil
  if playerWorlds then playerWorlds:remove(player) end
@@ -785,14 +821,94 @@ local function renameOwnedTank(player,session,profile,id,value,stillInBay)
  end
  return {ok=true,name=name,message="Tank name saved."}
 end
+local function inspectMotorPoolTank(player,session,action,id,draft)
+ local profile=session.appearance
+ local record=profile.record
+ if type(id)~="string" then return {ok=false,message="Select an owned tank."} end
+ local editing=action=="SaveMotorPoolConfiguration"
+ if editing and (type(draft)~="table" or type(draft.bus)~="table" or type(draft.bus.allocations)~="table" or draft.bus.allocations.retaliatorMesh~=nil) then
+  return {ok=false,message="Invalid bus configuration."}
+ end
+ local resolved,reason=resolveOwnedConfiguration(record,id,if editing then draft.bus else nil)
+ if not resolved then return {ok=false,message=reason} end
+ local saved=resolved.saved
+ local paint=saved.appearance and saved.appearance.colorOverrides
+ local bus=Hardware.categoryDraft(resolved.hardware)
+ local runtime=tanks[ownedRuntimeId(player.UserId,id)]
+ if action~="ReadOwnedTank" and (battles[player.UserId] or runtime and runtime.occupant) then
+  return {ok=false,message="Return to the menu and wait until this tank is vacant."}
+ end
+ if action~="ReadOwnedTank" and resolved.programError then
+  return {ok=false,message=resolved.programError}
+ end
+ if editing then
+  if draft.revision~=saved.revision then return {ok=false,message="This tank changed. Reload its saved configuration before applying."} end
+  if draft.paint~=nil then
+   paint=Paint.normalize(draft.paint)
+   if not paint then return {ok=false,message="Enter three six-digit hex colors."} end
+  end
+  if session.configuring then return {ok=false,message="Wait for the current configuration save."} end
+  session.configuring=true
+  local success,committed=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,id,bus,paint)
+  session.configuring=false
+  if not success or not committed then return {ok=false,message="Could not confirm the save. Retry Apply or reopen Motor Pool."} end
+  saved=committed.tanks[id]
+  if runtime and tanks[runtime.id]==runtime and not runtime.occupant then
+   runtime.ownedHardware=resolved.hardware
+   runtime.hardware=Hardware.copy(resolved.hardware)
+   runtime.ownedPaint=paint;runtime.state.paint=paint
+   BWController.applyHardware(runtime)
+  end
+ elseif action=="ValidateOwnedTank" then
+  return {ok=true}
+ end
+ local assigned={}
+ for tankId,tank in record.tanks do
+  for slot,instance in (tank.hardware and tank.hardware.equipmentBySlot) or {} do
+   assigned[instance]={id=tankId,name=tank.name,slot=slot}
+  end
+ end
+ local catalog=require(Shared.ComponentCatalog)
+ local inventory={}
+ for instance,item in record.equipmentInventory or {} do
+  local placement=assigned[instance]
+  local entry=catalog[item.catalogId]
+  local compatible
+  if not placement or placement.id~=id then
+   local trial=Components.copy(resolved.assembly)
+   if not entry then compatible=false
+   elseif entry.Type=="Sensor" then
+    local angle=next(trial.Sensors) or 0
+    trial.Sensors[angle]=item.catalogId
+    if angle==0 then trial.Sensor=item.catalogId end
+    compatible=pcall(Components.resolve,trial)
+   elseif trial[entry.Type] then
+    trial[entry.Type]=item.catalogId
+    compatible=pcall(Components.resolve,trial)
+   else compatible=false end
+  end
+  table.insert(inventory,{id=instance,catalogId=item.catalogId,assigned=placement,compatible=compatible})
+ end
+ table.sort(inventory,function(a,b)return a.id<b.id end)
+ local program=resolved.program
+ return {ok=true,tank={
+  name=saved.name,model=saved.model,revision=saved.revision,assembly=Components.encodeAssembly(resolved.assembly),bus=bus,
+  paint=paint,inventory=inventory,programError=resolved.programError,
+  program=program and {name=program.name,source=program.source},
+ }}
+end
+
 garage.OnServerInvoke=function(player,action,key,draft,epoch)
  if isLab then return {ok=false,message="Lab equipment is set by the experiment."} end
  local session=sessions[player.UserId]
- if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank") then
+ if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank" or action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank") then
   loadAppearance(player,session)
   local profile=session.appearance
   if sessions[player.UserId]~=session or not profile or profile.stale then
    return {ok=false,message="Motor Pool records are unavailable. Reopen the page to retry."}
+  end
+  if action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank" then
+   return inspectMotorPoolTank(player,session,action,key,draft)
   end
   if action=="RenameTank" then
    local result=renameOwnedTank(player,session,profile,key,draft)
@@ -801,13 +917,22 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   local roster={}
   for id, tank in pairs(profile.record.tanks or {}) do
    local weapon=tank.hardware.equipmentBySlot.Weapon
-   table.insert(roster,{id=id,name=tank.name,model=tank.model,weapon=weapon and profile.record.equipmentInventory[weapon].catalogId})
+   local entry={id=id,name=tank.name,model=tank.model,weapon=weapon and profile.record.equipmentInventory[weapon] and profile.record.equipmentInventory[weapon].catalogId}
+   if action=="ReadMotorPool" and draft=="inspection" then
+    local resolved=resolveOwnedConfiguration(profile.record,id,nil,true)
+    if resolved then
+     entry.assembly=Components.encodeAssembly(resolved.assembly)
+     entry.paint=tank.appearance and tank.appearance.colorOverrides
+    end
+   end
+   table.insert(roster,entry)
   end
   table.sort(roster,function(a,b)return a.id<b.id end)
   return {ok=true,tanks=roster}
  end
  if session and (action=="ReadZone" or action=="SaveZone" or action=="RenameZone" or action=="AcceptAssignmentZone") then
   local tank=royale and royale:controlled(player,key,epoch)
+  if tank and tank.arenaMatchId then return {ok=false,message="Arena test tanks use their pinned match configuration."} end
   if not tank or tank.state.controlMode~="Manual" or BWController.running(tank) or not zoneAt(tank.state.position) then
    return {ok=false,message="Manually occupy a tank inside a configuration zone."}
   end
@@ -880,7 +1005,7 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     session.configuring=false
     return {ok=false,message=if name then "Reopen the bay and confirm again." else "Enter a tank name of up to 32 characters. Name filtering must be available."}
    end
-   local source=if draft.source~=nil then draft.source else tank.occupantBWSource
+   local source=if draft.source~=nil then draft.source else tank.occupantBWSource or (tank.personality and tank.personality.source)
    if source~=nil and type(source)~="string" then
     session.configuring=false
     return {ok=false,message="Invalid Bunny program."}
@@ -1053,11 +1178,23 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
 	local tank=owned(player,id,epoch)
 	local now=os.clock()
 	if not tank or not acceptBWRequest(tank,requestId) then return end
+	if tank.arenaMatchId and not playerWorlds.arenaTests:control(tank,"Auto") then
+		BWController.reject(tank,"Bunny control is disabled by the Arena rules.")
+		return
+	end
+ if tank.arenaMatchId then
+  local validator=require(script.BWProgramCompatibility)
+  local program=validator.parse(source)
+  if not program or not validator.validate(program,Components.get(tank.state),tank.hardware).ok then
+   BWController.reject(tank,"The Bunny program is incompatible with this test tank.")
+   return
+  end
+ end
 	if autoBlocked(tank) then
 		BWController.reject(tank,"Drive clear of the configuration zone or course before running BW.")
 		return
 	end
-	if not network:GetAttribute("PlaygroundBWEnabled") then
+	if not tank.arenaMatchId and not network:GetAttribute("PlaygroundBWEnabled") then
 		BWController.reject(tank,"Playground BW execution is disabled for this server.")
 		return
 	end
@@ -1128,6 +1265,7 @@ local function launchShell(id, tank, origin, direction, deferEffects)
 	tank.state.weaponShotSerial=(tank.state.weaponShotSerial or 0)+1
 	local tuning = Components.get(tank.state).Weapon
  if zoneAt(tank.state.position) or zoneAt(origin) or zoneAt(origin+direction*tuning.MuzzleOffset) then return nil end
+ if tank.arenaMatchId and not playerWorlds.arenaTests:canFire(tank) then return nil end
  local airborne,ground=Simulation.projectileFlight(tank.state)
  local flight={physical=true,speed=tank.state.projectileSpeed,muzzleHeight=Components.get(tank.state).Turret.MuzzleHeight,airborne=airborne,findGround=if worldObjects then function(position,heading,range,radius,baseline)
   return worldObjects:projectileGround(position,heading,range,radius,baseline)
@@ -1138,6 +1276,10 @@ local function launchShell(id, tank, origin, direction, deferEffects)
  if blocked and environment.playground and environment.playground.configurationZones then
   local victim=tanks[blocked.Instance:GetAttribute("TankId") or ""]
   shell.pendingHitProtected=victim and victim.state.configurationZone~=nil
+ end
+	if tank.arenaMatchId then
+  playerWorlds.arenaTests:fired(tank)
+  shell.arenaSource={matchId=tank.arenaMatchId,participant=tank.arenaParticipant,team=tank.arenaTeam,source=tank.state.weaponId}
  end
 	shell.owner = id
 	shell.courseRun=tank.course
@@ -1164,7 +1306,14 @@ local function updateShells(now)
    if shell.rangeShot then course:hit(hit.Instance,tanks[shell.owner],shell.courseRun) end
 			local _, before, after = PracticeTargets.impact(hit,targets,now,shell.damage)
    if worldObjects then
-    local record,_,_,destroyed=worldObjects:impact(hit,shell.damage,shell)
+    local record,oldHealth,newHealth,destroyed=worldObjects:impact(hit,shell.damage,shell)
+    local attacker=tanks[shell.owner]
+    if record and attacker and attacker.arenaMatchId and playerWorlds and playerWorlds.arenaTests then
+     local tests=playerWorlds.arenaTests
+     local details={assetId=record.id,damage=oldHealth-newHealth,health=newHealth}
+     tests:queueEvent(attacker.arenaMatchId,"AssetDamaged",attacker.arenaParticipant,details)
+     if destroyed then tests:queueEvent(attacker.arenaMatchId,"AssetDestroyed",attacker.arenaParticipant,details) end
+    end
     if destroyed then
      -- Lightweight wood-chip burst, never a physics Explosion or damage source.
      for index=1,8 do
@@ -1180,15 +1329,26 @@ local function updateShells(now)
 				if other.hitbox == hit.Instance then
 					local battle=if other.public then royale.battle else battles[other.owner]
                     local applied=false
-                    if not protected then
+                    local beforeHealth=other.state.health
+                    local arenaTests=playerWorlds and playerWorlds.arenaTests
+                    local scoped=not (shell.arenaSource or other.arenaMatchId) or
+                     (arenaTests and arenaTests:combat(shell.arenaSource,other))
+                    if scoped and not protected then
                      if shell.owner=="course:emitters" then
                       if other.course and other.course.phase=="Bullet Gauntlet" then applied=Battle.courseProjectileDamage(battle,other,shell.damage,hit.Position,shell.direction) end
                      elseif not shell.courseRun and not other.course then
                       applied=Battle.damage(battle,other,tanks[shell.owner],shell.damage,shell.weaponType,hit.Position,shell.direction)
                      end
                     end
+                    if applied and other.arenaMatchId and arenaTests then
+                     local source=shell.arenaSource
+                     arenaTests:queueEvent(other.arenaMatchId,"TankDamaged",other.arenaParticipant,
+                      {life=other.arenaLife,damage=beforeHealth-other.state.health,attacker=source.participant,
+                       attackerTeam=source.team,targetTeam=other.arenaTeam,source=source.source,cause="Weapon"})
+                    end
 					if applied and multiplayer and other.state.health<=0 then
-                        if other.public then royale:destroyed(other,shell.scoreOwner)else other.respawnAt=simulationTime+3 end
+                        if other.public then royale:destroyed(other,shell.arenaSource or shell.scoreOwner,nil,"Weapon")
+                        else other.respawnAt=simulationTime+3 end
                     end
 				end
 			end
@@ -1277,7 +1437,7 @@ local function clearPlayerWorld()
  for target in targets do target:Destroy() end;table.clear(targets)
  local stick=arena:FindFirstChild("CenterStick");if stick then stick:Destroy() end
 end
-local function rebuildPlayerArena(id,name)
+local function rebuildPlayerArena(id,name,poolCount)
  environment=createEnvironment(mapSize);EnvironmentBuilder.build(arena,environment,floor)
  if worldSettings then
   floor.Material=Enum.Material[worldSettings.ground.material]
@@ -1287,8 +1447,7 @@ local function rebuildPlayerArena(id,name)
  if isRoyale and environment.playground then
   require(script.PlaygroundBuilder).build(arena,environment.playground,floor)
   course=if environment.playground.course then require(script.ProvingGrounds).new(environment.playground.course) else nil
-  buildCourseTargets()
-  buildTargets(mapSize)
+  if poolCount~=0 then buildCourseTargets();buildTargets(mapSize) end
  end
  scannerScene:invalidate()
  floor.Size=Vector3.new(mapSize.X+10,1,mapSize.Y+10)
@@ -1304,17 +1463,20 @@ local function rebuildPlayerArena(id,name)
   for _,part in arena:FindFirstChild("Environment"):GetChildren() do
    if part:IsA("BasePart") and (part.Name=="Rock" or part.Name=="FallenLog" or part.Name=="TreeTrunk") then part.CanCollide=true end
   end
-  royale:resetPool(#royale.slots,"public:")
+  royale:resetPool(poolCount or #royale.slots,"public:")
  end
 end
 local function installPlayerWorld(player,document,specs,settings,action)
  assert(not isLab,"Saved worlds cannot replace an Innovation Lab experiment.")
- assert(sessions[player.UserId] and not next(battles),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
+ assert(action=="ArenaTest" or action=="ArenaTestReset" or not (playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active),
+  "An Arena editor test has reserved this battlefield.")
+ assert(sessions[player.UserId] and (action=="ArenaTestReset" or not next(battles)),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
  local candidate,staging=stageWorld(specs,settings)
- if isRoyale and action=="Play" and not normalArena then
+ if isRoyale and (action=="Play" or action=="ArenaTest") and not normalArena then
   normalArena={objects=worldObjects,settings=worldSettings,singleModel=singleModelWorld,
    weather=weather,editable=editablePlayground,size=mapSize,id=arena:GetAttribute("WorldId"),name=arena:GetAttribute("WorldName"),
-   scenery=arena:FindFirstChild("WorldScenery"),spawn=royale.options.nativeSpawn}
+   scenery=arena:FindFirstChild("WorldScenery"),spawn=royale.options.nativeSpawn,poolCount=#royale.slots,
+   arenaTest=action=="ArenaTest",suspendAt=royale.suspendAt}
   if normalArena.scenery then normalArena.scenery.Parent=nil end
   if normalArena.spawn then
    normalArena.spawn.Parent=nil;royale.options.nativeSpawn=nil
@@ -1333,7 +1495,7 @@ local function installPlayerWorld(player,document,specs,settings,action)
  end
  worldObjects=candidate;worldSettings=settings;singleModelWorld=true;weather="Normal";editablePlayground=isRoyale
  mapSize=Vector2.new(settings.width,settings.depth)
- rebuildPlayerArena(document.id,document.name)
+ rebuildPlayerArena(document.id,document.name,if action=="ArenaTest" or action=="ArenaTestReset" then 0 else nil)
 end
 local function restoreTrainingGrounds()
  if not normalArena then return true end
@@ -1348,12 +1510,16 @@ local function restoreTrainingGrounds()
  end
  worldObjects=original.objects;worldSettings=original.settings;singleModelWorld=original.singleModel
  weather=original.weather;editablePlayground=original.editable;mapSize=original.size
- rebuildPlayerArena(original.id,original.name)
+ rebuildPlayerArena(original.id,original.name,original.poolCount)
+ if original.arenaTest then royale.suspendAt=original.suspendAt end
  normalArena=nil
  return true
 end
+if RunService:IsStudio() then
+ print("[BattleWorks Arena/server] PlayerWorlds registration","editor catalog configured",editorMetadata~=nil)
+end
 if editorMetadata then
- local worldRemote=Instance.new("RemoteFunction");worldRemote.Name="PlayerWorlds";worldRemote.Parent=network
+ local worldRemote=Instance.new("RemoteFunction");worldRemote.Name="PlayerWorlds"
  local ok,reason=pcall(function()
   local http=game:GetService("HttpService")
   local library=ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets")
@@ -1380,10 +1546,20 @@ if editorMetadata then
   end) end
  end)
  if not ok then warn("BattleWorks saved worlds unavailable: "..tostring(reason)) end
+ local arenaRequest
  worldRemote.OnServerInvoke=function(player,action,payload)
+  if action=="ArenaPermissions" and RunService:IsStudio() then
+   print("[BattleWorks Arena/server] PlayerWorlds received ArenaPermissions",player.UserId,"world service ready",playerWorlds~=nil)
+  end
   if not playerWorlds then return {ok=false,message="Saved worlds are unavailable in this place build."} end
+  if type(action)=="string" and action:sub(1,5)=="Arena" then
+   arenaRequest=arenaRequest or require(script.ArenaEditorService).connect(playerWorlds,studioConfiguration,RunService:IsStudio())
+   return arenaRequest(player,action,payload)
+  end
   return playerWorlds:request(player,action,payload)
  end
+ worldRemote.Parent=network
+ if RunService:IsStudio() then print("[BattleWorks Arena/server] PlayerWorlds published","world service ready",playerWorlds~=nil) end
 end
 if isRoyale then
  multiplayer=true
@@ -1412,19 +1588,52 @@ if isRoyale then
  royale=require(script.BattleRoyale).new({count=if lab then 0 else settings.count,delay=settings.delay,
   autonomy=if lab then Lab.autonomy elseif bwEnabled and settings.personalities then require(script.PlaygroundAutonomy)else nil,tanks=tanks,characters=Characters,
   startInMenu=not playgroundLaunch,loadout=Lab and Lab.loadout,
+  idleSeconds=if lab then nil else 30,
   nativeSpawn=nativeSpawn,programAutonomy=bwEnabled,
   beforeJoin=if lab then function(member,id)return lab:start(royale,member,id)end else function(member,id,destination)
+   if playerWorlds and playerWorlds.arenaHost then
+    if not playerWorlds.arenaHost:admission(member.player.UserId,destination) then return false,"An Arena editor test has reserved this server." end
+    if destination=="ArenaEditorTest" then return true end
+   end
    local session=sessions[member.player.UserId]
+   if session and session.configuring then return false,"Wait for the current configuration save." end
    local profile=session and session.appearance
    if id and not profile then return false,"Your Motor Pool is unavailable." end
    local owned=profile and profile.record.tanks or {}
    local first=next(owned)
    if id and not owned[id] then return false,"That tank is not in your Motor Pool." end
    if not id and first and next(owned,first) then return false,"Choose a tank before entering Training Grounds." end
-   if destination=="TrainingGrounds" then return restoreTrainingGrounds() end
+   if destination=="TrainingGrounds" then
+    local selected=id or first
+    if selected then
+     if profile.stale or profile.pending or profile.saving then
+      return false,"Wait for your Motor Pool changes to finish saving before deploying."
+     end
+     local resolved,reason=resolveOwnedConfiguration(profile.record,selected)
+     if not resolved then return false,reason end
+     if resolved.programError then return false,resolved.programError end
+     local runtime=tanks[ownedRuntimeId(member.player.UserId,selected)]
+     if runtime and runtime.occupant then return false,"Your tank is currently occupied." end
+    end
+    return restoreTrainingGrounds()
+   end
    return true
   end,
   onMenu=if lab then function(player)lab:clear(royale,player)end else nil,
+  testControl=function(tank,mode) return playerWorlds.arenaTests:control(tank,mode) end,
+  testTankDestroyed=function(tank,attacker,cause)
+   if playerWorlds and playerWorlds.arenaTests then
+    playerWorlds.arenaTests:queueEvent(tank.arenaMatchId,"TankDestroyed",tank.arenaParticipant,{
+     life=tank.arenaLife,attacker=attacker and attacker.participant,attackerTeam=attacker and attacker.team,
+     targetTeam=tank.arenaTeam,source=attacker and attacker.source or cause,cause=cause,
+    })
+   end
+  end,
+  afterMenu=function(player)
+   if playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active then
+    playerWorlds.arenaTests:cancelParticipant(player.UserId,"Participant returned to the editor")
+   end
+  end,
   hazard=function(position)
    local data=environment.playground
    if not data then return nil end
@@ -1447,7 +1656,12 @@ if isRoyale then
   create=function(id,kind,index,assembly)return createTank(id,nil,kind,index,assembly)end,remove=removeTank,
   respawn=if lab then nil else resetOccupiedTank,
   restoreLoadout=if lab then nil else restorePublicLoadout,
-  joinOwned=if lab then nil else deployOwned,
+  joinOwned=if lab then nil else function(member,id)
+   if playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active then
+    return playerWorlds.arenaHost:takeTank(member.player.UserId)
+   end
+   return deployOwned(member,id)
+  end,
   onVacated=releaseOwnedRuntime,
   admit=function(player,member)battles[player.UserId]={owner=player.UserId,index=player.UserId,tanks={},multiplayer=true,royale=true,controlRevision=member.revision}end,
   depart=function(player)
@@ -1468,6 +1682,16 @@ if isRoyale then
   end,
   notify=function(player,reading)royaleControl:FireClient(player,reading)end,
  })
+ if playerWorlds and playerWorlds.studio and not isLab then
+  require(script.ArenaEditorTestIntegration).install({
+   worlds=playerWorlds,players=Players,royale=royale,sessions=sessions,tanks=tanks,
+   battlefieldAvailable=function() return not normalArena and next(battles)==nil end,
+   installWorld=installPlayerWorld,restoreWorld=restoreTrainingGrounds,resolveOwned=resolveOwnedConfiguration,
+   spawnTank=createTank,removeTank=removeTank,
+   spawnClear=function(slot,pose) return require(script.ArenaSpawnSafety).clear(slot,pose,worldSettings,worldObjects,tanks) end,
+   http=game:GetService("HttpService"),
+  })
+ end
  for _,player in Players:GetPlayers()do royale:register(player)end
  Players.CharacterAutoLoads=true
  for _,player in Players:GetPlayers()do
@@ -1568,20 +1792,33 @@ local function regenerationBlocked(record)
 end
 local accumulator, snapshotClock = 0, 0
 RunService.Heartbeat:Connect(function(dt)
+ if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1)) end
+ -- A temporary editor playtest keeps its existing lifecycle until the
+ -- shared Training Grounds world is restored.
+ if royale and not normalArena and not royale:simulationActive() then
+  accumulator,snapshotClock=0,0
+  return
+ end
 	profileBegin("BattleWorks.ServerHeartbeat")
-	accumulator += math.min(dt, 0.1)
+ local waitingForTest=playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active
+ if waitingForTest then
+  local match=playerWorlds.arenaTests.matches[waitingForTest.config.id]
+  waitingForTest=match and match.state~="Active"
+ end
+ if waitingForTest then accumulator=0 else accumulator += math.min(dt, 0.1) end
 	local buffered,steps=accumulator,0
 	while accumulator >= Config.Step do
 		profileBegin("BattleWorks.FixedStep")
 		accumulator -= Config.Step
 		steps+=1
 		local now = os.clock()
-        local paused=diagnostics~=nil and not diagnostics.enabled
+        local paused=diagnostics~=nil and not diagnostics.enabled and not (playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active)
         local bwTime=0
         if diagnostics then diagnostics.scan=0 end
   if worldObjects then worldObjects:stepRegeneration(Config.Step,regenerationBlocked) end
   if royale then royale:step(paused)end
-		for p, target in targets do PracticeTargets.update(p, target, now, tanks) end
+		local targetClock=if royale and not isLab and not normalArena then simulationTime else now
+		for p, target in targets do PracticeTargets.update(p, target, targetClock, tanks) end
 		for id, tank in tanks do
 			if not tank.public and tank.respawnAt and simulationTime>=tank.respawnAt then
                 if not Battle.resetTank(tank,mapSize,battles[tank.owner].index,"Respawned.") then tank.respawnAt=simulationTime+1 end
@@ -1607,6 +1844,10 @@ RunService.Heartbeat:Connect(function(dt)
 				command=BWController.input(tank,Config.Step)
 			end
 			command=command or (if now - tank.lastInput <= Config.InputTimeout then tank.command else Command.neutral())
+   if tank.arenaAutoOnly and not BWController.running(tank) then command=Command.neutral() end
+   if tank.arenaMatchId and command.fire and not playerWorlds.arenaTests:canFire(tank) then
+    command=table.clone(command);command.fire=false
+   end
 			tank.tickCommand=command
 			local trigger = command.fire and not tank.requireFireRelease and not tank.state.configurationZone
 			tank.rattlerShot = RattlerWeapon.step(tank.rattler,Components.get(tank.state).Weapon.Operation=="Heat" and tank.state.health > 0,trigger,Config.Step,tank.state.weaponPerformance)
@@ -1666,8 +1907,14 @@ RunService.Heartbeat:Connect(function(dt)
             Simulation.reconcileGround(tank.state,environment,record.carryVelocity~=nil)
             if Simulation.stepDeepWater(tank.state,environment.terrainSettings,Config.Step,environment) then
                 local battle=if tank.public then royale.battle else battles[tank.owner]
+                local beforeHealth=tank.state.health
                 if battle and Battle.environmentDamage(battle,tank) then
-                    if tank.public then royale:destroyed(tank)
+                    if tank.arenaMatchId and playerWorlds and playerWorlds.arenaTests then
+                     playerWorlds.arenaTests:queueEvent(tank.arenaMatchId,"TankDamaged",tank.arenaParticipant,{
+                      life=tank.arenaLife,damage=beforeHealth,targetTeam=tank.arenaTeam,source="Deep water",cause="Environment",
+                     })
+                    end
+                    if tank.public then royale:destroyed(tank,if tank.arenaMatchId then {source="Deep water"} else nil,nil,"Environment")
                     elseif multiplayer then tank.respawnAt=simulationTime+3 end
                 end
             end
@@ -1701,7 +1948,7 @@ RunService.Heartbeat:Connect(function(dt)
    if not gauntlet and course.nextVolley~=0 then removeOwnedShells("course:emitters") end
    course:step(simulationTime,fireGauntlet,gauntlet,rangeActive)
   end
-		updateShells(now)
+		updateShells(targetClock)
 		for id, tank in tanks do
 			if tank.state.configurationZone or (paused and tank.state.controlMode=="Auto") then continue end
 			local command = tank.tickCommand or Command.neutral()

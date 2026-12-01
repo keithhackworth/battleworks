@@ -1,3 +1,4 @@
+local Markers=require(script.Parent.GameplayMarkers)
 -- Pure authoring state. No services, gameplay physics, filesystem or UI side effects.
 local Audio=require(script.Parent.WorldSound)
 local State={}; State.__index=State
@@ -48,6 +49,7 @@ end
 function State:find(id)
  for _,entry in self.document.objects do if entry.id==id then return entry,false end end
  for _,entry in self.document.spawns do if entry.id==id then return entry,true end end
+ for _,entry in Markers.list(self.document) do if entry.id==id then return entry,true end end
 end
 function State:select(id,extend)
  if not extend then self.selection={} end
@@ -83,9 +85,24 @@ function State:addStart(position)
  end)
  return id
 end
+function State:addMarker(kind,position)
+ local id=self:nextId()
+ self:change(function()
+  local gameplay=self.document.gameplay
+  gameplay.markers=gameplay.markers or {}
+  table.insert(gameplay.markers,Markers.new(kind,id,self:snapValue(position.X),self:snapValue(position.Z)))
+  self.selection={[id]=true}
+ end)
+ return id
+end
+
 function State:delete()
  self:change(function()
-  for id in self.selection do local p,spawn=self:find(id);assert(not spawn or p.slot,"Legacy tank spawns cannot be deleted") end
+  for id in self.selection do local p,spawn=self:find(id);assert(not spawn or p.slot or p.kind,"Legacy tank spawns cannot be deleted") end
+  local markers=Markers.list(self.document)
+  for i=#markers,1,-1 do if self.selection[markers[i].id] then table.remove(markers,i) end end
+  local objectives=self.document.gameplay and self.document.gameplay.objectives or {}
+  for i=#objectives,1,-1 do if self.selection[objectives[i].objectId] then table.remove(objectives,i) end end
   for i=#self.document.spawns,1,-1 do if self.selection[self.document.spawns[i].id] then table.remove(self.document.spawns,i) end end
   for i=#self.document.objects,1,-1 do if self.selection[self.document.objects[i].id] then self.pins[self.document.objects[i].id]=nil;table.remove(self.document.objects,i) end end
   for _,object in self.document.objects do
@@ -99,10 +116,18 @@ function State:delete()
 end
 function State:duplicate(inPlace)
  self:change(function()
-  for id in self.selection do local p,spawn=self:find(id);assert(not spawn,"Use Place tank start to add the next numbered area") end
+  for id in self.selection do local p,spawn=self:find(id);assert(not spawn or p.kind,"Use Place tank start to add the next numbered area") end
   local originals={}; for _,o in self.document.objects do if self.selection[o.id] then table.insert(originals,copy(o)) end end
   assert(#self.document.objects+#originals<=512,"Object limit: 512")
+  local markers=Markers.list(self.document)
+  local duplicates={}
+  for _,marker in markers do if self.selection[marker.id] then table.insert(duplicates,copy(marker)) end end
   self.selection={}
+  for _,marker in duplicates do
+   marker.id=self:nextId()
+   if not inPlace then marker.position[1]+=self.grid end
+   table.insert(markers,marker);self.selection[marker.id]=true
+  end
   local ids={}
   for _,o in originals do
    local original=o.id;o.id=self:nextId();ids[original]=o.id

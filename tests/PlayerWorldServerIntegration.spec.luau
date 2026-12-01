@@ -21,6 +21,22 @@ local savedHeights=table.concat(doc.settings.terrain.heights,",")
 doc.spawns={{id="start_1",slot=1,position={-45,0,34.5},heading=90},{id="start_2",slot=2,position={45,0,34.5},heading=270},{id="start_3",slot=3,position={-70,0,-70},heading=0},{id="start_4",slot=4,position={70,0,-70},heading=0},{id="start_5",slot=5,position={0,0,80},heading=0}}
 doc.objects={{id="wall_1",type="builtin.block",asset="Builtin/BW_block",position={0,0,34.5},rotation={0,0,0},scale=1,bounds={.01,.01,.01},solid=true,destructible=true,hp=75}}
 doc.objects[2]={id="ramp_1",type="builtin.bridge",asset="Builtin/BW_bridge",position={0,8,-50},rotation={15,25,-5},scale=1,bounds={.01,.01,.01},solid=true,destructible=true,hp=75}
+for _,action in {"ArenaGames","ArenaValidateMode","ArenaSaveMode","ArenaPublishMode","ArenaDisableMode","ArenaArchiveMode","ArenaPublishWorld","ArenaWithdrawWorld"} do
+ local denied=worlds.OnServerInvoke(first,action,{actor=1,owner=1})
+ check(not denied.ok and denied.message:find("developer permission",1,true),"real RemoteFunction rejects unauthorized "..action)
+end
+do
+ local original=worlds.OnServerInvoke(first,"ArenaPermissions")
+ check(original.ok and original.developer==false,"missing allowlist returns an explicit denial through the real remote")
+ local ids=Instance.new("StringValue");ids.Name="ArenaDeveloperUserIds";ids.Value=tostring(first.UserId);ids.Parent=config
+ local granted=worlds.OnServerInvoke(first,"ArenaPermissions")
+ check(granted.ok and granted.developer==true,"the running remote recognizes an allowlist added after the first request")
+ local denied=worlds.OnServerInvoke(second,"ArenaPermissions",{actor=first.UserId})
+ check(denied.ok and denied.developer==false,"the permission response uses the caller and ignores client actor claims")
+ ids.Value=""
+ check(worlds.OnServerInvoke(first,"ArenaPermissions").developer==false,"the running remote picks up revoked access")
+ ids:Destroy()
+end
 local result=worlds.OnServerInvoke(first,"Save",{document=doc,revision=0})
 check(result.ok and result.temporary and result.document.objects[1].bounds[1]==8,"actual server saves a canonical world in Studio session")
 check(arena:GetAttribute("WorldId")=="builder_demo","saving never mutates a running battle")

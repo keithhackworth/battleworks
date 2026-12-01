@@ -1,3 +1,4 @@
+local Markers=require(script.Parent.GameplayMarkers)
 -- Shared authoring-v2 validation. Server validation supplies trusted native bounds.
 local State=require(script.Parent.WorldEditorState)
 local Paths=require(script.Parent.AssetPaths)
@@ -103,6 +104,7 @@ function Document.export(doc,catalog)
  local ids={}
  for _,spawn in doc.spawns do assert(not ids[spawn.id],"Duplicate starting position ID");ids[spawn.id]=true end
  for _,o in doc.objects do assert(not ids[o.id],"Duplicate object ID");ids[o.id]=true;Document.checkEntry(doc,catalog,o) end
+ Markers.validate(doc,ids)
  return State.copy(doc)
 end
 -- Hidden entries still resolve for existing worlds.

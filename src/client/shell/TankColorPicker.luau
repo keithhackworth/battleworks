@@ -18,8 +18,9 @@ local function marker(parent, size)
 	return node
 end
 
-function Picker.new(card, scroll, connect, onChange)
-	local closedHeight, openHeight = 163, 341
+function Picker.new(card, scroll, connect, onChange, cardHeight)
+	local closedHeight = cardHeight or 163
+	local openHeight = closedHeight + 178
 	local panel = make("Frame", card, {
 		Name = "TankColorPicker", BackgroundColor3 = Color3.fromRGB(16, 34, 44), BorderSizePixel = 0,
 		Position = UDim2.new(.04, 0, 0, closedHeight), Size = UDim2.new(.92, 0, 0, 173), Visible = false,
@@ -121,6 +122,15 @@ function Picker.new(card, scroll, connect, onChange)
 		render()
 		panel.Visible = true
 		card.Size = UDim2.new(1, -4, 0, openHeight)
+		task.defer(function()
+			if role ~= nextRole or not card.Parent then return end
+			local offset = card.AbsolutePosition.Y - scroll.AbsolutePosition.Y + closedHeight
+			local needed = offset - math.max(0, scroll.AbsoluteSize.Y - 173)
+			if needed > 0 then
+				local canvas = scroll.CanvasPosition
+				scroll.CanvasPosition = Vector2.new(canvas.X, canvas.Y + needed)
+			end
+		end)
 	end
 	connect(done.Activated, function() self:close() end)
 	return self

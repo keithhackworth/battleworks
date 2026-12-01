@@ -137,7 +137,8 @@ if garageRemote then
   if not gear.Visible or zoneLease or not active then return end
   if not zoneGarage then
    zoneGui=Instance.new("ScreenGui");zoneGui.Name="ZoneGarage";zoneGui.ResetOnSpawn=false
-   zoneGui.DisplayOrder=90;zoneGui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
+   -- Keep the active bay above the routed BattleWorks menu.
+   zoneGui.DisplayOrder=110;zoneGui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
    zoneGui.Parent=player:WaitForChild("PlayerGui")
    zoneGarage=require(script.Parent.shell.ShellGarage).new({parent=zoneGui,inWorld=true,
     home=function() closeConfiguration();updateInput(states[selectedId]) end,

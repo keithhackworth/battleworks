@@ -25,7 +25,7 @@ Inspect the view, presentation, controller, scene, state, document model, asset 
 - Left upper: persistent three-column primary icon grid.
 - Left middle: active tool's contextual sub-tools.
 - Left lower: active tool's additional operations.
-- Center: dominant world viewport.
+- Center: dominant world viewport. An opaque application background covers the live Training Grounds view while editing, including around the header and workspace.
 - Right upper: shared properties of the active primary tool.
 - Right lower: selected item or operation properties.
 - Persistent common command strip and contextual status feedback.
@@ -39,7 +39,7 @@ Collapse unused sections. Independently scroll overflowing sections. Use compact
 | Select / Navigate | Assets | Move |
 | Rotate | Resize | Scale |
 | Terrain | Audio | Motion |
-| Physics | Start Zones | |
+| Physics | Gameplay Markers | |
 
 Select / Navigate is always first. Undo, Redo, Duplicate and Delete belong in a separate persistent command strip, with existing enablement and history semantics. Keep one fixed strip immediately beneath the three-column grid. Preserve keyboard shortcuts and avoid duplicate permanent toolbar controls.
 
@@ -132,22 +132,45 @@ Motion path properties: enabled, speed (1–60 studs/sec), endpoint pause (0–1
 
 First-class tool operating on current world selection. Lower right: Collision Enabled, Destructible, Durability/HP, Regenerates, Regeneration Delay, Asset Traction, Physical Movability. Preserve conditional visibility and validation. Physical Movability remains read-only where currently fixed. Do not introduce new movability functionality.
 
-### Start Zones
+### Gameplay Markers
 
-Operations: Place Start Zone, Delete Selected Start Zone. Tool information: existing count and maximum (currently five). Selection properties: X, Z, yaw. Preserve placement and validation.
+Gameplay Markers occupies the Start Zones toolbar position. The type selector offers numbered starts, team spawns, team spawn groups, race starts, ordered checkpoints, finish lines, and objective zones. Numbered starts retain their existing count, placement, and five-start legacy play-test validation.
+
+Select a marker to edit its X, Z, heading and registered properties. Team spawns can follow terrain or specify the elevation of a fitted asset deck. Move markers with the existing ground drag and grid snapping. Duplicate and Delete use normal world history. Team spawns show team color and heading. Checkpoints show order and travel direction. View can hide gameplay marker geometry and labels. Markers are editor metadata with no physical collision.
+
+With an asset selected in Gameplay Markers, the inspector can save or remove a separate asset objective record with an ID and optional team and game mode. Deleting an asset removes its objective link within the same undoable edit. Arena validation identifies compatible formats and includes locate actions for errors that identify a marker.
 
 ## Menus and dialogs
 
 - File includes New World, Open World (the existing My Worlds entry), Open Playground where applicable, Save, Save As, Import JSON, Export JSON, and Main Menu or Leave Editor where applicable. Keep Generate / Select, world name and ID, and JSON validation and replacement in the existing overlay. Keep the existing Save and Save As dialogs, unsaved-changes confirmation (including Keep Editing and Leave), and draft and persistence behavior.
-- World opens World Settings.
-- View includes camera sensitivity, Frame World, Focus Selected where applicable, Show/Hide Terrain, Audio and Tank Scale, Terrain Traversability, inspector visibility and existing view options.
-- Test invokes the existing Save & Play Test workflow, including validation, saving or reusing a revision, launch, status and errors, and supported return behavior.
+- World opens World Settings. Arena Configuration appears inside World Settings for editable saved worlds.
+- Games opens the global Game Mode Manager for server-authorized BattleWorks developers. The manager edits independently versioned game mode drafts, including metadata, supported formats, typed rules, permitted overrides, and automatic, assigned or required world policies. It provides world search, compatibility details, validation, duplicate, publish, disable and archive operations.
+- View includes camera sensitivity, Frame World, Focus Selected where applicable, Show/Hide Terrain, Audio, Tank Scale and Gameplay Markers, Terrain Traversability, inspector visibility and existing view options.
+- Test opens a Save & Play Test chooser. Legacy Save & Play keeps the numbered-start validation, saving or reusing a revision, launch and return behavior. When a local Arena host and a trusted playable mode are available, Arena testing validates the current draft without writing it to storage. Play With Friends remains reserved for a future phase.
+
+### Game Mode Manager
+
+The manager header shows the mode name, publication state, enabled state, and unsaved changes. Navigation and Back to Modes, Validate, Save Draft, and Publish or Update Publication remain visible while configuration content scrolls. At short landscape heights, navigation reflows above the configuration pane.
+
+The six categories are General, Teams & Players, Combat & Scoring, Match Rules, Respawning, and World Selection. General exposes the immutable-after-save ID, display name, multiline description and instructions, thumbnail preview, and lifecycle actions. Supported team formats are ordered numerically. Typed rules use adjacent Setting, Default value, Host override, and World override columns. Dependent controls stay available when an authorized override can enable the parent rule. Changing categories keeps unsaved values. Publishing uses the saved revision, and closing or leaving asks before discarding pending edits. Validation flags affected categories and places field errors alongside their controls. World Selection exposes only the controls for the active policy and retains compatibility results.
+
+
+### Arena Test
+
+The chooser displays playable mode versions the owner is authorized to test, compatible team formats, validation errors, and rule defaults and permitted overrides. Team slots select the host with a compatible Motor Pool or stock tank, a validated stock Bunny tank, or a stationary stock tank. The editor test owns temporary battlefield resources. The Arena HUD shows countdown, presentation fields provided by the mode, team scores and results. Restart uses the originally pinned snapshot. Return to World Editor restores the prior editing session, including any unsaved changes. Developer diagnostics require server authorization. An authoring-only mode never appears as a playable choice. Team Deathmatch is available in 1v1, 2v2 and 3v3 when its team markers validate. The built-in default rules can be used on an unpublished draft. During play the HUD shows time or overtime when applicable, team scores, kills and deaths, and per-tank protection and respawn status. Results include the reason and total gameplay duration.
 
 Hide Advanced while it has no applicable operations.
 
 ### World Settings
 
 World width and depth; existing world sizing controls; ground material and RGB color; default material traction for Grass, Mud, Snow and Ice. Pavement remains reference traction. Preserve defaults, validation and serialization. World size never belongs to object Resize or Scale. Local painted, asset and tunnel traction remain selection properties. No gravity or new simulation settings.
+
+### Arena Configuration and Open World
+
+A world owner can enable Arena eligibility, select supported team formats, edit the Arena description and thumbnail reference, and configure permitted per-mode rule overrides for a saved revision. Explain automatic compatibility, assignment, required-world status, disabled modes and unmet requirements for each relevant format. Keep assignments in the game mode definition and read the same relationship from both management interfaces.
+
+Open World retains name and ID search and adds filters for Arena eligibility, game compatibility, explicit assignment, team format, publication state and private compatibility. Distinguish private readiness from official publication. A developer can publish a validated saved revision, publish an update or withdraw the current official entry. Show when a published version differs from the saved draft. Saving World Settings, Arena Configuration or the world itself leaves the published snapshot pinned. All administration and publication operations require server-side authorization. World owners can edit Arena settings for their own saves without developer publication privileges.
+
 
 ## Shortcuts and viewport
 
@@ -249,7 +272,7 @@ This section records current behavior and maps it to the approved rebuild. “Ta
 | Audio properties and selection | Effect picker supports category/search, assign, preview and close. The target picker adds/removes up to 32 eligible placed assets. The current defaults are empty effect, Always, Loop, InverseTapered, Tanks, Block. Repeat interval only appears for Repeat; specific target selection only for Specific. Preserve the documented numeric limits, min/max ordering, unavailable clip feedback and preview stop. Snap & Lock can use an existing snap target or request a viewport parent. Detach preserves the current pose. | **Audio → Sound Effect, Trigger Assets, Attachment**; editable fields in the Sound Block or trail inspector. Sound Blocks remain independently selectable. Switching to Audio with an ordinary object selected exposes its applicable attachment and trigger relationships and existing operations. Audio fields remain on the Sound Block or trail. |
 | Motion | Add/remove spin (initial local +Y, 30°/s, zero pause; Swing starts at 90°). Continuous pause is after a turn. Swing pause is at each end. Motion Path uses Draw/Edit/Finish with preview/stop, remove path, enable, orientation, and waypoint add/select/drag/numeric edit/delete. While drawing, clicking the first waypoint can close an eligible path and dragging either end of a closed path keeps closure. Numeric waypoint fields are world coordinates, stored relative to the object. Preview can follow attached children or the selected sound object's moving parent. | **Motion → Automatic Rotation, Motion Path, Waypoints**. Keep visibility tied to supported selection and current draft state. Remove a spin rather than inventing a separate spin enable property. Path enable stays independent. |
 | Physics | Collision and destructibility; HP 1–100,000; eligible collider-only traction 0–100 or blank to inherit; regeneration is destructible-only and can be disabled, with delay 0–3600 seconds (default 5). Zone movement effects and collider information are read-only. Sound Blocks and starts have no destructible/collision editing. Assets remain physically fixed. | Lower-right **Physics** inspector with applicable fields and **Physical movability: Fixed**. Keep zone and collider information read-only. |
-| Start Zones | Start placement arms the next numbered area. Each holds three tanks; five are required to test. Place on clear supported ground; start centers must be 40 studs apart. Selected zones support ground drag, X/Z/yaw, and deletion. Opening a legacy two-spawn document leaves the stored source intact and requires placing numbered zones in the draft. | **Start Zones** operations and count; lower-right X, Z, yaw with validation feedback. Common Delete calls the same operation. |
+| Start Zones | Start placement arms the next numbered area. Each holds three tanks; five are required to test. Place on clear supported ground; start centers must be 40 studs apart. Selected zones support ground drag, X/Z/yaw, and deletion. Opening a legacy two-spawn document leaves the stored source intact and requires placing numbered zones in the draft. | **Gameplay Markers → Numbered start** operations and count; lower-right X, Z, yaw with validation feedback. Common Delete calls the same operation. |
 | View and status | Camera sensitivity starts at 1 (0.2–3). Frame World, Focus Selected, hide/show Terrain, Audio and Tank Scale, traversal overlay, and inspector visibility. Preserve 3D selection wire, private viewport and camera, tank reference, collision/snap visuals, brush footprint, motion and audio markers, and state-dependent prompts. | **View** owns camera and visibility controls; Terrain can offer a shortcut to the same traversal command. Keep transient status for mode, object/catalog item, dimensions, snapping, save results and validation. |
 
 ### Pointer, keyboard and session details

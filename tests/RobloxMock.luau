@@ -145,6 +145,6 @@ local TextService={GetTextSize=function(_,source,size,font,bounds)
  return Vector2.new(widest,lines*size*1.2)
 end}
 local game = { ReplicatedStorage = { Shared = Shared } }
-function game:GetService(name) return ({ TextService=TextService, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end } })[name] end
+function game:GetService(name) return ({ TextService=TextService, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end, RenderStepped=signal() } })[name] end
 local task = { spawn = function(callback) callback() end, defer = function(callback) callback() end, delay = function(_,callback) callback() end }
 local function warn(...) print(...) end

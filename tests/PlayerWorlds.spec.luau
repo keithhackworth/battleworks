@@ -95,6 +95,11 @@ local function options(studio,reserved)
   teleport=function(player,info)teleported={player=player,info=info}end}
 end
 local published=Service.new(options(false,false))
+local arenaSource=published:loadArenaSource(101,"forest",2)
+check(arenaSource.id=="forest" and #arenaSource.spawns==5,"Arena reads the authoritative private revision and keeps numbered starts")
+arenaSource.name="Unsaved Arena edit"
+check(published:loadArenaSource(101,"forest",2).name~="Unsaved Arena edit","Arena receives a detached validated draft")
+check(not pcall(published.loadArenaSource,published,101,"forest",1),"Arena cannot publish a stale private revision")
 check(published:request(bob,"Load","forest").ok==false,"RPC cannot read another user's slot")
 check(not published:request(alice,"Damage",100).ok,"unknown remote actions rejected")
 local result=published:request(alice,"Play",{id="forest",revision=2})

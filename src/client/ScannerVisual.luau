@@ -6,6 +6,7 @@ function Visual.build(renderer,detail)
 	renderer.scannerSensors={}
 	local radius=if renderer.tankType=="Rattler" then 3.8 else 4.2
 	for i=1,Config.SensorCount do
+		if renderer.inspection and not renderer.components.Sensors[(i-1)*45] then continue end
 		local angle=(i-1)*math.pi*2/Config.SensorCount
 		local frame=CFrame.new(math.sin(angle)*radius,1.2,-math.cos(angle)*radius)
 		local armRadius=(radius+2.6)/2

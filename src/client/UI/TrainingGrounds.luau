@@ -1,5 +1,5 @@
 local TrainingGrounds = {}
-local admission, departure, showHome
+local admission, departure, showHome, returnRoute
 
 function TrainingGrounds.register(enter, leave)
 	admission, departure = enter, leave
@@ -18,8 +18,16 @@ function TrainingGrounds.setHomeHandler(handler)
 	showHome = handler
 end
 
+function TrainingGrounds.setReturnRoute(route)
+	returnRoute = route
+end
+
+function TrainingGrounds.returnDestination()
+	return returnRoute
+end
+
 function TrainingGrounds.openHome()
-	return showHome and showHome() == true
+	return showHome and showHome(returnRoute) == true
 end
 
 return TrainingGrounds

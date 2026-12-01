@@ -87,9 +87,9 @@ local function start()
 		app = result
 		if startAtHome then
 			local grounds = require(script.Parent.UI.TrainingGrounds)
-			grounds.setHomeHandler(function()
+			grounds.setHomeHandler(function(route)
 				if not app then return false end
-				return app.router:navigate("home")
+				return app.router:navigate(route or "home")
 			end)
 		end
 	else
@@ -98,10 +98,17 @@ local function start()
 	end
 end
 
+local gameplayChanged=playerGui:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(function()
+	if not app or app.router:current()~="world_editor" then return end
+	local active=playerGui:GetAttribute("BattleWorksGameplayActive")==true
+	setCursorActive(not active)
+end)
+
 open.Activated:Connect(start)
 if startAtHome then task.defer(start) end
 
 launcher.Destroying:Connect(function()
+	gameplayChanged:Disconnect()
 	setCursorActive(false)
 	if app then app:destroy() end
 end)

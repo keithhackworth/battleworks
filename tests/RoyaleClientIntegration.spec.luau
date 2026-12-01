@@ -20,11 +20,14 @@ end
 local courseActions={}
 remotes.ProvingGroundsAction={FireServer=function(_,...)table.insert(courseActions,{...})end}
 local network={GetAttribute=function() return nil end,WaitForChild=function(_,name) return assert(remotes[name],name) end,FindFirstChild=function(_,name)return remotes[name]end,ChildAdded=signal()}
+local access="Recruit"
 remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
  table.insert(requests,{name=action,args={id,epoch,draft}})
  if action=="SaveZone" then return {ok=true,draft=draft,paint=draft.paint} end
  if action=="AcceptAssignmentZone" then return {ok=true,assigned=true,message="Assignment confirmed."} end
- return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=true,canEditPaint=true,
+ return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=access=="Recruit",canEditPaint=access~="Borrower",owned=access~="Recruit",
+  canRename=access=="Owner",name=if access=="Owner" then "Merlin" else nil,
+  assembly=require("VehicleAssemblies").Boomer,
   draft={allocations={drivetrain=25,turret=25,weapon=25,scanners=25},tuning={weapon=.5,scanners=.5}}}}}
 end}
 local arena=Instance.new("Folder")
@@ -175,12 +178,17 @@ remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{["101"]={royale=true}}
 check(not named("ProvingGroundsHUD").Visible,"the course HUD only shows for an active run")
 UIS.WindowFocusReleased:Fire();frame(1/30)
 check(not lastInput().args[1].fire and lastInput().args[1].throttle==0,"window focus loss releases all tank intent")
+local beforeRefocus=#requests
+bindings.BattleWorksExitTank(nil,Enum.UserInputState.Cancel)
+bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
+check(#requests==beforeRefocus,"unfocused or canceled input cannot eject the player")
 UIS.WindowFocused:Fire();frame(1/30)
 check(not lastInput().args[1].fire,"focus restoration cannot revive a held trigger")
 named("ReturnToMainMenu").Activated:Fire()
 check(requests[#requests].name=="RoyaleControl" and requests[#requests].args[1]=="Exit" and requests[#requests].args[3]=="public:1" and requests[#requests].args[4]==8,"touch/mouse Exit action requests current server occupancy release")
+local beforeKeyExit=#requests
 bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
-check(requests[#requests].args[1]=="Exit","F/controller B use the same explicit exit request")
+check(#requests==beforeKeyExit+1 and requests[#requests].args[1]=="Exit" and requests[#requests].args[4]==8,"F/controller B can exit the current lease after regaining focus")
 remotes.RoyaleControl.OnClientEvent:Fire({revision=9,mode="OnFoot"})
 local total=#created
 for i=1,6 do exitAndEnter(9+i*2,8+i*2)end
@@ -334,14 +342,68 @@ remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 check(gear.Visible and UIS.MouseIconEnabled,"server zone snapshot displays the gear and releases Mouse Direct cursor")
 gear.Activated:Fire()
 local zoneGui=named("ZoneGarage")
+check(zoneGui.DisplayOrder>101,"the configuration popup draws above the BattleWorks menu")
 local zoneRequest=requests[#requests]
 check(zoneGui.Enabled and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"gear opens the existing Garage for the current lease")
+local bayFrame=named("Tank Configuration")
+local bayContent=named("ConfigurationContent")
+local bayTabs=named("ConfigurationTabs")
+local actionBar=named("ConfigurationActions")
+local baySave
+for _,widget in created do
+ if widget.Name=="SaveBus" and widget.Parent==actionBar then baySave=widget end
+end
+check(named("HardwareContents").Visible and not named("BusContents").Visible and not named("AppearanceContents").Visible,
+ "the blue bay opens on Hardware with the other tabs hidden")
+for _,size in {Vector2.new(1180,820),Vector2.new(640,310),Vector2.new(342,650)} do
+ bayFrame.AbsoluteSize=size
+ bayFrame:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ check(bayContent.Position.X.Offset>bayTabs.Size.X.Offset and size.Y+bayContent.Size.Y.Offset>100
+  and bayContent.Position.Y.Offset+bayContent.Size.Y.Offset<actionBar.Position.Y.Offset,
+  "the right content fits between the fixed tabs and action bar")
+end
+local beforeTabs=#requests
+named("ZoneDrivetrain").Activated:Fire()
+named("ZoneWeapon").Activated:Fire()
+named("TabBus").Activated:Fire()
+check(named("BusContents").Visible and not named("HardwareContents").Visible
+ and baySave.Parent==actionBar and named("CloseConfiguration").Parent==actionBar
+ and named("AcceptTankAssignment").Parent==actionBar,"tab changes keep all actions in the fixed action bar")
+for _,widget in created do
+ if widget.ClassName=="ScrollingFrame" then
+  local ancestor=widget.Parent
+  while ancestor and ancestor~=bayContent do ancestor=ancestor.Parent end
+  check(ancestor==nil,"the blue bay uses one scrolling content area")
+ end
+end
+local allocationSlider
+for _,widget in created do
+ if widget.Name=="Slider" and widget.Parent.Name=="Allocation_weapon" then allocationSlider=widget end
+end
+check(allocationSlider~=nil,"the bus panel provides a weapon allocation slider")
+local beforeSliders=#requests
+allocationSlider.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(allocationSlider.AbsoluteSize.X*.4,0,0)})
+UIS.InputEnded:Fire({UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown})
+local tuningSlider
+for _,widget in created do
+ if widget.Name=="Slider" and widget.Parent.Name=="Device_weapon" then tuningSlider=widget end
+end
+check(tuningSlider~=nil and allocationSlider.Parent.Parent.Parent.Parent.Name=="BusConfiguration"
+ and tuningSlider.Parent.Parent.Parent.Name=="DeviceConfiguration","allocation and tuning are in simultaneous separate panels")
+local tuneTouch={UserInputType=Enum.UserInputType.Touch,KeyCode=Enum.KeyCode.Unknown,Position=Vector3.new(tuningSlider.AbsoluteSize.X*.8,0,0)}
+tuningSlider.InputBegan:Fire(tuneTouch)
+UIS.InputEnded:Fire(tuneTouch)
+check(#requests==beforeSliders and beforeSliders==beforeTabs,"tab and slider changes send no server requests")
+named("TabAppearance").Activated:Fire()
+check(named("AppearanceContents").Visible and not named("BusContents").Visible,"Appearance is the only visible content tab")
 for _,widget in created do
  if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#AA5032" end
 end
-named("Pick_secondary").Activated:Fire()
+local custom=named("Custom_secondary")
+check(custom.Text=="CUSTOM" and custom.Position.Y.Offset==138,"the custom button is on the secondary swatch row")
+custom.Activated:Fire()
 local pickerPanel=named("TankColorPicker")
-check(pickerPanel.Visible,"Pick opens the visual color controls")
+check(pickerPanel.Visible,"CUSTOM opens the existing visual color controls")
 local hue,plane=named("Hue"),named("SaturationValue")
 hue.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(hue.AbsoluteSize.X/2,0,0)})
 UIS.InputEnded:Fire({UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown})
@@ -355,23 +417,50 @@ for _,widget in created do
  if widget.Name=="Done" and widget.Parent==pickerPanel then widget.Activated:Fire() end
 end
 check(not pickerPanel.Visible,"Done collapses the picker before applying the configuration")
-for _,widget in created do
- if widget.Name=="SaveBus" and widget.Parent.Parent.Name=="Tank Configuration" then widget.Activated:Fire() end
-end
+named("TabHardware").Activated:Fire()
+check(#requests==beforeTabs and named("HardwareContents").Visible,"returning to Hardware retains the pending draft")
+baySave.Activated:Fire()
 check(requests[#requests].name=="SaveZone" and requests[#requests].args[2]==30,"Apply sends the draft through the live lease route")
-local customPaint=requests[#requests].args[3].paint
+local payload=requests[#requests].args[3]
+check(payload.allocations.weapon==40 and payload.allocations.drivetrain==20 and payload.allocations.turret==20
+ and payload.allocations.scanners==20 and payload.tuning.weapon==.2 and payload.tuning.scanners==.5 and payload.kind=="Rattler"
+ and payload.weapon=="weapon.gatling","Apply includes pending hardware, allocation, and tuning from every tab")
+local customPaint=payload.paint
 check(customPaint and customPaint.primary=="AA5032" and customPaint.secondary=="008080" and customPaint.trim=="FFBD59",
  "Apply sends all three validated cosmetic colors through the bay")
+named("TabAppearance").Activated:Fire()
+for _,widget in created do
+ if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#112233" end
+end
+named("TabBus").Activated:Fire()
 local beforeConfirm=#requests
 named("AcceptTankAssignment").Activated:Fire()
 check(named("AssignmentConfirmation").Visible and named("AssignmentConfirmation").Text:find("one%-time"),"starter selection opens a permanent assignment confirmation")
 named("CancelTankAssignment").Activated:Fire()
-check(#requests==beforeConfirm and named("AcceptTankAssignment").Visible,"cancel leaves the starter entitlement untouched")
+check(#requests==beforeConfirm and named("AcceptTankAssignment").Visible and named("BusContents").Visible,
+ "cancel restores the previous tab without changing the draft or consuming the claim")
 named("AcceptTankAssignment").Activated:Fire()
 named("TankAssignmentName").Text="Merlin"
 named("ConfirmTankAssignment").Activated:Fire()
 check(requests[#requests].name=="AcceptAssignmentZone" and requests[#requests].args[3].name=="Merlin"
- and not named("AcceptTankAssignment").Visible,"confirm sends the name and hides the consumed assignment action")
+ and requests[#requests].args[3].paint.primary=="112233" and requests[#requests].args[3].kind=="Rattler"
+ and requests[#requests].args[3].allocations.weapon==40 and not named("AcceptTankAssignment").Visible,
+ "confirmation sends all pending sections and hides the consumed assignment action")
+named("CloseConfiguration").Activated:Fire()
+access="Borrower"
+gear.Activated:Fire()
+check(not named("TabAppearance").Visible and not named("ZoneDrivetrain").Visible and not named("ZoneWeapon").Visible
+ and not baySave.Visible and not named("AcceptTankAssignment").Visible,
+ "borrowers see installed hardware and bus information without edit or assignment controls")
+named("CloseConfiguration").Activated:Fire()
+access="Owner"
+gear.Activated:Fire()
+check(named("TabAppearance").Visible and named("TabBus").Visible and not named("ZoneDrivetrain").Visible
+ and baySave.Visible and not named("AcceptTankAssignment").Visible,
+ "owners can apply bus and appearance changes while equipment and assignment stay locked")
+named("TabAppearance").Activated:Fire()
+check(named("OwnedTankName").Text=="Merlin" and named("OwnedTankName").Visible,"the existing rename control is in Appearance")
+access="Recruit"
 local beforeAuto=#requests
 client.modeSwitch.Activated:Fire()
 check(#requests==beforeAuto,"Auto button is inhibited in the protected zone")
