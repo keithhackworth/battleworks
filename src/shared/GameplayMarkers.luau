@@ -10,15 +10,22 @@ end
 
 local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
 
-Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","RaceStart","RaceCheckpoint","RaceFinish","ObjectiveZone"}
+Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","RaceStart","RaceCheckpoint","RaceFinish","ObjectiveZone","ScoringZone","GroundLabel","ConfigurationZone"}
 Markers.types={
  LegacyStart={label="Numbered start",placement="legacy"},
  TeamSpawn={label="Team spawn",placement="terrain",shape="spawn",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation}},
  TeamSpawnGroup={label="Team spawn group",placement="terrain",shape="group",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation,capacity=number("Spawn capacity",2,1,64,true),spacing=number("Spacing (studs)",16,1,100)}},
  IndividualSpawn={label="Individual spawn",placement="terrain",shape="spawn",color={126,219,207},fields={group=group,modeId=mode,elevation=elevation}},
  RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
- RaceCheckpoint={label="Checkpoint",placement="terrain",shape="checkpoint",color={247,186,59},fields={group=race,modeId=mode,width=number("Checkpoint width",16,1,200),depth={label="Checkpoint depth",kind="number",default=4,min=1,max=200,optional=true},height={label="Checkpoint height",kind="number",default=12,min=1,max=200,optional=true},sequence=number("Sequence",1,1,512,true)}},
+ RaceCheckpoint={label="Checkpoint",placement="terrain",shape="checkpoint",color={247,186,59},fields={group=race,modeId=mode,checkpointGroup={label="Equivalent checkpoint group (optional)",kind="id",optional=true},width=number("Checkpoint width",16,1,200),depth={label="Checkpoint depth",kind="number",default=4,min=1,max=200,optional=true},height={label="Checkpoint height",kind="number",default=12,min=1,max=200,optional=true},sequence=number("Sequence",1,1,512,true)}},
  RaceFinish={label="Race finish",placement="terrain",shape="line",color={242,235,221},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
+ GroundLabel={label="Ground marker",placement="terrain",shape="groundLabel",color={111,116,73},fields={
+  text={label="Marker text",kind="text",default=""},labelWidth=number("Marker width",12,1,200),labelDepth=number("Marker depth",8,1,200)}},
+ ConfigurationZone={label="Training configuration zone",placement="terrain",shape="configuration",color={57,149,239},fields={
+  zoneWidth=number("Zone width",22,4,200),zoneDepth=number("Zone depth",22,4,200)}},
+ ScoringZone={label="Scoring zone",placement="terrain",shape="scoringZone",color={242,112,99},fields={
+  modeId=mode,width=number("Zone width",24,1,1000),depth=number("Zone depth",24,1,1000),height=number("Zone height",12,1,500),
+  bottomOffset=number("Bottom offset from terrain",0,-1000,1000)}},
  ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Radius",12,1,100)}},
 }
 
@@ -30,6 +37,15 @@ end
 function Markers.checkpointPose(marker,ground)
  local size=Markers.checkpointSize(marker)
  return CFrame.new(marker.position[1],ground+size.Y/2,marker.position[3])*CFrame.Angles(0,-math.rad(marker.heading),0)
+end
+
+function Markers.scoringZoneSize(marker)
+ local p=marker.properties
+ return Vector3.new(p.width,p.height,p.depth)
+end
+
+function Markers.scoringZoneCenter(marker,ground)
+ return Vector3.new(marker.position[1],ground+marker.properties.bottomOffset+marker.properties.height/2,marker.position[3])
 end
 
 function Markers.list(document)
@@ -66,6 +82,7 @@ function Markers.set(marker,key,value)
   value=assert(tonumber(value),"Invalid "..field.label)
  end
  assert((value==nil and field.optional) or (field.kind=="id" and Data.id(value))
+  or (field.kind=="text" and type(value)=="string" and #value<=120 and not value:find("%c"))
   or (field.kind=="number" and Data.finite(value) and value>=field.min and value<=field.max and (not field.integer or value%1==0)),
   "Invalid "..field.label)
  if key=="team" or key=="group" or key=="modeId" or key=="capacity" then marker[key]=value else marker.properties[key]=value end

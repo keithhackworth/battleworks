@@ -64,12 +64,15 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  result.objectives=Objectives.validate(mode.objectiveRequirements or {},(world.metadata.objectiveBindings or {})[mode.id] or {},
   Objectives.candidates(world.document,mode.id),result.issues)
  for _,goal in mode.goals or {} do
+  if goal.kind=="ZoneEntryScoring" and format.maxPlayers then
+   table.insert(result.issues,goal.name..": zone entry points require a team format")
+  end
   if goal.kind~="ReachCheckpoints" then continue end
   local params=goal.parameters or {}
   if params.points and params.points>0 and params.attribution=="Team" and format.maxPlayers then
    table.insert(result.issues,goal.name..": team-only checkpoint points require a team format")
   end
-  if params.repeatable then
+  if Objectives.checkpointRepetition(params)~="Single" then
    for _,id in goal.objectives do
     local targets=result.objectives[id]
     if targets and #targets<2 then table.insert(result.issues,goal.name..": bind at least two distinct checkpoints per repeatable route") end

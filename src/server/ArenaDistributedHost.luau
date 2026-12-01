@@ -19,9 +19,10 @@ function Coordinator:launch(config,keys,lobbyId)
  local origin={place=self.options.place,job=self.options.job,lobby=lobbyId}
  local record=self.transport:provision(config,keys,origin,self.options.timeout,self.options.reconnect)
  local coordinator=self
- local proxy={config={id=config.id},state="Waiting",travelRecord=record}
+ local matchId,modeName=config.id,config.mode.name
+ local proxy={config={id=matchId},state="Waiting",travelRecord=record}
  function proxy:view()
-  return self.result or {id=config.id,state=self.state,modeName=config.mode.name,scores={}}
+  return self.result or {id=matchId,state=self.state,modeName=modeName,scores={}}
  end
  function proxy:cancel(message)
   coordinator.transport:cancel(record.id,record.token,message)
@@ -72,8 +73,12 @@ end
 
 function Coordinator:depart(actor)
  local record=self.record
- if not record or not self.admitted[actor] or (self.match and self.match.terminal) then return false end
+ if not record or not self.admitted[actor] then return false end
  self.admitted[actor]=nil
+ if self.result or (self.match and self.match.terminal) then
+  if self.requeueTanks then self.requeueTanks[actor]=nil end
+  return true
+ end
  self.options.host:detach(actor)
  if self.match and self.match.state=="Active" then
   local ok,reason=pcall(self.match.hook,self.match,"participantConnectionChanged",record.users[tostring(actor)].participant,false)
@@ -85,11 +90,12 @@ function Coordinator:depart(actor)
  return true
 end
 
-function Coordinator:returnPlayer(actor)
+function Coordinator:returnPlayer(actor,requeue)
  local record=assert(self.record,"No return destination")
  local player=assert(self.options.player(actor),"Player unavailable")
- local ok=self.transport:travel(player,{place=record.origin.place,job=record.origin.job,fallback=true,hint={arenaReturn=record.origin.lobby}})
- if not ok then ok=self.transport:travel(player,{place=record.origin.place,hint={arenaReturn=true}}) end
+ local hint={arenaReturn=record.origin.lobby or true,arenaRequeue=requeue==true}
+ local ok=self.transport:travel(player,{place=record.origin.place,job=record.origin.job,fallback=true,hint=hint})
+ if not ok then ok=self.transport:travel(player,{place=record.origin.place,hint=hint}) end
  return ok
 end
 
@@ -97,19 +103,49 @@ function Coordinator:state(actor,verb)
  if not self.dedicated then return nil end
  local record=self.record
  assert(record and self.admitted[actor],"Waiting for Arena admission")
- assert(verb=="State" or verb=="Return","This server only hosts the assigned Arena match")
- if verb=="Return" then
+ assert(verb=="State" or verb=="Return" or verb=="QueueAgain","This server only hosts the assigned Arena match")
+ if verb=="Return" or verb=="QueueAgain" then
   assert(self.result or (self.match and self.match.terminal),"Wait for match results")
-  return {traveling=self:returnPlayer(actor)}
+  if verb=="QueueAgain" then
+   assert(record.origin.public,"Public results are unavailable")
+   local tank=self.requeueTanks and self.requeueTanks[actor]
+   if self.match then
+    for _,slot in self.match.config.participants do if slot.userId==actor then tank=slot.tankId;break end end
+   end
+   assert(tank,"Your selected tank is unavailable")
+   local token=self.transport.options.id()
+   self.transport:change("q:"..actor,180,function(_,now)
+    return {token=token,format=record.origin.format,tank=tank,expires=now+180}
+   end)
+  end
+  return {traveling=self:returnPlayer(actor,verb=="QueueAgain")}
  end
  if verb~="State" then return nil end
  local match=self.match
  return {crossServer=true,tanks={},players={},invited={},lobby={host=record.host or 0,members={},rules={},bots={},invites={},
-  remoteMatch=true,match=match and match:view() or self.result or {id=record.id,state="Waiting",scores={}}}}
+  remoteMatch=true,publicMatch=record.origin.public==true,format=record.origin.format,match=match and match:view() or self.result or {id=record.id,state="Waiting",scores={}}}}
+end
+
+function Coordinator:complete(result,reason)
+ if self.result then return end
+ local match=self.match
+ if match then
+  if not match.terminal then match:cancel(reason or "Match closed") end
+  self.requeueTanks={}
+  for _,slot in match.config.participants do
+   if slot.userId and self.admitted[slot.userId] then self.requeueTanks[slot.userId]=slot.tankId end
+  end
+  if self.options.unregister then self.options.unregister(match) end
+ end
+ self.result=result or (match and match:view()) or {
+  id=self.record.id,state="Results",results={cancelled=true,reason=reason or "Match admission closed"},
+ }
+ self.match=nil
+ table.clear(self.expired)
 end
 
 function Coordinator:tick()
- if not self.record or self.polling or self.options.clock()<self.nextPoll then return end
+ if not self.record or self.result or self.polling or self.options.clock()<self.nextPoll then return end
  self.nextPoll=self.options.clock()+2
  self.polling=true
  task.spawn(function()
@@ -124,27 +160,30 @@ function Coordinator:tick()
 end
 
 function Coordinator:poll()
+ if self.result then return end
  local seed=self.record
  local record=self.transport:read("m:"..seed.id)
  if not record or record.phase=="Closed" then
-  if self.match and not self.match.terminal then self.match:cancel("Match closed") end
-  self.result={id=seed.id,state="Results",results={cancelled=true,reason="Match admission closed"}}
+  self:complete(record and record.result,record and record.reason)
   return
  end
  self.record=record
  if record.phase=="Cancelling" then
   if self.match and not self.match.terminal then self.match:cancel(record.reason or "Match cancelled") end
-  self.transport:close(record.id,record.token,record.reason,self.match and self.match:view())
+  local closed=self.transport:close(record.id,record.token,record.reason,self.match and self.match:view())
+  if closed then self:complete(closed.result,closed.reason) end
   return
  end
  if self.match and self.match.terminal then
   local view=self.match:view()
-  self.transport:close(record.id,record.token,view.results and view.results.reason,view)
+  local closed=self.transport:close(record.id,record.token,view.results and view.results.reason,view)
+  if closed then self:complete(view,closed.reason) end
   return
  end
  if record.phase=="Waiting" and not self.match then
   if record.admissionUntil<=self.options.clock() then
-   self.transport:close(record.id,record.token,"Admission timed out")
+   local closed=self.transport:close(record.id,record.token,"Admission timed out")
+   if closed then self:complete(nil,closed.reason) end
    return
   end
   for actor,slot in record.users do

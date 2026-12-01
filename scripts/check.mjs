@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 const runtime = process.argv[2];
 const syntaxOnly=process.argv[3]==='--syntax';
-const groupIndex = syntaxOnly || process.argv[3] === undefined ? null : Number(process.argv[3]);
+const luauOnly = process.argv[3] === '--luau';
+const groupIndex = syntaxOnly || luauOnly || process.argv[3] === undefined ? null : Number(process.argv[3]);
 if (!runtime) throw new Error('Usage: node scripts/check.mjs /path/to/luau-web/src/index.js');
 const { LuauState } = await import(pathToFileURL(resolve(runtime)).href);
 const editorExports=[];
@@ -85,7 +86,10 @@ try {
         baseline = await readFile(process.env.BW_CONTACTS_BASELINE, 'utf8');
       } else {
         const original = spawnSync('git', ['show', revision + ':src/shared/VehicleContacts.luau'], { encoding: 'utf8' });
-        if (original.error || original.status !== 0) throw new Error('Cannot load pinned contact solver baseline. Set BW_CONTACTS_BASELINE to its file path.');
+        if (original.error || original.status !== 0) {
+          const detail = original.error?.message || original.stderr?.trim() || `git exited with status ${original.status}`;
+          throw new Error(`Cannot load pinned contact solver baseline. Set BW_CONTACTS_BASELINE to its file path. ${detail}`);
+        }
         baseline = original.stdout;
       }
       const { instrumentContactsBaseline } = await import('./instrument-contacts-baseline.mjs');
@@ -193,15 +197,23 @@ try {
     ['ArenaPhaseFiveB'],
     ['ArenaPhaseSixA'],
     ['ArenaTransport'],
+    ['ArenaPhaseSixB'],
   ];
   if (groupIndex === null) {
-    const worldTests = spawnSync(process.execPath, ['--test', ...(await readdir('tests')).filter(name=>name.endsWith('.test.js')).sort().map(name=>'tests/'+name)], { stdio: 'inherit' });
-    if (worldTests.error) throw worldTests.error;
-    if (worldTests.status !== 0) throw new Error('World compiler tests failed');
     state.destroy(); state = null;
+    const failures = [];
+    if (!luauOnly) {
+      const jsTests = (await readdir('tests')).filter(name => name.endsWith('.test.js')).sort();
+      const result = spawnSync(process.execPath, ['--test', ...jsTests.map(name => 'tests/' + name)], {stdio: 'inherit'});
+      if (result.status !== 0) failures.push(`JavaScript tests (${result.error?.message || result.signal || result.status})`);
+    }
     for (let i = 0; i < groups.length; i++) {
-      const child = spawnSync(process.execPath, [process.argv[1], runtime, String(i)], { stdio: 'inherit' });
-      if (child.status !== 0) throw new Error(`Test group ${groups[i].join(', ')} failed (${child.status})`);
+      const child = spawnSync(process.execPath, [process.argv[1], runtime, String(i)], {stdio: 'inherit'});
+      if (child.status !== 0) failures.push(`${groups[i].join(', ')} (${child.error?.message || child.signal || child.status})`);
+    }
+    if (failures.length) {
+      console.error('Failed regression groups:\n' + failures.map(name => '  ' + name).join('\n'));
+      process.exitCode = 1;
     }
   } else {
     const group = groups[groupIndex];

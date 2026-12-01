@@ -145,19 +145,28 @@ local function request(action,id,value)
  return {ok=true,draft=Hardware.categoryDraft(saved)}
 end
 local view=Garage.new({parent=Instance.new("Frame"),home=function()end,garageRequest=request});view:enter()
-local masters,secondary={},{}
-for _,item in created do
- if item.Name=="Slider" then
-  local name=item.Parent.Name
-  if masters[name] then secondary[name]=item else masters[name]=item end
+local function live(item)
+ while item do
+  if item.destroyed then return false end
+  item=item.Parent
+ end
+ return true
+end
+local function findChild(parentName,kind)
+ for _,item in created do
+  if item.Parent and item.Parent.Name==parentName and live(item) and kind(item) then return item end
  end
 end
-local function findChild(parent,kind)
- for _,item in created do if item.Parent==parent and kind(item) then return item end end
+local function slider(parentName)
+ return findChild(parentName,function(item)return item.Name=="Slider" end)
 end
-local scanner=masters.Allocation_scanners
-local thumb=findChild(secondary.Allocation_scanners,function(item)return item.Name=="Thumb" end)
-local scannerTip=findChild(scanner.Parent,function(item)return item.ZIndex==5 and item.Text:find("Range") end)
+local scanner=assert(slider("Allocation_scanners"))
+local tuning=assert(slider("Device_scanners"))
+local thumb
+for _,item in created do if item.Parent==tuning and item.Name=="Thumb" then thumb=item;break end end
+local scannerTip=assert(findChild("Device_scanners",function(item)
+ return item.ClassName=="TextLabel" and item.Text and item.Text:find("^Range ")
+end))
 local initial=scannerTip.Text
 local input={UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(640,0,0)}
 scanner.InputBegan:Fire(input)
@@ -168,18 +177,19 @@ for _,button in view.buttons do
  if button.Name=="SaveBus" then save=button elseif button.Name=="RetaliatorMesh" then meshButton=button end
 end
 save.Activated:Fire()
-check(saved and saved.allocations.scanners==50 and saved.tuning.scanners==.5,"Garage clamps the sum and saves the same configuration the server compiles")
-check(scannerTip.Text==string.format("Cone %.1f° | Range %.1f studs",saved.devices.sensor0.coneWidth,saved.devices.sensor0.range),"Garage tooltip equals server effective lens geometry")
+check(saved and saved.allocations.scanners==100 and near(saved.allocations.drivetrain,0) and near(saved.allocations.turret,0)
+ and near(saved.allocations.weapon,0) and saved.tuning.scanners==.5,"Garage redistributes the bus budget and saves the same configuration the server compiles")
+check(scannerTip.Text==string.format("Range %.1f studs\nAperture %.1f°",saved.devices.sensor0.range*saved.devices.sensor0.distancePercent/100,saved.devices.sensor0.coneWidth),"Garage tooltip equals server effective lens geometry")
 input.Position=Vector3.new(scanner.AbsolutePosition.X,0,0)
 scanner.InputBegan:Fire(input);UIS.InputEnded:Fire(input)
 meshButton.Activated:Fire()
-local meshSlider=masters.Allocation_retaliatorMesh
-check(meshSlider.Parent.Visible,"equipping the Mesh opens its bus allocation slider")
+local meshSlider=slider("Allocation_retaliatorMesh")
+check(meshSlider~=nil,"equipping the Mesh opens its bus allocation slider")
 input.Position=Vector3.new(meshSlider.AbsolutePosition.X+.25*meshSlider.AbsoluteSize.X,0,0)
 meshSlider.InputBegan:Fire(input);UIS.InputEnded:Fire(input)
 save.Activated:Fire()
 check(saved.allocations.retaliatorMesh==25 and Hardware.retaliatorOperational(saved),"the Garage equips and powers the actual device")
 meshButton.Activated:Fire();save.Activated:Fire()
-check(not meshSlider.Parent.Visible and saved.devices.retaliatorMesh==nil,"the Garage removes the device and frees its bus allocation")
+check(not slider("Allocation_retaliatorMesh") and saved.devices.retaliatorMesh==nil,"the Garage removes the device and frees its bus allocation")
 view:destroy();Instance.new=oldCreate
 print("Garage dynamic preview and save passed")

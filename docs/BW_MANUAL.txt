@@ -456,7 +456,7 @@ EACH DETECTION
 .relative_direction: precise chassis-relative bearing to the observed surface, not necessarily the requested angle.
 .world_direction: world compass bearing to that SAME observed surface: 0 north, 90 east, 180 south, 270 west. Use directly in to= heading commands. Both bearings are captured at acquisition, even while the chassis is turning.
 .player: unique owner.tank#id identity for tanks; null for objects/walls. Unowned tanks use a stable AI/tank ID.
-.relation: "enemy" or "teammate" for tanks; null for objects/walls.
+.relation: "enemy", "teammate", or "neutral" for tanks; null for objects/walls. Arena allies can belong to different teams.
 .point: immutable {x, y, z} in WORLD coordinates of the visible hit surface, not necessarily the target center.
 
 Object sensor flashes are yellow; enemy tanks are red, teammates cyan, and walls neutral.

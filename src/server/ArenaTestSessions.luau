@@ -1,4 +1,5 @@
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
+local Zones=require(script.Parent.ArenaScoringZones)
 local Destruction=require(script.Parent.ArenaDestruction)
 -- Local editor authorization, admission, and diagnostics are host concerns.
 -- Private/public hosts can use the same Match engine without these policies.
@@ -168,6 +169,31 @@ function Sessions:checkpoints(tank,from,to)
  for _,ids in Checkpoints.contacts(match.checkpointVolumes,from+offset,to+offset) do
   match.checkpointContact=(match.checkpointContact or 0)+1
   self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{checkpoints=ids,contact=match.checkpointContact})
+ end
+end
+
+function Sessions:scoringZones(tank,from,to,now)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.state~="Active" or not from or tank.state.health<=0 then return end
+ if not match.scoringZoneGroups then match.scoringZoneGroups=Zones.compile(match.config) end
+ if #match.scoringZoneGroups==0 then return end
+ local state=tank.arenaScoringZones
+ local reset=state and (state.run~=match.run or state.round~=match.round or state.deployment~=tank.arenaLife or (from-state.position).Magnitude>.05)
+ if not state or reset then
+  state={run=match.run,round=match.round,deployment=tank.arenaLife,groups={}}
+  tank.arenaScoringZones=state
+  if reset then from=to end
+ end
+ state.position=to
+ for _,group in match.scoringZoneGroups do
+  local progress=state.groups[group.id] or {}
+  state.groups[group.id]=progress
+  if Zones.sample(group,progress,from,to,now) then
+   match.scoringZoneContact=(match.scoringZoneContact or 0)+1
+   self:queueEvent(match.config.id,"ZoneEntered",tank.arenaParticipant,{
+    goal=group.id,contact=match.scoringZoneContact,deployment=tank.arenaLife,
+   })
+  end
  end
 end
 

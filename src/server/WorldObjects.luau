@@ -65,14 +65,16 @@ function Objects:add(model,spec)
  assert(typeof(v.fractions)=="Vector3","Missing trunk collider fractions")
  for _,n in {v.fractions.X,v.fractions.Y,v.fractions.Z} do assert(finite(n) and n>0 and n<=1,"Invalid trunk collider fraction") end
  assert(not self.records[spec.id],"Duplicate world-object ID")
- local bounds,size=Visual.measure(model)
+ local bounds,size
+ if spec.shape then bounds,size=model:GetPivot(),Vector3.new(table.unpack(spec.bounds))*spec.scale
+ else bounds,size=Visual.measure(model) end
  local width,height,depth=size.X*v.fractions.X,size.Y*v.fractions.Y,size.Z*v.fractions.Z
  assert(width>0 and height>0 and depth>0,"Trunk collider has no volume")
  local visuals={}
  for _,part in model:GetDescendants() do if part:IsA("BasePart") then visuals[part]=part.Transparency or 0 end end
  local proxies,bodies,geometries={},{},{}
  if v.fit=="faces" then
-  Visual.checkFaceProfile(size,v,spec.stretch)
+  if not spec.shape then Visual.checkFaceProfile(size,v,spec.stretch) end
   assert(v.fractions.X==1 and v.fractions.Y==1 and v.fractions.Z==1,"Face profiles require full dimensions")
   geometries=Geometry.faces(Geometry.fromBox(bounds,size),v.faces,v.bases,v.walls)
   for index,geometry in geometries do

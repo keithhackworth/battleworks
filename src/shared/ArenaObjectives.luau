@@ -1,7 +1,17 @@
 local Data=require(script.Parent.ArenaData)
 local Objectives={}
-Objectives.capabilities={Destructible="Destroy Asset",Destination="Destination zone",Checkpoint="Race checkpoint",Finish="Race finish"}
+Objectives.capabilities={Destructible="Destroy Asset",Destination="Destination zone",Checkpoint="Race checkpoint",Finish="Race finish",ScoringZone="Scoring zone"}
 Objectives.cardinalities={One="Single target",Many="Multiple targets",Ordered="Ordered targets",Route="In This Order",Group="Target group"}
+
+function Objectives.checkpointKey(id,group)
+ return if group then "group:"..group else id
+end
+
+function Objectives.checkpointRepetition(parameters)
+ if parameters.repetition then return parameters.repetition end
+ if not parameters.repeatable then return "Single" end
+ return if parameters.direction=="Both" then "Alternating" else "Restartable"
+end
 
 function Objectives.targetKind(objective)
  if objective.capability=="Destructible" and objective.cardinality=="One" then return "Many" end
@@ -68,10 +78,11 @@ function Objectives.candidates(document,mode)
  end
  for _,marker in document.gameplay and document.gameplay.markers or {} do
   if marker.modeId and marker.modeId~=mode then continue end
-  local capability=({ObjectiveZone="Destination",RaceCheckpoint="Checkpoint",RaceFinish="Finish"})[marker.kind]
+  local capability=({ObjectiveZone="Destination",RaceCheckpoint="Checkpoint",RaceFinish="Finish",ScoringZone="ScoringZone"})[marker.kind]
   if capability then
    candidates[marker.id]={id=marker.id,name=marker.name or (marker.group or "Marker").." • "..marker.id,capability=capability,
-    group=marker.group,sequence=marker.properties and marker.properties.sequence}
+    group=marker.group,sequence=marker.properties and marker.properties.sequence,
+    checkpointGroup=marker.properties and marker.properties.checkpointGroup}
   end
  end
  return candidates
@@ -88,11 +99,18 @@ function Objectives.validate(requirements,bindings,candidates,issues)
    continue
   end
   local group,previous
+  local stages={}
   for _,id in targets do
    local target=candidates[id]
    if not target or target.capability~=item.capability then
     table.insert(issues,item.name..": replace missing or incompatible target ("..id..")")
-   elseif item.cardinality=="Group" or item.cardinality=="Ordered" then
+   else
+    if item.capability=="Checkpoint" then
+     local stage=Objectives.checkpointKey(id,target.checkpointGroup)
+     if stages[stage] then table.insert(issues,item.name..": select each checkpoint group only once") end
+     stages[stage]=true
+    end
+    if item.cardinality~="Group" and item.cardinality~="Ordered" then continue end
     if not target.group or (group and target.group~=group) then
      table.insert(issues,item.name..": all targets must share a group ("..id..")")
     end

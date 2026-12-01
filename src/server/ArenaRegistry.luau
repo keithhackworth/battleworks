@@ -186,6 +186,7 @@ function Registry:normalize(input)
  Goals.normalize(mode,implementation)
  if individual then
   for _,goal in mode.goals or {} do
+   assert(goal.kind~="ZoneEntryScoring","Zone entry points require a team format: "..goal.name)
    assert(goal.scope=="Everyone" or goal.scope=="EachParticipant","A No Teams format requires individual or collective goal scopes: "..goal.name)
   end
  end

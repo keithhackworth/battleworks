@@ -1,14 +1,20 @@
 local Transport=require("ArenaTransport")
 local Coordinator=require("ArenaDistributedHost")
+local RobloxTransport=require("ArenaRobloxTransport")
 local Definitions=require("ArenaDefinitions")
 local Data=require("ArenaData")
 local now,serial,waits=10,0,0
 local values,blobs={},{}
 local directory={}
+local lostAcknowledgement
 function directory:get(key) return Data.copy(values[key]) end
 function directory:update(key,_,transform)
  local updated=transform(Data.copy(values[key]))
  if updated~=nil then values[key]=Data.copy(updated) end
+ if key==lostAcknowledgement then
+  lostAcknowledgement=nil
+  error("Lost acknowledgement after commit")
+ end
  return Data.copy(updated)
 end
 local snapshots={}
@@ -88,8 +94,9 @@ local host={
   return {cleanup=function()end}
  end,
 }
+local registered,reads=nil,0
 local destination=Coordinator.new({transport=b,host=host,job="destination",reservedId=record.reservedId,
- clock=function()return now end,player=function(user)return players[user]end,register=function()end})
+ clock=function()return now end,player=function(user)return players[user]end,register=function(match)registered=match end,unregister=function(match)assert(registered==match);registered=nil end})
 assert(destination.dedicated and not pcall(destination.state,destination,3,"State"))
 assert(destination:arrive(players[1]) and destination:arrive(players[1]),"Duplicate startup callback is idempotent")
 assert(not b:admit(1,record.reservedId,"destination"))
@@ -112,6 +119,15 @@ assert(match:emit({matchId=config.id,run=1,round=1,kind="TankDestroyed",particip
 assert(match.results.winnerTeam=="alpha" and not match.results.rewardEligible)
 destination:poll()
 assert(not blobs[config.id] and not a:assigned(1))
+assert(not registered and not destination.match,"Terminal destination drops its live match and pinned configuration")
+assert(destination:state(1,"State").lobby.match.results.winnerTeam=="alpha","Completed results are retained")
+local savedGet=directory.get
+function directory:get(key) reads+=1;return savedGet(self,key) end
+destination:tick();destination:poll()
+directory.get=savedGet
+assert(reads==0,"Closed destination does not poll the directory")
+assert(destination:depart(1) and not destination.admitted[1],"Results-screen departures release the admitted player")
+
 assert(b:acquire({"tank:1"},"winner"))
 b:release({"tank:1"},"winner")
 
@@ -142,6 +158,46 @@ config.id="admission_timeout"
 record=a:provision(config,{"tank:2"},origin,5,30)
 now+=6
 assert(not b:admit(2,record.reservedId,"late"))
-a:close(config.id,record.token,"Admission expired")
+lostAcknowledgement="m:"..config.id
+assert(a:close(config.id,record.token,"Admission expired"))
 assert(not b:assigned(2) and not blobs[config.id])
+-- Exercise the Roblox adapter's chunk lifecycle with a failure after a write
+-- has committed and a failure during deletion.
+local chunks={}
+local failingWrite,failingRemove
+local hash={}
+function hash:SetAsync(key,value)
+ chunks[key]=value
+ if key==failingWrite then error("Lost snapshot write acknowledgement") end
+end
+function hash:GetAsync(key) return chunks[key] end
+function hash:RemoveAsync(key)
+ if key==failingRemove then error("Snapshot cleanup unavailable") end
+ chunks[key]=nil
+end
+local services={
+ MemoryStoreService={GetHashMap=function() return hash end},
+ TeleportService={TeleportInitFailed=signal()},
+ HttpService={
+  JSONEncode=function(_,value)return value end,
+  JSONDecode=function(_,value)return value end,
+ },
+}
+local roblox=RobloxTransport.new({GetService=function(_,name)return services[name] end},{PlayerRemoving=signal()})
+local adapter=roblox.options.snapshots
+local payload=string.rep("x",36001)
+failingWrite="broken:2"
+assert(not pcall(adapter.put,adapter,"broken",payload) and not next(chunks),"A partial snapshot is removed")
+failingWrite="broken"
+assert(not pcall(adapter.put,adapter,"broken",payload) and not next(chunks),"A lost manifest acknowledgement is removed")
+adapter:put("valid",payload)
+assert(adapter:get("valid")==payload)
+failingRemove="valid:2"
+assert(not pcall(adapter.remove,adapter,"valid"))
+assert(chunks.valid==3 and not chunks["valid:1"] and chunks["valid:2"] and not chunks["valid:3"],
+ "Cleanup attempts every chunk and retains the manifest if a deletion fails")
+failingRemove=nil
+adapter:remove("valid")
+assert(not next(chunks),"Retry finishes snapshot cleanup")
+
 print("Arena distributed transport simulation passed")

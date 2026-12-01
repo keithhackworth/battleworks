@@ -192,12 +192,14 @@ function Transport:markDeploying(id,job,timeout)
 end
 
 function Transport:markActive(id,job)
- return self:change("m:"..id,86400,function(old)
+ local record=self:change("m:"..id,86400,function(old)
   if not old or old.job~=job or (old.phase~="Waiting" and old.phase~="Deploying") then return nil end
   for _,slot in old.users do if not slot.connected then return nil end end
   old.phase="Active"
   return old
  end)
+ if record and self.options.onActive then pcall(self.options.onActive,record) end
+ return record
 end
 
 function Transport:renew(record,job)
@@ -230,11 +232,16 @@ function Transport:cancel(id,token,message)
 end
 
 function Transport:close(id,token,message,result)
- local record=self:change("m:"..id,180,function(old,now)
+ local ok,record=pcall(self.change,self,"m:"..id,180,function(old,now)
   if not old or old.token~=token or old.phase=="Closed" then return nil end
   old.phase="Closed";old.reason=message;old.result=result;old.expires=now+180
   return old
  end)
+ if not ok then
+  local confirmed=self:read("m:"..id)
+  if not confirmed or confirmed.token~=token or confirmed.phase~="Closed" then error(record,0) end
+  record=confirmed
+ end
  if not record then return end
  self:release(record.keys,token)
  for user in record.users do
@@ -243,6 +250,7 @@ function Transport:close(id,token,message,result)
   end)
  end
  pcall(self.options.snapshots.remove,self.options.snapshots,id)
+ if self.options.onClose then pcall(self.options.onClose,record) end
  return record
 end
 

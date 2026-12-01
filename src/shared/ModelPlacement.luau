@@ -1,3 +1,4 @@
+local Shapes=require(script.Parent.WorldShapes)
 -- Native Studio-imported Model cloning only. No GLB parsing or asset downloads.
 local Paths=require(game.ReplicatedStorage.Shared.AssetPaths)
 local Visual=require(game.ReplicatedStorage.Shared.AssetGeometry)
@@ -123,6 +124,13 @@ function Placement.place(assets,spec,arena,destination,builtins)
  if spec.stretch then
   if type(spec.stretch)~="table" or #spec.stretch~=3 then return nil,"Invalid stretch factors" end
   for _,n in spec.stretch do if not finite(n) or n<.001 or n>1000 then return nil,"Invalid stretch factors" end end
+ end
+ if spec.shape then
+  local model,bounds=Shapes.model(spec.shape)
+  local pose=table.clone(spec);pose.bounds=bounds
+  Shapes.pose(model,pose)
+  model.Name=spec.id;model.Parent=destination
+  return model
  end
  local template,pathError=Paths.resolve(assets,spec.template)
  if not template and builtins then template,pathError=Paths.resolve(builtins,spec.template) end

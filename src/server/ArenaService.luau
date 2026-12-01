@@ -3,6 +3,7 @@ local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local Rules=require(Shared.ArenaRules)
+local Objectives=require(Shared.ArenaObjectives)
 local Catalog=require(script.Parent.ArenaCatalog)
 local Compatibility=require(script.Parent.ArenaCompatibility)
 
@@ -120,6 +121,19 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
    local definition=assert(publication and publication.value,"Unknown world rule mode: "..modeId)
    local implementation=assert(self.registry:get(definition.implementation,definition.implementationVersion),"Rule implementation is unavailable")
    Rules.resolve(implementation.rules,definition.rules,overrides,self.registry.resolveReference,{worldPermissions=definition.worldOverrides})
+  end
+  for modeId,bindings in metadata.objectiveBindings or {} do
+   local definition=self.catalog:getVersion("mode",modeId) or self.catalog:getDraft("mode",modeId)
+   if not definition then continue end
+   local scoring={}
+   for _,requirement in definition.value.objectiveRequirements or {} do
+    if requirement.capability=="ScoringZone" and bindings[requirement.id] then table.insert(scoring,requirement) end
+   end
+   if #scoring>0 then
+    local issues={}
+    Objectives.validate(scoring,bindings,Objectives.candidates(document,modeId),issues)
+    assert(#issues==0,table.concat(issues,"; "))
+   end
   end
   if source.identity then
    assert(document.gameplay and document.gameplay.sourceIdentity==source.identity,"The saved world was replaced")

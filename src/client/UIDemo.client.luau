@@ -104,6 +104,15 @@ end
 
 local arenaArrival=player:GetAttributeChangedSignal("ArenaMatchArrival"):Connect(openArenaArrival)
 
+local publicOffer=player:GetAttributeChangedSignal("ArenaPublicOffer"):Connect(function()
+ if not player:GetAttribute("ArenaPublicOffer") or (app and app.router:current()=="competitions") then return end
+ pcall(function()
+  game:GetService("StarterGui"):SetCore("SendNotification",{
+   Title="Battle Arena",Text="Match found. Open Battle Arena to accept.",Duration=6,
+  })
+ end)
+end)
+
 local gameplayChanged=playerGui:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(function()
 	if not app or app.router:current()~="world_editor" then return end
 	local active=playerGui:GetAttribute("BattleWorksGameplayActive")==true
@@ -116,6 +125,7 @@ if startAtHome then task.defer(function() start();openArenaArrival() end) end
 launcher.Destroying:Connect(function()
 	gameplayChanged:Disconnect()
 	arenaArrival:Disconnect()
+ publicOffer:Disconnect()
 	setCursorActive(false)
 	if app then app:destroy() end
 end)

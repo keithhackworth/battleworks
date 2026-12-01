@@ -11,6 +11,7 @@ local Sessions=require(script.Parent.ArenaTestSessions)
 local Lobby=require(script.Parent.ArenaPrivateLobby)
 local Match=require(script.Parent.ArenaMatch)
 local Coordinator=require(script.Parent.ArenaDistributedHost)
+local Public=require(script.Parent.ArenaPublicMatchmaking)
 local RobloxTransport=require(script.Parent.ArenaRobloxTransport)
 local Integration={}
 
@@ -157,6 +158,7 @@ function Integration.install(options)
     timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
     player=function(id)return options.players:GetPlayerByUserId(id)end,
     register=function(match) worlds.arenaTests.matches[match.config.id]=match end,
+    unregister=function(match) worlds.arenaTests.matches[match.config.id]=nil end,
    })
   end)
   if ok then coordinator=result;transport=result.transport
@@ -165,6 +167,10 @@ function Integration.install(options)
  worlds.arenaCoordinator=coordinator
  worlds.arenaPrivate=Lobby.new({
   transport=transport,coordinator=coordinator,job=game.JobId,place=game.PlaceId,
+  checkQueue=function(actor)
+   assert(not worlds.arenaPublic or not worlds.arenaPublic:owns(actor),"Cancel public matchmaking first")
+   assert(not transport or not transport:assigned(actor),"You already have an Arena match assignment")
+  end,
   player=function(id)return options.players:GetPlayerByUserId(id)end,
   friend=function(actor,id)
    local player=options.players:GetPlayerByUserId(actor)
@@ -174,7 +180,7 @@ function Integration.install(options)
   profileRevision=function(id)
    local session=options.sessions[id]
    local profile=session and session.appearance
-   return profile and not profile.pending and not profile.stale and profile.record.revision
+   return profile and not profile.saving and not profile.pending and not profile.stale and profile.record.revision
   end,
   present=function(id) return options.players:GetPlayerByUserId(id)~=nil and royale.members[id]~=nil end,
   name=function(id) local player=options.players:GetPlayerByUserId(id);return player and player.DisplayName or tostring(id) end,
@@ -202,6 +208,34 @@ function Integration.install(options)
   forget=function(match) worlds.arenaTests.matches[match.config.id]=nil end,
  })
  if coordinator then
+  worlds.arenaPublic=Public.new({
+   transport=transport,coordinator=coordinator,job=game.JobId,place=game.PlaceId,clock=os.time,id=setup.newId,setup=setup,
+   service=function()return assert(worlds.arenaPublicationService,"Arena publication service unavailable")() end,
+   name=worlds.arenaPrivate.options.name,present=worlds.arenaPrivate.options.present,
+   notify=function(actor,id)
+    local player=options.players:GetPlayerByUserId(actor)
+    if player then player:SetAttribute("ArenaPublicOffer",id) end
+   end,
+   revision=worlds.arenaPrivate.options.profileRevision,
+   ownsTank=function(actor,tankId)
+    local session=options.sessions[actor]
+    local profile=session and session.appearance
+    return profile and profile.record and profile.record.tanks[tankId]~=nil
+   end,
+   capacity=options.queueCapacity,voteDuration=options.voteDuration,worldCandidates=options.worldCandidates,
+   busy=function(actor)
+    return worlds.arenaPrivate.members[actor]~=nil or worlds.arenaTests:matchFor(actor)~=nil
+   end,
+   interval=options.queuePoll or 4,heartbeat=12,presence=50,
+   acceptance=options.acceptanceTimeout or 20,preparation=options.preparationTimeout or 90,
+   allocation=60,timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
+  })
+  transport.options.onActive=function(record)
+   if record.origin.public then worlds.arenaPublic.queue:close(record.id) end
+  end
+  transport.options.onClose=function(record)
+   if record.origin.public then worlds.arenaPublic.queue:close(record.id) end
+  end
   local function arriving(player)
    task.spawn(function()
     local ok,reason=pcall(function()
@@ -222,7 +256,10 @@ function Integration.install(options)
        player:SetAttribute("ArenaTravelStatus","Invitation unavailable. Ask the host for a new code.")
        player:SetAttribute("ArenaMatchArrival",true)
       end
-     elseif hint.arenaReturn or worlds.arenaPrivate.members[player.UserId] then player:SetAttribute("ArenaMatchArrival",true) end
+     elseif hint.arenaReturn or worlds.arenaPrivate.members[player.UserId] then
+      player:SetAttribute("ArenaMatchArrival",true)
+      if hint.arenaRequeue and transport:read("q:"..player.UserId) then player:SetAttribute("ArenaQueueAgain",true) end
+     end
     end)
     if not ok and player.Parent==options.players then player:SetAttribute("ArenaTravelStatus",tostring(reason)) end
    end)

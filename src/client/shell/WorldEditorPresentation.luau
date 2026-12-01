@@ -373,6 +373,49 @@ function Presentation.install(view, context, ui)
 	Skin.field(view, view.search)
 	view.recentAssets.Parent = view.left
 	view.assetSelect = button(view.left, "PlaceAsset", "Place Asset")
+ view.shapeTools=panel(view.left,"DrawShape")
+ view.shapeButtons={}
+ for index,kind in ipairs({"Rectangle","Circle","Polygon","Finish"}) do
+  local control=button(view.shapeTools,kind,kind)
+  control.Position=UDim2.new((index-1)/4,0,0,0);control.Size=UDim2.new(1/4,-2,0,24)
+  Skin.button(view,control,{size=11});view.shapeButtons[kind]=control
+ end
+ view.shapeColor=button(view.shapeTools,"ShapeColor","Shape Color")
+ view.shapeColor.Position=UDim2.fromOffset(0,26)
+ view.shapeColor.Size=UDim2.new(1,0,0,23)
+ Skin.button(view,view.shapeColor,{size=12})
+ local swatch=make("Frame",view.shapeColor,{Name="CurrentColor",BorderSizePixel=0,
+  Position=UDim2.fromOffset(6,4),Size=UDim2.fromOffset(15,15),BackgroundColor3=Color3.fromRGB(118,126,82)})
+ local colorShield=shield("ShapeColorPicker",25)
+ local pickerBody=scrolling(colorShield,"ShapeColorControls",UDim2.new(.9,0,0,214),UDim2.fromScale(.5,.5))
+ pickerBody.AnchorPoint=Vector2.new(.5,.5)
+ make("UISizeConstraint",pickerBody,{MaxSize=Vector2.new(330,214)})
+ local pickerCard=panel(pickerBody,"ShapeColorCard")
+ local pickerTitle=text(pickerCard,"Title","Shape Color",27)
+ pickerTitle.Size=UDim2.new(1,-10,0,27)
+ local cancelColor=button(pickerCard,"Cancel","Cancel")
+ cancelColor.Position=UDim2.new(1,-76,0,3)
+ cancelColor.Size=UDim2.fromOffset(72,23)
+ Skin.button(view,cancelColor,{size=12})
+ local picker=require(script.Parent.TankColorPicker).new(pickerCard,pickerBody,function(event, callback)
+  view:on(event,callback)
+ end,function() end,32,function(_,hex)
+  colorShield.Visible=false
+  if view.applyShapeColor then view.applyShapeColor(hex:sub(2)) end
+ end)
+ local function closeColor()
+  picker:close()
+  colorShield.Visible=false
+ end
+ view:on(cancelColor.Activated,closeColor)
+ function view:openShapeColor(color)
+  colorShield.Visible=true
+  picker:open("shape",color:ToHex())
+ end
+ function view:showShapeColor(color)
+  swatch.BackgroundColor3=color
+ end
+
 	view.repeatPlacement.Parent = inspector
 	local assetPreview = list(inspector)
 	assetPreview.Name = "CatalogPreview"
@@ -419,9 +462,10 @@ function Presentation.install(view, context, ui)
 	view:on(closeMenu.Activated, function() objectMenu.Visible = false end)
 	local installedModal = view.isModal
 	function view:isModal()
-		return (self.arenaDialog and self.arenaDialog.frame.Visible) or leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
+		return colorShield.Visible or (self.arenaDialog and self.arenaDialog.frame.Visible) or leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
 	end
 	function view:dismissPresentation()
+		if colorShield.Visible then closeColor();return true end
 		if self.arenaDialog and self.arenaDialog.frame.Visible then self.arenaDialog:hide();return true end
 		if self.library and self.library.picker.Visible then self.library:hide();return true end
 		if leaveShield.Visible then exitAction = nil; leaveShield.Visible = false; return true end
@@ -431,6 +475,7 @@ function Presentation.install(view, context, ui)
 		return false
 	end
 	function view:resetPresentation()
+		closeColor()
 		self.previewedAsset = nil
 		clearPreview()
 		exitAction = nil
@@ -649,6 +694,7 @@ function Presentation.install(view, context, ui)
 		materialBar.Visible = current == "Terrain"
 		local browsing = toolMode == "Assets"
 		self.palette.Visible = browsing
+		self.shapeTools.Visible = browsing
 		self.recentAssets.Visible = browsing
 		self.assetSelect.Visible = browsing
 		self.repeatPlacement.Visible = browsing
@@ -852,7 +898,8 @@ function Presentation.install(view, context, ui)
 		self.hint.TextSize = if separateWells then 11 else 10
 		area(catalogHeader, 3, contextualTop, left - 6, 18)
 		area(self.recentAssets, 3, contextualTop + 21, left - 6, 24)
-		area(self.palette, 0, contextualTop + 47, left, available - contextualTop - 76)
+		area(self.shapeTools, 3, contextualTop + 47, left - 6, 50)
+		area(self.palette, 0, contextualTop + 99, left, math.max(0,available - contextualTop - 128))
 		area(self.assetSelect, 3, available - 28, left - 6, 25)
 		self.import.Position = UDim2.new(0.50, 3, 0, 86)
 		self.import.Size = UDim2.new(0.5, -19, 0, 30)

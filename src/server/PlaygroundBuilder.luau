@@ -1,6 +1,36 @@
 local Terrain=require(game.ReplicatedStorage.Shared.PlaygroundTerrain)
 local Materials=require(game.ReplicatedStorage.Shared.TerrainMaterials)
 local Builder={}
+function Builder.authoredMarkers(arena,configurationZones,groundLabels,author)
+ local old=arena:FindFirstChild("AuthoredGroundMarkers")
+ if old then old:Destroy() end
+ if not configurationZones and not groundLabels then return end
+ local folder=Instance.new("Folder");folder.Name="AuthoredGroundMarkers";folder.Parent=arena
+ local function pad(x,y,z,width,depth,yaw,color,caption)
+  local part=Instance.new("Part");part.Name="AuthoredGroundMarker";part.Size=Vector3.new(width,.08,depth)
+  part.CFrame=CFrame.new(x,y+.09,z)*CFrame.Angles(0,yaw,0);part.Color=color
+  part.Anchored=true;part.CanCollide=false;part.CanQuery=false;part.CanTouch=false;part.Parent=folder
+  if caption=="" then return end
+  local gui=Instance.new("SurfaceGui");gui.Face=Enum.NormalId.Top;gui.Parent=part
+  local label=Instance.new("TextLabel");label.Size=UDim2.fromScale(1,1);label.BackgroundTransparency=1
+  label.TextColor3=Color3.new(1,1,1);label.TextScaled=true;label.Font=Enum.Font.GothamBold
+  label.Text=caption;label.Parent=gui
+ end
+ for _,zone in configurationZones or {} do
+  pad(zone.x,zone.y,zone.z,zone.halfX*2,zone.halfZ*2,zone.yaw,Color3.fromRGB(24,57,97),"CONFIGURATION ZONE")
+ end
+ for _,marker in groundLabels or {} do
+  local caption=""
+  if marker.text~="" and author then
+   local ok,filtered=pcall(function()
+    return game:GetService("TextService"):FilterStringAsync(marker.text,author,Enum.TextFilterContext.PublicChat):GetNonChatStringForBroadcastAsync()
+   end)
+   if ok then caption=filtered end
+  end
+  pad(marker.x,marker.y,marker.z,marker.width,marker.depth,marker.yaw,Color3.fromRGB(91,91,61),caption)
+ end
+end
+
 function Builder.build(arena,data,floor)
  local scale=data.geometryScale or 1
  floor.CanCollide=false;floor.CanQuery=false;floor.Transparency=1

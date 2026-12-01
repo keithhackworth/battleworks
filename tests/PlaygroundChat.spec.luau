@@ -69,8 +69,11 @@ input:setTextEntryFocus("OtherModal",false)
 check(not input.textEntryActive and defaultControls.controlsEnabled,"only the last modal release restores movement")
 nativeFocus(true)
 chat:setExpanded(false)
-check(bar.IsFocused and not input.textEntryActive and defaultControls.controlsEnabled and chat.box.releasedFocus,
- "collapsing chat releases the text box and input lease even before native blur arrives")
+-- Roblox forbids ReleaseFocus on its registered TextBox. Its native blur can
+-- lag behind the wrapper hiding the input bar and releasing gameplay input.
+check(bar.IsFocused and not bar.Enabled and not chat.box.TextEditable and not chat.box.releasedFocus
+ and not input.textEntryActive and defaultControls.controlsEnabled,
+ "collapsing chat hides native input and releases the gameplay lease before Roblox blurs the text box")
 nativeFocus(false)
 -- Send only through the native bar. Delivery updates contain no readable text.
 local function message(id,status,who,channel)

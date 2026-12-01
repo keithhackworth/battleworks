@@ -9,7 +9,7 @@ end
 function Definitions.new()
  local registry=Registry.new()
  registry:register("team_deathmatch",1,{
-  goalHandlers={"DestructionPoints","DestroyEnemyTanks","ReachCheckpoints","ReachScore","DestroyTargets"},defaultDestructionScoring=true,hostileTeamsOnly=true,
+  goalHandlers={"DestructionPoints","DestroyEnemyTanks","ReachCheckpoints","ReachScore","DestroyTargets","ZoneEntryScoring"},defaultDestructionScoring=true,hostileTeamsOnly=true,
   formatLimits={perTeam=6,total=12},
   formats={one_vs_one={teams={alpha=1,bravo=1}},two_vs_two={teams={alpha=2,bravo=2}},three_vs_three={teams={alpha=3,bravo=3}}},
   requirements={markers={{kind="TeamSpawn",perTeam="teamCapacity",includeGroups=true}}},

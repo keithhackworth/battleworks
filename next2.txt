@@ -1,0 +1,6 @@
+I need a way to go back on the close lobby/"invitation code" page, so I can change modes.
+I have no way to get a code for others to join me on a private match I created.
+
+
+
+

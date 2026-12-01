@@ -24,12 +24,13 @@ test('real catalog covers every imported model, preserves builtins and reports u
  const imported=items.filter(i=>i.packaged&&!i.model.startsWith('Builtin/'));
  assert.ok(imported.length>=60);
  assert.ok(imported.every(i=>i.collider.fit==='faces'||i.collider.fit==='mesh'));
- for(const item of items.filter(i=>i.model.startsWith('Builtin/')))assert.equal(item.collider.fit,undefined);
+ for(const item of items.filter(i=>i.model.startsWith('Builtin/')))assert.equal(item.collider?.fit,undefined);
  assert.equal(items.find(i=>i.model==='tree-large').id,'asset.tree_large');
  const report=JSON.parse(await fs.readFile(path.join(root,'assets/collision-report.json'),'utf8'));
- assert.equal(report.assets.find(i=>i.asset==='Forest/character-archer').fit,'mesh');assert.match(report.assets.find(i=>i.asset==='Forest/character-archer').reason,/static uncompressed/);
+ assert.equal(report.assets.find(i=>i.asset==='Forest/character-archer').fit,'mesh');assert.match(report.assets.find(i=>i.asset==='Forest/character-archer').reason,/only static geometry/);
  assert.equal(items.find(i=>i.model==='Surburban/building-type-t').collider.fit,'faces');
- assert.ok(items.find(i=>i.model==='Forest/bridge').collider.bases.some(y=>y>-.4),'bridge deck is not extruded to ground');
+ assert.ok(!items.some(i=>i.model==='Forest/bridge'),'the deleted bridge stays out of the catalog');
+ assert.ok(items.find(i=>i.model==='Forest/rope_bridge').collider.bases.some(y=>y>-.4),'rope bridge deck is not extruded to ground');
  assert.notDeepEqual(items.find(i=>i.model==='Forest/fence').collider.faces,items.find(i=>i.model==='Surburban/fence').collider.faces,'matching is hierarchical, never ambiguous basename guessing');
  assert.equal(report.assets.find(i=>i.asset==='rope-fence').packaged,false,'old missing rope-fence stays explicitly unavailable');
  assert.equal(report.summary.unavailable,report.assets.filter(i=>!i.packaged&&!i.delivery).length);

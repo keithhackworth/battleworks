@@ -5,7 +5,13 @@ local function signal()
 	return {
 		Connect = function(_, callback)
 			local item = { callback = callback, connected = true }; table.insert(listeners, item)
-			return { Disconnect = function() item.connected = false end }
+			return { Disconnect = function()
+    if not item.connected then return end
+    item.connected = false
+    local index = table.find(listeners,item)
+    if index then table.remove(listeners,index) end
+    item.callback = nil
+   end }
 		end,
 		Fire = function(_, ...)
 			for _, item in table.clone(listeners) do if item.connected then item.callback(...) end end

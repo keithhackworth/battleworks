@@ -122,7 +122,7 @@ do
  game.GetService=function(self,name)
   if name=="Players" then return players end
   if name=="ReplicatedStorage" then return game.ReplicatedStorage end
-  if name=="RunService" then return {Heartbeat=heartbeat,IsStudio=function() return true end} end
+  if name=="RunService" then return {Heartbeat=heartbeat,IsStudio=function() return true end,RenderStepped=signal()} end
   if name=="TweenService" then return tweenService end
   if name=="Debris" then return debris end
   return saveService(self,name)

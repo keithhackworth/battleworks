@@ -255,9 +255,9 @@ do
   parameters={direction="Both",points=1,attribution="IndividualAndTeam",repeatable=true,completeGoal=false},
   objectives={"north","south"},endsMatch=false}}
  mode=registry:normalize(mode)
- local function race(definition)
-  local match=Match.new({id="bridge_race",classification="EditorTest",world={version="v1",document={}},
-   teams={alpha=1,bravo=1},mode=definition,rules=mode.rules,objectives={north={"a","b","c"},south={"d","e","f"}},
+ local function race(definition,document,bindings)
+  local match=Match.new({id="bridge_race",classification="EditorTest",world={version="v1",document=document or {}},
+   teams={alpha=1,bravo=1},mode=definition,rules=mode.rules,objectives=bindings or {north={"a","b","c"},south={"d","e","f"}},
    participants={{id="pilot",team="alpha",kind="Stationary",tank={}},{id="other",team="bravo",kind="Stationary",tank={}}}},
    runtime,{cleanup=function()end})
   assert(match:start() and match:step(3))
@@ -265,10 +265,13 @@ do
  end
  local match=race(mode)
  local contact=0
- local function enter(participant,...)
+ local function contactEvent(participant,...)
   contact+=1
-  local envelope={matchId=match.config.id,run=match.run,round=match.round,kind="CheckpointCrossed",participant=participant,
+  return{matchId=match.config.id,run=match.run,round=match.round,kind="CheckpointCrossed",participant=participant,
    details={checkpoints={...},contact=contact}}
+ end
+ local function enter(participant,...)
+  local envelope=contactEvent(participant,...)
   match:emit(envelope)
   return envelope
  end
@@ -307,6 +310,7 @@ do
 
  local reverse=Data.copy(mode)
  reverse.goals[1].parameters.direction="Reverse"
+ reverse.goals[1].parameters.repetition="Restartable"
  reverse.goals[1].parameters.attribution="Team"
  match=race(reverse);contact=0
  enter("pilot","a");enter("pilot","b");enter("pilot","c")
@@ -315,11 +319,180 @@ do
  assert(match.scores.alpha==1 and match.individualScores.pilot==0)
  local individual=Data.copy(mode)
  individual.goals[1].parameters.attribution="Individual"
- individual.goals[1].parameters.repeatable=false
+ individual.goals[1].parameters.repetition="Single"
  individual.goals[1].parameters.completeGoal=true
  match=race(individual);contact=0
  enter("pilot","a");enter("pilot","b");enter("pilot","c")
  assert(match.scores.alpha==0 and match.individualScores.pilot==1)
  assert(match:view().goals[1].status=="Complete","Points and goal completion can be configured independently")
+ local combined=Data.copy(mode)
+ combined.goals[2]={id="threshold",kind="ReachScore",name="Team target",description="",scope="EachTeam",
+  parameters={target=1},endsMatch=true}
+ match=race(combined);contact=0
+ enter("pilot","a");enter("pilot","b")
+ enter("other","d");enter("other","e")
+ assert(match:emitBatch({contactEvent("pilot","c"),contactEvent("other","f")}))
+ assert(match.results.draw and match.scores.alpha==1 and match.scores.bravo==1,
+  "Simultaneous completions reach the team threshold together")
+ match=race(mode);contact=0
+ enter("pilot","a");enter("pilot","b")
+ destroy(match,"pilot","other","Weapon")
+ enter("pilot","c")
+ assert(match.scores.alpha==0,"Destruction clears incomplete progress")
+ assert(match:cancel("Test restart") and match:restart() and match:step(3))
+ enter("pilot","c")
+ assert(match.scores.alpha==0,"Restart cannot inherit an incomplete route")
+ local alternating=Data.copy(mode)
+ alternating.goals[1].parameters.repetition="Alternating"
+ match=race(alternating,nil,{north={"a","b"}})
+ enter("pilot","a");enter("pilot","a")
+ assert(match.scores.alpha==0,"Reentering the starting checkpoint leaves progress unchanged")
+ enter("pilot","b");enter("pilot","b")
+ assert(match.scores.alpha==1,"The first opposite checkpoint awards exactly one point")
+ enter("pilot","a");enter("pilot","b")
+ assert(match.scores.alpha==3,"Alternating traversal carries the endpoint forward as the next start")
+ match:emit({matchId=match.config.id,run=match.run,round=match.round,kind="TankRespawned",participant="pilot"})
+ enter("pilot","a");enter("pilot","a")
+ assert(match.scores.alpha==3,"After respawn, the first valid endpoint establishes a new start")
+
+ local circular=Data.copy(mode)
+ circular.goals[1].parameters.repetition="Circular"
+ circular.goals[1].parameters.direction="Forward"
+ match=race(circular,nil,{north={"a","b","c"}})
+ enter("pilot","a");enter("pilot","b");enter("pilot","b");enter("pilot","c")
+ assert(match.scores.alpha==0,"A circuit requires returning to its start")
+ enter("pilot","a");enter("pilot","a");enter("pilot","b");enter("pilot","c");enter("pilot","a")
+ assert(match.scores.alpha==2,"Completing a circuit rearms the next lap at the start")
+ local restartable=Data.copy(circular)
+ restartable.goals[1].parameters.repetition="Restartable"
+ match=race(restartable,nil,{north={"a","b","c"}})
+ enter("pilot","a");enter("pilot","b");enter("pilot","c")
+ assert(match.scores.alpha==1)
+ enter("pilot","b");enter("pilot","a")
+ assert(match.scores.alpha==1,"The trip back to the start does not score")
+ enter("pilot","b");enter("pilot","c")
+ assert(match.scores.alpha==2)
+
+ local Markers=require("GameplayMarkers")
+ local Objectives=require("ArenaObjectives")
+ local a=Markers.new("RaceCheckpoint","a",0,-20)
+ local alias=Markers.new("RaceCheckpoint","alternateA",20,-20)
+ local b=Markers.new("RaceCheckpoint","b",20,20)
+ Markers.set(a,"checkpointGroup","west")
+ Markers.set(alias,"checkpointGroup","west")
+ local world={settings={width=100,depth=100},objects={},gameplay={markers={a,alias,b}}}
+ local issues={}
+ Objectives.validate({alternating.objectiveRequirements[1]},{north={"a","alternateA"}},Objectives.candidates(world),issues)
+ assert(#issues==1,"Two equivalent volumes cannot be separate route stages")
+ match=race(alternating,world,{north={"a","b"}})
+ local compiled=Checkpoints.compile(match.config)
+ assert(#compiled==3,"Binding one volume enables all equivalent volumes")
+ local staged=Checkpoints.contacts(compiled,Vector3.new(20,2,-28),Vector3.new(20,2,-13))
+ assert(#staged==1 and staged[1][1]=="group:west")
+ enter("pilot",table.unpack(staged[1]));enter("pilot","group:west");enter("pilot","b")
+ assert(match.scores.alpha==1,"Equivalent checkpoint triggers count as one stage")
+
+end
+do
+ local Sessions=require("ArenaTestSessions")
+ local Markers=require("GameplayMarkers")
+ local Objectives=require("ArenaObjectives")
+ local zone=Markers.new("ScoringZone","ravine",0,0)
+ local overlap=Markers.new("ScoringZone","overlap",4,0)
+ for _,marker in {zone,overlap} do
+  marker.properties.width=10
+  marker.properties.bottomOffset=-12
+ end
+ local world={settings={width=100,depth=100},objects={},gameplay={markers={zone,overlap}}}
+ Markers.validate(world,{})
+ local source=Data.copy(builtin.mode)
+ source.objectiveRequirements={{id="ravines",name="Ravines",capability="ScoringZone",cardinality="Many"}}
+ local goal={id="falls",kind="ZoneEntryScoring",name="Ravine falls",description="",scope="Everyone",
+  objectives={"ravines"},endsMatch=false}
+ source.goals={goal}
+ local function fixture(policy,recipient,entering)
+  goal.parameters={points=3,repeatPolicy=policy,recipient=recipient,enteringTeam=entering,outsideTime=.5}
+  local mode=registry:normalize(source)
+  local issues={}
+  local bindings=Objectives.validate(mode.objectiveRequirements,{ravines={"ravine","overlap"}},Objectives.candidates(world),issues)
+  assert(#issues==0 and #bindings.ravines==2)
+  local match=Match.new({id="falls_match",classification="EditorTest",world={version="v1",document=world},
+   mode=mode,rules=mode.rules,objectives=bindings,teams={alpha=2,bravo=1},teamOrder={"alpha","bravo"},
+   participants={{id="first",team="alpha",kind="Stationary",tank={}},
+    {id="second",team="alpha",kind="Stationary",tank={}},{id="defender",team="bravo",kind="Stationary",tank={}}}},
+   runtime,{cleanup=function()end})
+  assert(match:start() and match:step(3))
+  local sessions=Sessions.new({})
+  sessions.matches[match.config.id]=match
+  local function tank(id,life)
+   return {arenaMatchId=match.config.id,arenaParticipant=id,arenaLife=life or 1,state={health=100}}
+  end
+  return match,sessions,tank
+ end
+ local above=Vector3.new(0,6,0)
+ local deep=Vector3.new(0,-6,0)
+ local overlapDeep=Vector3.new(4,-6,0)
+ local edge=Vector3.new(-5.1,-6,0)
+ local outside=Vector3.new(-10,-6,0)
+ local match,sessions,tank=fixture("Rearm","OpposingTeam","TeamA")
+ local first,second,defender=tank("first"),tank("second"),tank("defender")
+ sessions:scoringZones(first,above,deep,1)
+ sessions:scoringZones(second,outside,overlapDeep,1)
+ sessions:scoringZones(defender,above,deep,1)
+ assert(#sessions.pendingEvents==3,"authoritative swept entry generates one event per entrant even with overlapping zones")
+ local duplicate=sessions.pendingEvents[1]
+ table.insert(sessions.pendingEvents,duplicate)
+ sessions:step(0)
+ assert(match.scores.bravo==6 and match.scores.alpha==0,"simultaneous entries award the opposing team once each and ignore the ineligible team")
+ sessions:scoringZones(first,deep,overlapDeep,2)
+ sessions:scoringZones(first,overlapDeep,deep,2.1)
+ sessions:scoringZones(first,deep,edge,3)
+ sessions:scoringZones(first,edge,deep,4)
+ sessions:scoringZones(first,deep,outside,5)
+ sessions:scoringZones(first,outside,deep,5.2)
+ sessions:step(0)
+ assert(match.scores.bravo==6,"remaining inside, crossing overlap, jitter and an early re-entry all fail to rearm")
+ sessions:scoringZones(first,deep,outside,6)
+ sessions:scoringZones(first,outside,deep,7)
+ sessions:step(0)
+ assert(match.scores.bravo==9,"exiting both the zone and margin long enough rearms")
+ local respawned=tank("first",2)
+ sessions:scoringZones(respawned,deep,deep,8)
+ sessions:step(0)
+ assert(match.scores.bravo==9,"spawning inside or staying inside awards nothing")
+ sessions:scoringZones(respawned,above,deep,9)
+ sessions:step(0)
+ assert(match.scores.bravo==9,"discontinuous positions cannot score")
+ for _,policy in {"OnceMatch","OnceDeployment"} do
+  local result,host,make=fixture(policy,"TeamB","AnyTeam")
+  local vehicle=make("first")
+  host:scoringZones(vehicle,above,deep,1)
+  host:scoringZones(vehicle,deep,outside,2)
+  host:scoringZones(vehicle,outside,deep,3)
+  host:step(0)
+  assert(result.scores.bravo==3,"only one entry on the first deployment")
+  host:scoringZones(make("first",2),above,deep,4)
+  host:step(0)
+  assert(result.scores.bravo==(if policy=="OnceDeployment" then 6 else 3),"deployment policy survives respawns correctly")
+  assert(result:cancel("Test restart") and result:restart() and result:step(3))
+  host:scoringZones(make("first"),above,deep,5)
+  host:step(0)
+  assert(result.scores.bravo==3,"restart discards zone scoring history")
+ end
+ local entering,host,make=fixture("OnceMatch","EnteringTeam","AnyTeam")
+ host:scoringZones(make("first"),outside,Vector3.new(20,-6,0),1)
+ host:step(0)
+ assert(entering.scores.alpha==3,"fast traversal entirely across a zone credits the entering team")
+ host:scoringZones(make("second"),Vector3.new(-10,6,0),Vector3.new(20,6,0),2)
+ host:step(0)
+ assert(entering.scores.alpha==3,"crossing above the ravine does not enter the volume")
+ destroy(entering,"first",nil,"Environment",1)
+ assert(entering.scores.alpha==3 and entering.scores.bravo==0,"zone scoring can count the fall without awarding destruction points")
+
+ local issues={}
+ Objectives.validate(source.objectiveRequirements,{ravines={"deleted"}},Objectives.candidates(world),issues)
+ assert(#issues>0,"stale scoring-zone bindings fail compatibility")
+ source.goals[1].objectives={"undeclared"}
+ assert(not pcall(registry.normalize,registry,source),"game mode cannot publish an undeclared goal reference")
 end
 print("Arena Team Deathmatch rules, combat attribution, protection, respawn, completion and isolation passed")

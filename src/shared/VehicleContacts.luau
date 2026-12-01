@@ -484,8 +484,8 @@ function C.obstacles(environment,mapSize,radius)
  for _,r in environment and environment.playground and environment.playground.staticBoxes or{}do
   table.insert(out,C.box(r.id,Vector3.new(r.x,r.y,r.z),r.sx/2,r.sz/2,-r.sy/2,r.sy/2))
  end
- for _,r in environment and environment.playground and environment.playground.configurationZones or{}do
-  local zone=C.box(r.id,Vector3.new(r.x,r.y,r.z),r.halfX,r.halfZ,-math.huge,math.huge)
+ for _,r in environment and (environment.configurationZones or (environment.playground and environment.playground.configurationZones)) or{}do
+  local zone=C.box(r.id,Vector3.new(r.x,r.y,r.z),r.halfX,r.halfZ,if r.yaw then -6 else -math.huge,if r.yaw then 6 else math.huge,r.yaw)
   zone.configurationOnly=true
   table.insert(out,zone)
  end

@@ -1256,6 +1256,35 @@ do
  check(controller.scene.spawnModels[id]~=nil,"showing markers restores the saved placement")
 end
 
+(function()
+ local view=controller.view
+ controller:setMode("Assets")
+ check(view.shapeTools.Visible,"shape controls are visible in Assets")
+ view.shapeButtons.Rectangle.Activated:Fire()
+ view.shapeColor.Activated:Fire()
+ check(view:isModal(),"shape color picker blocks viewport tools")
+ local hexField,done
+ for _,instance in view.frame:GetDescendants() do
+  if instance.Name=="ShapeColorPreview" then hexField=instance end
+  if instance.Name=="Done" and instance.Parent.Name=="ShapePickerControls" then done=instance end
+ end
+ hexField.Text="#11E795"
+ done.Activated:Fire()
+ check(not view:isModal(),"confirming the shape color closes the picker")
+ controller:place(Vector3.new(20,12,20))
+ controller:place(Vector3.new(50,12,50))
+ local entry=controller:selected()
+ check(entry and entry.shape and entry.shape.color[2]==231 and entry.position[2]==12,"drawn rectangle uses the selected arbitrary color and first point elevation")
+ local shapeId=entry.id
+ view.shapeColor.Activated:Fire()
+ hexField.Text="#113399"
+ done.Activated:Fire()
+ check(controller.state:find(shapeId).shape.color[2]==51,"picker recolors the selected drawn asset")
+ controller:history(false)
+ check(controller.state:find(shapeId).shape.color[2]==231,"shape recoloring is undoable")
+ controller:setMode("Select")
+ check(not view.shapeTools.Visible,"shape controls are hidden outside Assets")
+end)()
 controller:destroy()
 check(cameraBindings.BattleWorksEditorCamera==nil,"destroy removes camera binding")
 do
@@ -1331,5 +1360,38 @@ do
  check(not games.Visible,"a revoked UserId loses the Games menu when the editor reopens")
  editor:destroy()
 end
+(function()
+ local Shapes=require("WorldShapes")
+ local Markers=require("GameplayMarkers")
+ local Adapter=require("PlayerWorldDocument")
+ local Terrain=require("PlaygroundTerrain")
+ local state=State.new(Document.fresh())
+ local rgb={17,231,149}
+ local outline={{-20,-20},{20,-20},{20,-5},{-5,-5},{-5,20},{-20,20}}
+ local shape,x,z=Shapes.draft("Polygon",outline,rgb,.25)
+ local bounds,faces=Shapes.compile(shape)
+ check(#faces==4 and bounds[1]==40 and bounds[2]==.25 and bounds[3]==40,"concave authored shape compiles to fitted triangles")
+ local crossing=Shapes.draft("Polygon",{{-20,-20},{20,20},{-20,20},{20,-20}},rgb,.25)
+ check(not pcall(Shapes.compile,crossing),"crossed polygon outline rejected")
+ local id=state:add(Shapes.item,{x,8,z},bounds,1)
+ local entry=state:find(id)
+ entry.shape=shape;entry.position={x,8,z};entry.rotation={0,33,0}
+ local label=state:find(state:addMarker("GroundLabel",Vector3.new(80,0,0)))
+ Markers.set(label,"text","Vehicle inspection")
+ local zone=state:find(state:addMarker("ConfigurationZone",Vector3.new(-80,0,0)))
+ Markers.set(zone,"zoneWidth",40);Markers.set(zone,"zoneDepth",12);zone.heading=90
+ local input=Document.export(state.document,Document.catalog({}))
+ local saved,specs,settings=Adapter.validate(input,{},nil)
+ check(saved.objects[1].shape.color[2]==231 and specs[1].interaction.solid and #specs[1].interaction.faces==4,
+  "world load preserves exact arbitrary RGB, rotation and the solid face profile")
+ check(specs[1].rotation.Y==33 and settings.groundLabels[1].text=="Vehicle inspection","world load preserves shape heading and authored ground label")
+ local pad=settings.configurationZones[1]
+ check(Terrain.configurationZone(settings,Vector3.new(pad.x,pad.y,15))==pad
+  and not Terrain.configurationZone(settings,Vector3.new(pad.x+15,pad.y,0))
+  and not Terrain.configurationZone(settings,Vector3.new(pad.x,pad.y+20,0)),"garage zone honors authored yaw and vertical separation")
+ input.objects[1].solid=false
+ local _,ghost=Adapter.validate(input,{},nil)
+ check(not ghost[1].interaction.solid,"shape can be saved without tank collision")
+end)()
 Instance.new=baseFactory;game.GetService=oldService
 print(string.format("In-game editor production catalog/scene/controller passed: %d assertions",count))

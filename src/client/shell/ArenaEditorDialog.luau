@@ -221,7 +221,11 @@ function Dialog:showWorld(info,keepScroll)
    for _,objective in entry.objectives do
     local chosen=bindings[objective.id] or {}
     local names={}
-    for _,id in chosen do table.insert(names,(entry.targets[id] and entry.targets[id].name) or "Missing target ("..id..")") end
+    for _,id in chosen do
+     local target=entry.targets[id]
+     local name=target and (if objective.cardinality=="Route" then target.checkpointGroup or target.name else target.name)
+     table.insert(names,name or "Missing target ("..id..")")
+    end
     self:label(objective.name.." / "..Objectives.capabilities[objective.capability].." / "..Objectives.targetLabel(objective))
     self:label(#names>0 and table.concat(names,if objective.cardinality=="Ordered" or objective.cardinality=="Route" then " → " else ", ") or "Unbound")
     self:action("Choose targets for "..objective.name,function() self:objectiveTargets(entry,objective,chosen,function(targets)
@@ -264,13 +268,16 @@ end
 function Dialog:objectiveTargets(entry,objective,original,confirm,back)
  local targets=Data.copy(original)
  local kind=Objectives.targetKind(objective)
+ local function targetName(target)
+  return if kind=="Route" and target.checkpointGroup then target.checkpointGroup else target.name
+ end
  local query=""
  local function render()
   self:clear(true)
   self:label(objective.name.." / "..Objectives.targetLabel(objective))
   if kind=="Route" then
    local route={}
-   for _,id in targets do table.insert(route,entry.targets[id] and entry.targets[id].name or "Missing checkpoint") end
+   for _,id in targets do table.insert(route,entry.targets[id] and targetName(entry.targets[id]) or "Missing checkpoint") end
    self:label(if #route==0 then "Select named checkpoints in the order players must reach them." else table.concat(route," → "))
    if #route>0 then self:action("Clear checkpoint order",function() table.clear(targets);render() end) end
   end
@@ -290,10 +297,22 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
    if left.name==right.name then return a<b end
    return left.name<right.name
   end)
+  local represented={}
+  if kind=="Route" then
+   for _,id in targets do
+    local target=entry.targets[id]
+    if target and target.checkpointGroup then represented[target.checkpointGroup]=id end
+   end
+  end
   for _,id in ids do
    local target=entry.targets[id]
    if target.capability~=objective.capability then continue end
-   local title=if target.sequence and kind~="Route" then tostring(target.sequence)..". "..target.name else target.name
+   local group=if kind=="Route" then target.checkpointGroup else nil
+   if group then
+    if represented[group] and represented[group]~=id then continue end
+    represented[group]=id
+   end
+   local title=if target.sequence and kind~="Route" then tostring(target.sequence)..". "..target.name else targetName(target)
    local control=self:action((if table.find(targets,id) then "Selected  •  " else "")..title,function()
     local index=table.find(targets,id)
     if index then table.remove(targets,index)
@@ -310,7 +329,7 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
    end)
    Skin.button(style,control,{size=13})
    Skin.select(control,table.find(targets,id)~=nil)
-   rows[control]=target.name
+   rows[control]=title.." "..target.name
   end
   if not next(rows) then self:label("No compatible targets. Name the assets in the inspector and enable Destructible for destroy targets.") end
   if kind=="Group" then

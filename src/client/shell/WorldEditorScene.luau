@@ -1,3 +1,4 @@
+local Shapes=require(game.ReplicatedStorage.Shared.WorldShapes)
 local Shared=game.ReplicatedStorage.Shared
 local Placement=require(Shared.ModelPlacement)
 local Paths=require(Shared.AssetPaths)
@@ -37,21 +38,53 @@ local function markerModel(parent,marker,height,editable)
  local props=marker.properties
  local size=if definition.shape=="line" then Vector3.new(props.width,.2,2)
   elseif definition.shape=="group" then Vector3.new((marker.capacity-1)*props.spacing+8,.2,8)
-  elseif definition.shape=="zone" then Vector3.new(props.radius*2,.2,props.radius*2) else Vector3.new(8,.2,8)
+  elseif definition.shape=="zone" then Vector3.new(props.radius*2,.2,props.radius*2)
+  elseif definition.shape=="configuration" then Vector3.new(props.zoneWidth,.2,props.zoneDepth)
+  elseif definition.shape=="groundLabel" then Vector3.new(props.labelWidth,.2,props.labelDepth) else Vector3.new(8,.2,8)
  if definition.shape=="checkpoint" then
   size=Markers.checkpointSize(marker)
   local volume=part(model,"CheckpointVolume",size,Markers.checkpointPose(marker,height),color,.76)
   volume.CanQuery=editable
   size=Vector3.new(size.X,.2,size.Z)
  end
+ if definition.shape=="scoringZone" then
+  size=Markers.scoringZoneSize(marker)
+  local volume=part(model,"ScoringZoneVolume",size,CFrame.new(Markers.scoringZoneCenter(marker,height))*CFrame.Angles(0,-math.rad(marker.heading),0),color,.76)
+  volume.CanQuery=editable
+  size=Vector3.new(size.X,.2,size.Z)
+ end
  local base=part(model,"MarkerArea",size,pose,color,.45);base.CanQuery=editable
  if definition.shape=="zone" then base.Shape=Enum.PartType.Cylinder;base.Size=Vector3.new(.2,size.X,size.Z);base.CFrame=pose*CFrame.Angles(0,0,math.pi/2) end
+ if definition.shape=="configuration" or definition.shape=="groundLabel" then
+  local gui=Instance.new("SurfaceGui");gui.Face=Enum.NormalId.Top;gui.Parent=base
+  local text=Instance.new("TextLabel");text.Size=UDim2.fromScale(.95,.95);text.BackgroundTransparency=1
+  text.TextScaled=true;text.TextColor3=Color3.new(1,1,1);text.Font=Enum.Font.RobotoCondensed
+  text.Text=if definition.shape=="configuration" then "CONFIGURATION ZONE" else props.text;text.Parent=gui
+  return model
+ end
  part(model,"Facing",Vector3.new(.5,.23,4),pose*CFrame.new(0,.2,-3),color)
  for _,sign in {-1,1} do
   part(model,"Arrow",Vector3.new(.5,.23,2),pose*CFrame.new(.65*sign,.2,-4.5)*CFrame.Angles(0,-sign*math.pi/4,0),color)
  end
  return model
 end
+function Scene:shapeOutline(points,plane)
+ if self.shapeDraft then self.shapeDraft:Destroy();self.shapeDraft=nil end
+ if not points or #points==0 then return end
+ local folder=Instance.new("Folder");folder.Name="ShapeOutline";folder.Parent=self.root
+ self.shapeDraft=folder
+ local color=Color3.fromRGB(255,192,74)
+ local previous
+ for _,p in points do
+  local current=Vector3.new(p[1],plane+.35,p[2])
+  part(folder,"OutlinePoint",Vector3.new(.65,.25,.65),CFrame.new(current),color)
+  if previous and (current-previous).Magnitude>.001 then
+   part(folder,"OutlineEdge",Vector3.new(.2,.15,(current-previous).Magnitude),CFrame.lookAt((previous+current)/2,current),color)
+  end
+  previous=current
+ end
+end
+
 function Scene:drawMotion(points,closed,selected)
  self.motionMarkers=self.motionMarkers or {}
  self.motionLines=self.motionLines or {}
@@ -150,8 +183,9 @@ function Scene.new(viewport,assets,document)
 end
 function Scene:template(item) return self.assets and Paths.resolve(self.assets:FindFirstChild("Templates"),item.model) end
 function Scene:make(entry,item,parent)
- local template=self:template(item);if not template then return nil,"Native template unavailable: "..item.model end
- local model,reason=Placement.place(self.assets:FindFirstChild("Templates"),{id=entry.id,template=item.model,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
+ local template=not entry.shape and self:template(item)
+ if not entry.shape and not template then return nil,"Native template unavailable: "..item.model end
+ local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,template=item.model,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
  if model then
   model:SetAttribute("EditorObjectId",entry.id)
   for _,p in model:GetDescendants() do if p:IsA("BasePart") then
@@ -231,7 +265,8 @@ function Scene:sync(document,catalog,preview)
  for _,entry in document.objects do
   retained[entry.id]=true
   local record=self.models[entry.id]
-  if record and record.entry.asset~=entry.asset then
+  local shapeColor=entry.shape and table.concat(entry.shape.color,",")
+  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor) then
    if record.badge then record.badge:Destroy();self.soundMarkers[entry.id]=nil end
    if record.trailFolder then record.trailFolder:Destroy() end
    if record.traversalMarker then record.traversalMarker:Destroy() end
@@ -240,7 +275,7 @@ function Scene:sync(document,catalog,preview)
   end
   if not record then
    local item=catalog.byPath[entry.asset];local model,err=self:make(entry,item)
-   assert(model,err);record={model=model,scale=self:template(item):GetScale()};self.models[entry.id]=record
+   assert(model,err);record={model=model,scale=if entry.shape then 1 else self:template(item):GetScale(),shapeColor=shapeColor};self.models[entry.id]=record
   end
   record.entry=entry;record.item=catalog.byPath[entry.asset]
   if Audio.isAsset(entry.asset) then
@@ -266,7 +301,9 @@ function Scene:sync(document,catalog,preview)
   end
   local stretchKey=if entry.stretch then table.concat(entry.stretch,",") else ""
   if record.stretchKey~=stretchKey or record.x~=entry.position[1] or record.y~=entry.position[2] or record.z~=entry.position[3] or record.pitch~=entry.rotation[1] or record.yaw~=entry.rotation[2] or record.roll~=entry.rotation[3] or record.objectScale~=entry.scale then
-   Placement.pose(record.model,record.scale,{position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=record.item.resizeAxes})
+   local pose={position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,
+    stretch=entry.stretch,resizeAxes=record.item.resizeAxes,bounds=entry.bounds}
+   if entry.shape then Shapes.pose(record.model,pose) else Placement.pose(record.model,record.scale,pose) end
    record.stretchKey=stretchKey
    record.snapGeometry=nil
    record.snapSource=nil
@@ -307,7 +344,7 @@ function Scene:sync(document,catalog,preview)
    starts[marker.id]=true
    local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
    local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
-   for _,name in {"sequence","width","depth","height","spacing","radius"} do table.insert(key,marker.properties[name] or 0) end
+   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth"} do table.insert(key,marker.properties[name] or 0) end
    key=table.concat(key,":")
    local old=self.spawnModels[marker.id]
    if not old or old.key~=key then

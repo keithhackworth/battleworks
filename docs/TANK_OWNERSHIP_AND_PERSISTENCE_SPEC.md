@@ -140,6 +140,8 @@ The Motor Pool shows the tank’s saved assembly, assigned code, and equipment-i
 
 Do not implement buying, selling, trading, scrapping, equipment acquisition or rank progression in this effort. Establish data structures and service boundaries that accommodate those features later.
 
+Arena public preparation uses the existing Motor Pool save and validation paths. Players can change their selected owned tank and save bus changes before confirming readiness in Battle Arena. Equipment installation and Bunny program selection remain open for Arena preparation. Confirmation validates the exact saved revision against the selected published rules. Opening Motor Pool or changing tanks from a ready lobby clears readiness, and a saved revision change invalidates confirmation. The assembled configuration and compatible program source are snapshotted for deployment. Physical tank and equipment reservations use the existing distributed Arena leases after all required participants confirm.
+
 ## 7. Bunny program library and compatibility
 
 Players may own multiple reusable programs. A tank has a selected program attribute. During battle preparation, players can select/drop a compatible program onto a tank. Programs are software, not scarce physical inventory; no one-copy restriction is implied for programs.

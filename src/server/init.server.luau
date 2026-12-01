@@ -215,6 +215,7 @@ if playgroundLaunch or starterPlayground then
   local items=require(Shared.CatalogData).decode(library:FindFirstChild("Catalog"),http)
   local document,specs,settings=require(script.PlayerWorldDocument).validate(raw,items,storage:FindFirstChild("BattleWorksAssets"))
   WorldSettings.ready(settings)
+  settings.labelAuthor=playgroundLaunch and playgroundLaunch.owner
   local candidate,staging=stageWorld(specs,settings)
   mountScenery(staging)
   worldObjects=candidate;worldSettings=settings;singleModelWorld=true;editablePlayground=true
@@ -248,6 +249,12 @@ local function createEnvironment(size)
    data.trees={}
    data.zones=table.clone(worldSettings.zones)
   end
+ end
+ if worldSettings and worldSettings.disableConfigurationZones and data.playground then
+  data.playground.configurationZones={}
+ elseif isRoyale and not isLab and worldSettings and worldSettings.configurationZones and #worldSettings.configurationZones>0 then
+  data.configurationZones=worldSettings.configurationZones
+  if data.playground then data.playground.configurationZones={} end
  end
  data.worldObjects=worldObjects
  return data
@@ -296,6 +303,7 @@ floor.CanQuery = true -- downward combat rays should still hit the ground
 floor.Material = Enum.Material.Grass
 EnvironmentBuilder.build(arena,environment,floor)
 if environment.playground then require(script.PlaygroundBuilder).build(arena,environment.playground,floor)end
+require(script.PlaygroundBuilder).authoredMarkers(arena,environment.configurationZones,worldSettings and worldSettings.groundLabels,worldSettings and worldSettings.labelAuthor)
 if isLab then
  floor.Size=Vector3.new(mapSize.X+8,1,mapSize.Y+8)
  floor.Material=Enum.Material.Concrete
@@ -504,7 +512,7 @@ local function owned(player,id,epoch)
 	return battle and battle.tanks[id or battle.selected]
 end
 local function zoneAt(position,clearance)
- return Playground.configurationZone(environment.playground,position,clearance)
+ return Playground.configurationZone(if environment.configurationZones then environment else environment.playground,position,clearance)
 end
 local function autoBlocked(tank)
  local chassis=Components.get(tank.state).Chassis
@@ -787,6 +795,7 @@ Players.PlayerAdded:Connect(registerPlayer)
 Players.PlayerRemoving:Connect(function(player)
  if lab and royale then lab:clear(royale,player,true) end
  if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:depart(player.UserId) end
+ if playerWorlds and playerWorlds.arenaPublic then playerWorlds.arenaPublic:depart(player.UserId) end
  if playerWorlds and playerWorlds.arenaTests then
   local coordinator=playerWorlds.arenaCoordinator
   if not coordinator or not coordinator:depart(player.UserId) then playerWorlds.arenaTests:depart(player.UserId) end
@@ -1280,7 +1289,7 @@ local function launchShell(id, tank, origin, direction, deferEffects)
 	local shell, blocked = Projectiles.launch(workspace,origin,direction,{tank.hitbox,shellFolder},tuning,ground,flight)
 	local small = Components.get(tank.state).Weapon.Operation=="Heat"
 	shell.pendingHit = blocked
- if blocked and environment.playground and environment.playground.configurationZones then
+ if blocked and (environment.configurationZones or (environment.playground and environment.playground.configurationZones)) then
   local victim=tanks[blocked.Instance:GetAttribute("TankId") or ""]
   shell.pendingHitProtected=victim and victim.state.configurationZone~=nil
  end
@@ -1459,6 +1468,7 @@ local function rebuildPlayerArena(id,name,poolCount)
   course=if environment.playground.course then require(script.ProvingGrounds).new(environment.playground.course) else nil
   if poolCount~=0 then buildCourseTargets();buildTargets(mapSize) end
  end
+ require(script.PlaygroundBuilder).authoredMarkers(arena,environment.configurationZones,worldSettings and worldSettings.groundLabels,worldSettings and worldSettings.labelAuthor)
  scannerScene:invalidate()
  floor.Size=Vector3.new(mapSize.X+10,1,mapSize.Y+10)
  walls[1].Size=Vector3.new(mapSize.X+10,6,4);walls[1].Position=Vector3.new(0,3,-mapSize.Y/2-3)
@@ -1481,6 +1491,8 @@ local function installPlayerWorld(player,document,specs,settings,action)
  assert(action=="ArenaTest" or action=="ArenaTestReset" or not (playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active),
   "An Arena editor test has reserved this battlefield.")
  assert(sessions[player.UserId] and (action=="ArenaTestReset" or not next(battles)),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
+ settings.labelAuthor=player.UserId
+ settings.disableConfigurationZones=action=="ArenaTest" or action=="ArenaTestReset"
  local candidate,staging=stageWorld(specs,settings)
  if isRoyale and (action=="Play" or action=="ArenaTest") and not normalArena then
   normalArena={objects=worldObjects,settings=worldSettings,singleModel=singleModelWorld,
@@ -1705,9 +1717,16 @@ if isRoyale then
    http=game:GetService("HttpService"),
    distributed=not RunService:IsStudio(),
    reconnectTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaReconnectTimeout")) or 60,10,180),
+   queuePoll=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaQueuePoll")) or 4,2,15),
+   queueCapacity=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaQueueCapacity")) or 40,2,40)),
+   voteDuration=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaVoteDuration")) or 15,5,60)),
+   worldCandidates=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaWorldVoteCandidates")) or 3,2,12)),
+   acceptanceTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaAcceptanceTimeout")) or 20,10,60),
+   preparationTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaPreparationTimeout")) or 90,30,300),
    admissionTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaAdmissionTimeout")) or 30,5,120),
   })
   if game.BindToClose then game:BindToClose(function()
+   if playerWorlds.arenaPublic then playerWorlds.arenaPublic:shutdown() end
    playerWorlds.arenaPrivate:shutdown()
    if playerWorlds.arenaCoordinator then playerWorlds.arenaCoordinator:shutdown() end
   end) end
@@ -1814,6 +1833,7 @@ local accumulator, snapshotClock = 0, 0
 RunService.Heartbeat:Connect(function(dt)
  if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1)) end
  if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:step() end
+ if playerWorlds and playerWorlds.arenaPublic then playerWorlds.arenaPublic:step() end
  if playerWorlds and playerWorlds.arenaCoordinator then playerWorlds.arenaCoordinator:tick() end
  -- A temporary editor playtest keeps its existing lifecycle until the
  -- shared Training Grounds world is restored.
@@ -1932,6 +1952,9 @@ RunService.Heartbeat:Connect(function(dt)
             local outside=tank.arenaMatchId and (math.abs(tank.state.position.X)>mapSize.X/2+1 or math.abs(tank.state.position.Z)>mapSize.Y/2+1)
             local hazard=if outside then "World boundary" elseif drowned then "Deep water" else nil
             local tests=playerWorlds and playerWorlds.arenaTests
+            if tests and tank.arenaMatchId then
+             tests:scoringZones(tank,tank.state.motionStepStart,tank.state.position,simulationTime)
+            end
             local collapse=if tank.supportLoss and tests then tests:supportCause(tank,simulationTime,outside) else nil
             if hazard then
                 local battle=if tank.public then royale.battle else battles[tank.owner]
@@ -1952,7 +1975,7 @@ RunService.Heartbeat:Connect(function(dt)
             MovementTelemetry.update(tank.state,tank.state.motionStepStart,Config.Step)
             tank.hitbox.CFrame=CFrame.new(tank.state.position+Vector3.new(0,Components.get(tank.state).Chassis.HitboxHeight,0))*CFrame.Angles(0,tank.state.yaw,0)
             tank.hitbox.CanQuery=tank.state.health>0
-            if environment.playground and environment.playground.configurationZones then syncConfigurationZone(tank) end
+            if (environment.configurationZones or (environment.playground and environment.playground.configurationZones)) then syncConfigurationZone(tank) end
         end
         if worldObjects and worldObjects.sounds then worldObjects.sounds:step(contactBodies,Config.Step,worldObjects.moving,soundGroundHeight) end
         profileEnd()

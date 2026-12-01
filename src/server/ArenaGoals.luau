@@ -53,7 +53,10 @@ Goals.register("DestroyEnemyTanks",{
  end,
 })
 
-Goals.register("ReachCheckpoints",require(script.Parent.ArenaCheckpointGoal))
+local CheckpointGoal=require(script.Parent.ArenaCheckpointGoal)
+local Checkpoints=require(script.Parent.ArenaCheckpoints)
+Goals.register("ReachCheckpoints",CheckpointGoal)
+Goals.register("ZoneEntryScoring",require(script.Parent.ArenaZoneEntryGoal))
 
 Goals.register("ReachScore",{
  name="Reach a score",
@@ -128,6 +131,9 @@ function Goals.normalize(mode,descriptor)
   assert(goal.kind~="ReachCheckpoints" or goal.scope=="EachParticipant","Checkpoint order must be tracked separately for each participant")
   local handler=handlers[goal.kind]
   assert(handler and table.find(descriptor.goalHandlers or {},goal.kind),"Goal handler is unavailable: "..goal.name)
+  if goal.kind=="ZoneEntryScoring" then
+   assert(goal.scope=="Everyone" and not goal.endsMatch,"Zone Entry Scoring awards team points and continues the match")
+  end
   if goal.kind=="DestructionPoints" then
    assert(not destruction and (goal.scope=="EachTeam" or (not descriptor.defaultDestructionScoring and goal.scope=="EachParticipant")) and not goal.endsMatch,"Tank destruction scoring must use a supported scoring scope and continue the match")
    destruction=true
@@ -135,14 +141,21 @@ function Goals.normalize(mode,descriptor)
   if goal.dependsOn then Data.ids(goal.dependsOn,#list) end
   if goal.objectives then Data.ids(goal.objectives,32) end
   local schema=handler.parameters or {}
-  local accepted,parameters=pcall(Rules.resolve,schema,goal.parameters)
+  local accepted,parameters
+  if goal.kind=="ReachCheckpoints" then accepted,parameters=pcall(CheckpointGoal.resolve,schema,goal.parameters,Rules)
+  else accepted,parameters=pcall(Rules.resolve,schema,goal.parameters) end
   if not accepted then
    local id=tostring(parameters):match("Invalid value for ([%w_-]+)")
    local rule=id and schema[id]
    error("Review "..(rule and rule.label or "parameters").." for goal "..goal.name,0)
   end
   if goal.kind=="ReachCheckpoints" then
+   assert(parameters.repetition~="Alternating" or parameters.direction=="Both","Alternating checkpoint routes require both directions")
    assert(parameters.completeGoal or not goal.endsMatch,"Enable goal completion before using checkpoint traversal to finish the match")
+  end
+  if goal.kind=="ZoneEntryScoring" and parameters.recipient=="OpposingTeam" then
+   assert(mode.teamRelationship==nil or mode.teamRelationship=="Hostile",
+    "Choose an explicit recipient for zone entry scoring when teams are allied or neutral")
   end
   goal.parameters=parameters
  end
@@ -181,11 +194,16 @@ function Goals.new(ctx,defaultDestructionScoring)
   definitions={{id="destruction_points",kind="DestructionPoints",scope="EachTeam",name="Tank destruction scoring"}}
  end
  local runtime={ctx=ctx,entries={},subjects={},finishes={}}
+ local checkpointRoutes
  local function add(goal,kind,id)
   local key=kind..":"..(id or "")
   local subject=runtime.subjects[key] or {kind=kind,id=id,finishes={}}
   runtime.subjects[key]=subject
   local entry={goal=goal,subject=subject,state={progress=0,status="Active"},handler=assert(handlers[goal.kind])}
+  if goal.kind=="ReachCheckpoints" then
+   checkpointRoutes=checkpointRoutes or Checkpoints.routes(ctx.config)
+   entry.state.routes=checkpointRoutes
+  end
   table.insert(runtime.entries,entry)
   if goal.endsMatch then
    table.insert(subject.finishes,entry)
@@ -196,7 +214,7 @@ function Goals.new(ctx,defaultDestructionScoring)
   local goal=definition
   if goal.kind=="ReachCheckpoints" then
    goal=table.clone(definition)
-   goal.parameters=Rules.resolve(handlers.ReachCheckpoints.parameters,definition.parameters)
+   goal.parameters=CheckpointGoal.resolve(handlers.ReachCheckpoints.parameters,definition.parameters,Rules)
   end
   if goal.scope=="Everyone" then add(goal,"Everyone")
   elseif goal.scope=="EachParticipant" then
@@ -215,7 +233,7 @@ function Goals.new(ctx,defaultDestructionScoring)
 end
 
 local function active(runtime,entry)
- local repeats=entry.goal.kind=="ReachCheckpoints" and entry.goal.parameters.repeatable and entry.state.status=="Complete"
+ local repeats=entry.goal.kind=="ReachCheckpoints" and entry.goal.parameters.repetition~="Single" and entry.state.status=="Complete"
  if entry.state.status~="Active" and not repeats then return false end
  for _,id in entry.goal.dependsOn or {} do
   for _,previous in runtime.entries do

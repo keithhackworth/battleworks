@@ -676,7 +676,7 @@ function Workspace:goalControls()
     local parameters={}
     for id,parameter in handler.parameters do parameters[id]=parameter.default end
      table.insert(list,{id=self:newGoalId(list),kind=kind,name=handler.name,description="",
-     scope=handler.defaultScope or "Everyone",parameters=parameters,endsMatch=true})
+     scope=handler.defaultScope or "Everyone",parameters=parameters,endsMatch=kind~="ZoneEntryScoring"})
     self.mode.goals=list;self.selectedGoal=#list;self.pickingGoal=false;change()
    end)
   end
@@ -697,19 +697,26 @@ function Workspace:goalControls()
   input("GoalDescription","Objective description",goal.description,function(value) goal.description=value end,true)
   local scopes={{"TeamA","Team A"},{"TeamB","Team B"},{"EachTeam","Each team"},{"EachParticipant","Each participant"},{"Everyone","All participants"}}
   for _,scope in scopes do
-   if goal.kind=="ReachCheckpoints" and scope[1]~="EachParticipant" then continue end
+   if goal.kind=="ZoneEntryScoring" or (goal.kind=="ReachCheckpoints" and scope[1]~="EachParticipant") then continue end
    local choice=control("GoalScope",scope[2],function() self.mode.goals=list;goal.scope=scope[1];change() end)
    Skin.select(choice,goal.scope==scope[1])
+  end
+  if goal.kind=="ZoneEntryScoring" then
+   self:help("Link a Scoring Zone requirement below. Bind its placed markers in the world's Arena Configuration. Scoring does not require tank destruction.")
   end
   local schema=handlers[goal.kind].parameters
   local parameterIds={}
   for id in schema do table.insert(parameterIds,id) end
   table.sort(parameterIds)
   local valueLabels={Forward="Forward only",Reverse="Reverse only",Both="Both directions",
-   Individual="Individual",Team="Team",IndividualAndTeam="Individual and team"}
+   Individual="Individual",Team="Team",IndividualAndTeam="Individual and team",Single="Single completion",
+   AnyTeam="Any team",TeamA="Team A",TeamB="Team B",EnteringTeam="Entering player's team",OpposingTeam="Opposing team",
+   OnceMatch="Once per match",OnceDeployment="Once per deployment",Rearm="Repeat after exiting"}
   for _,id in parameterIds do
+   if goal.kind=="ReachCheckpoints" and id=="repeatable" then continue end
+   if goal.kind=="ZoneEntryScoring" and id=="outsideTime" and goal.parameters.repeatPolicy~="Rearm" then continue end
    local parameter=schema[id]
-   local value=goal.parameters[id]
+   local value=if id=="repetition" and goal.kind=="ReachCheckpoints" then Objectives.checkpointRepetition(goal.parameters) else goal.parameters[id]
    if value==nil then value=parameter.default end
    if parameter.kind=="boolean" then
     control("GoalParameter_"..id,parameter.label.." • "..(if value then "Yes" else "No"),function()
@@ -718,15 +725,21 @@ function Workspace:goalControls()
      change()
     end)
    elseif parameter.kind=="enum" then
-    control("GoalParameter_"..id,parameter.label.." • "..(valueLabels[value] or value),function()
+    local choice=control("GoalParameter_"..id,parameter.label.." • "..(valueLabels[value] or value),function()
      local index=table.find(parameter.values,value) or 0
-     goal.parameters[id]=parameter.values[index%#parameter.values+1];change()
+     goal.parameters[id]=parameter.values[index%#parameter.values+1]
+     if id=="repetition" and goal.parameters.repetition=="Alternating" then goal.parameters.direction="Both" end
+     change()
     end)
+    if id=="direction" and goal.kind=="ReachCheckpoints" and Objectives.checkpointRepetition(goal.parameters)=="Alternating" then
+     choice.Interactable=false
+     Skin.refresh(choice)
+    end
    else
     input(id,parameter.label,value,function(text) goal.parameters[id]=tonumber(text) or text end)
    end
   end
-  if goal.kind~="ReachCheckpoints" or goal.parameters.completeGoal~=false then
+  if goal.kind~="ZoneEntryScoring" and (goal.kind~="ReachCheckpoints" or goal.parameters.completeGoal~=false) then
   control("GoalFinish",if goal.endsMatch then "Goal contributes to match completion" else "Goal tracks progress only",function()
    self.mode.goals=list;goal.endsMatch=not goal.endsMatch;change()
   end)
@@ -814,7 +827,7 @@ function Workspace:goalControls()
  local name=field(self.scroll,"ObjectiveName",pending.name,false,true)
  name:GetPropertyChangedSignal("Text"):Connect(function() pending.name=name.Text end)
  self:insert(name);name.Size=UDim2.new(1,0,0,29);name.PlaceholderText="New objective name"
- local capabilities={"Destructible","Destination","Checkpoint","Finish"}
+ local capabilities={"Destructible","Destination","Checkpoint","Finish","ScoringZone"}
  local cardinalities={"One","Many","Ordered","Group"}
  local capabilityIndex,cardinalityIndex=pending.capability,pending.cardinality
  local minimum=field(self.scroll,"MinimumTargets",pending.minimum,false,true)
@@ -823,7 +836,7 @@ function Workspace:goalControls()
  minimum.Visible=cardinalities[cardinalityIndex]~="One"
  local function targetKind()
   local capability=capabilities[capabilityIndex]
-  return if capability=="Destructible" then "Many" elseif capability=="Checkpoint" then "Route" else cardinalities[cardinalityIndex]
+  return if capability=="Destructible" or capability=="ScoringZone" then "Many" elseif capability=="Checkpoint" then "Route" else cardinalities[cardinalityIndex]
  end
  local function targetLabel()
   return Objectives.targetLabel({capability=capabilities[capabilityIndex],cardinality=targetKind()})
@@ -831,7 +844,7 @@ function Workspace:goalControls()
  local typeButton,cardinalityButton
  local function updateTargets()
   cardinalityButton.Text=targetLabel()
-  cardinalityButton.Interactable=capabilities[capabilityIndex]~="Destructible" and capabilities[capabilityIndex]~="Checkpoint"
+  cardinalityButton.Interactable=capabilities[capabilityIndex]~="Destructible" and capabilities[capabilityIndex]~="Checkpoint" and capabilities[capabilityIndex]~="ScoringZone"
   minimum.Visible=targetKind()~="One" and cardinalityButton.Interactable
  end
  typeButton=control("ObjectiveCapability",Objectives.capabilities[capabilities[capabilityIndex]],function()

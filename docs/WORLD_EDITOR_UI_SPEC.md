@@ -138,7 +138,17 @@ Gameplay Markers occupies the Start Zones toolbar position. The type selector of
 
 Select a marker to edit its X, Z, heading and registered properties. Team spawns can follow terrain or specify the elevation of a fitted asset deck. Move markers with the existing ground drag and grid snapping. Duplicate and Delete use normal world history. Team spawns show team color and heading. Checkpoints show order and travel direction. View can hide gameplay marker geometry and labels. Markers are editor metadata with no physical collision.
 
+- **Ground marker** places a non-colliding sign at the terrain height of its center. Use the inspector to set its text, width, depth, and heading. Text shown during play is filtered for broadcast.
+- **Configuration zone** places a blue Training Grounds configuration pad. Use the inspector to set its width, depth, and heading. Authored pads replace the default pads when playing that saved Training Grounds world. They do not enable garage actions in Arena matches.
+
 With an asset selected in Gameplay Markers, the inspector can save or remove a separate asset objective record with an ID and optional team and game mode. Deleting an asset removes its objective link within the same undoable edit. Arena validation identifies compatible formats and includes locate actions for errors that identify a marker.
+
+### Drawn assets
+
+Assets provides Rectangle, Circle, and Polygon. Place two opposite corners for a rectangle or circle. For a custom outline, place corners around the perimeter and click Finish. Shape Color uses a full hue, saturation, and brightness picker with an editable hex value. Open it before drawing or while a drawn asset is selected to recolor that asset. Done applies the color. Cancel and Escape close the picker.
+
+Drawn assets use the first point's elevation and form a flat, thin platform. Use polygons with up to 32 corners for curved outlines. Drawn assets support normal selection, naming, movement, rotation, uniform scale, collision, and motion. They are stored in the in-game world document and travel with its play-test snapshot.
+
 
 ## Menus and dialogs
 
@@ -165,6 +175,8 @@ Hide Advanced while it has no applicable operations.
 
 World width and depth; existing world sizing controls; ground material and RGB color; default material traction for Grass, Mud, Snow and Ice. Pavement remains reference traction. Preserve defaults, validation and serialization. World size never belongs to object Resize or Scale. Local painted, asset and tunnel traction remain selection properties. No gravity or new simulation settings.
 
+Public Battle Arena matchmaking uses active official publications with a playable implementation and valid deployment and objective bindings. World Editor play tests and authorized private matches continue to support compatible unpublished worlds. Saving a draft leaves the version eligible for public matchmaking unchanged.
+
 ### Arena Configuration and Open World
 
 A world owner can enable Arena eligibility, select supported team formats, edit the Arena description and thumbnail reference, and configure permitted per-mode rule overrides for a saved revision. Explain automatic compatibility, assignment, legacy published-world restrictions, disabled modes and unmet requirements for each relevant format. Keep assignments in the game mode definition and read the same relationship from both management interfaces.
@@ -173,7 +185,7 @@ The Games manager uses a fixed category rail and command footer. New mode IDs ar
 
 New mode drafts start with an empty goal list. Add a Goal opens the registered goal picker and opens the chosen goal’s settings after selection. The ordered list shows each goal’s editable name and objective description, with Edit, move up, move down, and delete controls. Reordering preserves prerequisite order. Deleting a goal removes references to it from later goals. Existing definitions that used implicit tank destruction scoring show the scoring rule as enabled.
 
-Place a Checkpoint from Gameplay Markers. Set its Instance Name, width, depth, height and yaw in the inspector. Checkpoints are non-colliding volumes. For an ordered race objective, add a Checkpoint requirement in Goals → World Objectives and link it to a Reach Checkpoints in Order goal. In the saved world's Arena Configuration → Objective Bindings, select the named checkpoints in traversal order. Each participant must enter the next checkpoint in the route. Entering a later checkpoint early leaves progress unchanged. A checkpoint goal can use several independent bound routes. It can allow forward, reverse, or both directions and award points to the individual, their team, or both. Configure repeating and goal completion independently. Repeatable routes require at least two distinct checkpoints. One continuous overlap counts as one checkpoint contact. To score again, the participant must enter a route's first checkpoint for the selected direction and complete the whole route. Destruction, respawn, and a detected teleport clear incomplete progress. Earned points remain until the match restarts.
+Place a Checkpoint from Gameplay Markers. Set its Instance Name, width, depth, height and yaw in the inspector. Checkpoints are non-colliding volumes. For an ordered race objective, add a Checkpoint requirement in Goals → World Objectives and link it to a Reach Checkpoints in Order goal. In the saved world's Arena Configuration → Objective Bindings, select the named checkpoints in traversal order. Each participant must enter the next checkpoint in the route. Entering a later checkpoint early leaves progress unchanged. A checkpoint goal can use several independent bound routes. It can allow forward, reverse, or both directions and award points to the individual, their team, or both. Configure points and goal completion independently. Single completion credits a route once. Circular credits a lap when the participant returns to the starting checkpoint after visiting the other stages. Alternating requires both directions and uses each completed endpoint as the starting checkpoint for the next leg. Restartable credits the finish and then requires a return to the starting checkpoint before another attempt. Repeatable routes require at least two distinct stages. Leaving or reentering the current stage leaves progress unchanged. Give multiple markers the same optional Equivalent checkpoint group to use them as one stage. In Objective Bindings, select the group once in traversal order. One continuous overlap counts as one contact. Destruction, respawn, and a detected teleport clear incomplete progress and require establishing a start again. Earned points remain until the match restarts.
 
 The Destroy Enemy Tanks goal counts credited hostile tank destructions independently of points. Its default target is three shared across all participants.
 
@@ -214,6 +226,10 @@ Acceptance requires every existing capability accessible; three-column primary g
 ## Implementation approval
 
 The source reconciliation and its decisions are approved for implementation. Follow the implementation sequence in verified, testable increments. If implementation reveals a discrepancy with this contract, stop the affected work, report the discrepancy and obtain approval before changing the contract or proceeding with that work.
+
+Place a **Scoring zone** from Gameplay Markers. Name it and set its width, depth, height, yaw, and bottom offset from local terrain. For a ravine, position the top of the volume below the bridge deck. In Game Mode Manager, add a **Scoring zone** requirement in Goals → World Objectives, then add **Zone entry scoring** and link it to that requirement. In the saved world's Arena Configuration → Objective Bindings, bind one or more named scoring zones.
+
+Set the eligible entering team and choose whether the entering team, its sole hostile opponent, or Team A or Team B receives the points. The repeat policy applies per participant. Repeatable entries require exiting the whole bound area by one stud and waiting the configured time. A tank deployed inside a zone must leave before it can score. Zone entry does not depend on destruction or attacker credit. To score each ravine fall once, use the zone-entry goal for those points and leave environmental destruction scoring off for the mode.
 
 ### Snap fitting behavior
 

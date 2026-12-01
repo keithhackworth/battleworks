@@ -1,3 +1,4 @@
+local Shapes=require(game.ReplicatedStorage.Shared.WorldShapes)
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 local Shared=game.ReplicatedStorage.Shared
 local State=require(Shared.WorldEditorState)
@@ -67,6 +68,30 @@ function Controller.new(context)
  arenaTrace("current WorldEditorController constructed","Games visible",view.gamesMenu.Visible,"world transport",context.worldRequest~=nil)
  self.library.onStatus=function(message) view:message(message) end
  local function action(event,fn) view:on(event,function(...) if self.active then fn(...) end end) end
+ for kind,control in view.shapeButtons do
+  action(control.Activated,function()
+   if kind=="Finish" then self:finishShape();return end
+   self:cancel()
+   self.drawingShape={kind=kind,points={}}
+   self.view:showShapeColor(Color3.fromRGB(table.unpack(self.drawColor)))
+   self.view:message(if kind=="Polygon" then "Click outline corners, then click Finish." else "Click two opposite corners to draw the shape.")
+  end)
+ end
+ self.drawColor={118,126,82}
+ action(view.shapeColor.Activated,function()
+  local entry=self:selected()
+  local color=if not self.drawingShape and entry and entry.shape then entry.shape.color else self.drawColor
+  view:openShapeColor(Color3.fromRGB(table.unpack(color)))
+ end)
+ view.applyShapeColor=function(hex)
+  if not self.active then return end
+  self.drawColor={tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16)}
+  view:showShapeColor(Color3.fromRGB(table.unpack(self.drawColor)))
+  local entry=self:selected()
+  if not self.drawingShape and entry and entry.shape then
+   self:perform(function() entry.shape.color=table.clone(self.drawColor) end,"Shape color updated.")
+  end
+ end
  action(view.arenaWorld.Activated,function()
   self:cancel()
   local document=self.state.document
@@ -1092,6 +1117,8 @@ end
 function Controller:refresh()
  self.view.finishPaint.Visible=self.gesture~=nil and self.gesture.kind=="PaintSoundTrail" and self.gesture.lastStamp~=nil
  local audio=self:selected()
+ local swatch=if not self.drawingShape and audio and audio.shape then audio.shape.color else self.drawColor
+ self.view:showShapeColor(Color3.fromRGB(table.unpack(swatch)))
  self.view.paintBucket.Visible=not self.gesture and (self.paintSoundItem~=nil or (audio~=nil and audio.asset==Audio.PaintAsset))
  self.view.paintBucket.Text=if self.paintBucketEnabled then "Paint Bucket: On" else "Paint Bucket"
  self:refreshTraction()
@@ -1368,7 +1395,7 @@ function Controller:pointer(mouse,motion)
  if not self.scene then return nil,nil,nil,mouse end
  local origin,direction=Math.ray(self.scene.camera.CFrame,self.view.viewport.AbsoluteSize,mouse-self.view.viewport.AbsolutePosition,self.scene.camera.FieldOfView)
  local settings=self.state.document.settings
- local followsTerrain=self.mode=="Terrain" or motion or self.placingStart or self.placingMarker
+ local followsTerrain=self.mode=="Terrain" or motion or self.placingStart or self.placingMarker or self.drawingShape
  local point=if followsTerrain and settings.terrain then Heightfield.pick(settings.terrain,settings.width,settings.depth,origin,direction) else Math.ground(origin,direction)
  if followsTerrain and point and (math.abs(point.X)>settings.width/2 or math.abs(point.Z)>settings.depth/2) then point=nil end
  return point,origin,direction,mouse
@@ -1414,7 +1441,41 @@ function Controller:candidate(point)
  local item=self.placing
  return {id="placement_preview",type=item.id,asset=item.model,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},rotation={0,0,0},scale=self.assetScales[item.model] or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,bounds=State.copy(item.size),sound=if Audio.isAsset(item.model) then State.copy(Audio.Default) else nil}
 end
+function Controller:finishShape()
+ local drawing=self.drawingShape
+ if not drawing then return end
+ local valid,shape,x,z=pcall(function()
+  assert(#drawing.points>=(if drawing.kind=="Polygon" then 3 else 2),"Place more outline points first.")
+  local draft,cx,cz=Shapes.draft(drawing.kind,drawing.points,table.clone(self.drawColor),.25)
+  Shapes.compile(draft)
+  return draft,cx,cz
+ end)
+ if not valid then
+  if drawing.kind~="Polygon" and #drawing.points==2 then
+   table.remove(drawing.points)
+   if self.scene then self.scene:shapeOutline(drawing.points,drawing.height) end
+  end
+  self.view:message(tostring(shape),true)
+  return
+ end
+ self:perform(function()
+  local id=self.state:add(Shapes.item,{x,0,z},Shapes.compile(shape),1,true)
+  local entry=self.state:find(id)
+  entry.shape=shape
+  entry.position={x,drawing.height,z}
+ end,"Shape created. Select it to move, scale, rotate, or change its properties.")
+end
+
 function Controller:place(point)
+ if self.drawingShape and point then
+  local drawing=self.drawingShape
+  if #drawing.points>=Shapes.maxVertices or (drawing.kind~="Polygon" and #drawing.points>=2) then self:finishShape();return end
+  drawing.height=drawing.height or point.Y
+  table.insert(drawing.points,{self.state:snapValue(point.X),self.state:snapValue(point.Z)})
+  if self.scene then self.scene:shapeOutline(drawing.points,drawing.height) end
+  if drawing.kind~="Polygon" and #drawing.points==2 then self:finishShape() end
+  return
+ end
  if self.placingMarker and point then
   local kind=self.placingMarker
   self:perform(function() self.state:addMarker(kind,point) end,"Marker placed. Drag to move or edit its heading and properties.")
@@ -1438,6 +1499,8 @@ function Controller:place(point)
  end
 end
 function Controller:cancel()
+ self.drawingShape=nil
+ if self.scene then self.scene:shapeOutline(nil) end
  self.brush.paintEntireWorld=false
  self.paintSoundId=nil
  self.paintSoundItem=nil
@@ -1643,7 +1706,7 @@ function Controller:begin(input,processed)
   return
  end
  if touch then
-  if self.placing or self.placingStart or self.placingMarker then self:place(point)
+  if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:place(point)
   elseif self.mode~="Terrain" then
    local pixel=mouse-self.view.viewport.AbsolutePosition
    local id=self.scene:pick(origin,direction,pixel,self.view.viewport.AbsoluteSize)
@@ -1668,7 +1731,7 @@ function Controller:begin(input,processed)
   end
   return
  end
- if self.placing or self.placingStart or self.placingMarker then self:place(point);return end
+ if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:place(point);return end
  local pixel=mouse-self.view.viewport.AbsolutePosition
  local painting=self.gesture
  if painting and painting.kind=="PaintSoundTrail" then

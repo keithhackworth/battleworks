@@ -40,8 +40,11 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   TeamSpawnGroup:{team:true,group:false,capacity:true,properties:{spacing:[1,100],elevation:[-2000,2000,false,true]}},
   IndividualSpawn:{group:false,properties:{elevation:[-2000,2000,false,true]}},
   RaceStart:{group:true,properties:{width:[1,200]}},
-  RaceCheckpoint:{group:true,properties:{width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
+  RaceCheckpoint:{group:true,properties:{checkpointGroup:null,width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
   RaceFinish:{group:true,properties:{width:[1,200]}},
+  GroundLabel:{properties:{text:"text",labelWidth:[1,200],labelDepth:[1,200]}},
+  ConfigurationZone:{properties:{zoneWidth:[4,200],zoneDepth:[4,200]}},
+  ScoringZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
   ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
  };
  const unique=(entry,at)=>{
@@ -72,7 +75,10 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   else if(own(marker,'capacity'))fail(at,'unsupported capacity');
   const props=Array.isArray(marker.properties)&&marker.properties.length===0?{}:marker.properties;
   keys(props,Object.keys(definition.properties),at+'.properties');
-  for(const [field,[min,max,integer,optional]] of Object.entries(definition.properties)){
+  for(const [field,format] of Object.entries(definition.properties)){
+   if(format==="text"){if(typeof props[field]!=="string"||Buffer.byteLength(props[field])>120||/[\x00-\x1f\x7f]/.test(props[field]))fail(at,"invalid marker text");continue;}
+   if(format===null){if(own(props,field))arenaId(props[field],at+'.'+field);continue;}
+   const [min,max,integer,optional]=format;
    if(optional&&!own(props,field))continue;
    number(props[field],min,max,at+'.'+field);
    if(integer&&!Number.isInteger(props[field]))fail(at,field+' must be an integer');

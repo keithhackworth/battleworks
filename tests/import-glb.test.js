@@ -7,7 +7,7 @@ const os = require('node:os');
 const {importGlb, cloudModel, cloudReference} = require('../tools/import-glb');
 
 const model = '<roblox version="4"><Item class="Model" referent="M"><Properties><string name="Name">Bridge</string></Properties><Item class="MeshPart" referent="P"><Properties><string name="Name">Deck</string></Properties></Item></Item></roblox>';
-const glb = path.resolve(__dirname, '../GLBs/forest/bridge.glb');
+const glb = path.resolve(__dirname, '../GLBs/forest/fence.glb');
 const silent = () => {};
 
 test('native import packages original GLB, paired collision, native model and catalog without replacing assets', async t => {

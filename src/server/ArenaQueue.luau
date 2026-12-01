@@ -1,0 +1,249 @@
+local Voting=require(script.Parent.ArenaVoting)
+-- The bounded directory is one atomic transaction domain across all formats.
+-- Only compact membership and immutable snapshot references are stored here.
+local Queue={}
+Queue.__index=Queue
+Queue.formats={one_vs_one=2,two_vs_two=4,three_vs_three=6}
+
+function Queue.new(adapter,options)
+ return setmetatable({adapter=adapter,options=options},Queue)
+end
+
+local function removeLobby(state,id,reason,drop,now,required)
+ state.lobbies[id]=nil
+ for user,entry in state.entries do
+  if entry.lobby~=id then continue end
+  if user==drop or entry.expires<=now or (required and not entry[required]) then
+   state.entries[user]=nil
+  else
+   entry.lobby=nil;entry.team=nil;entry.slot=nil;entry.accepted=nil;entry.ready=nil
+   entry.notice=reason
+  end
+ end
+end
+
+local function closeBallot(lobby,now,roll)
+ lobby.winner=Voting.winner(lobby.ballot,roll)
+ lobby.phase=if lobby.phase=="VoteMode" then "SelectWorld" else "Pin"
+ lobby.deadline=now+50
+end
+
+local function clean(state,now)
+ for id,lobby in state.lobbies do
+  if lobby.deadline<=now and ((lobby.phase~="VoteMode" and lobby.phase~="VoteWorld") or now>=lobby.deadline+50) then
+   if lobby.phase=="Travel" then
+    for user,entry in state.entries do if entry.lobby==id then state.entries[user]=nil end end
+    state.lobbies[id]=nil
+   else
+    removeLobby(state,id,lobby.phase.." timed out. Returned to queue.",nil,now,if lobby.phase=="Accept" then "accepted" elseif lobby.phase=="Prepare" then "ready" else nil)
+   end
+  end
+ end
+ for user,entry in state.entries do
+  if entry.expires>now then continue end
+  if entry.lobby then removeLobby(state,entry.lobby,"A participant disconnected. Returned to queue.",user,now)
+  else state.entries[user]=nil end
+ end
+end
+
+function Queue:change(fn)
+ return self.adapter:change("public_queue_v2",7200,function(state,now)
+  state=state or {entries={},lobbies={}}
+  clean(state,now)
+  if fn then fn(state,now) end
+  return state
+ end)
+end
+
+function Queue:read() return self.adapter:read("public_queue_v2") end
+
+function Queue:join(user,job,format,tank,name)
+ assert(Queue.formats[format],"Unsupported public format")
+ return self:change(function(state,now)
+  assert(not state.entries[user],"You already have a queue or match assignment")
+  local count=0
+  for _ in state.entries do count+=1 end
+  assert(count<(self.options.capacity or 40),"The public queue is at capacity. Try again shortly.")
+  state.expires=now+7200
+  state.entries[user]={job=job,format=format,tank=tank,name=name,joined=now,expires=now+self.options.presence}
+ end)
+end
+
+function Queue:leave(user,job)
+ return self:change(function(state,now)
+  local entry=state.entries[user]
+  if not entry or entry.job~=job then return end
+  local lobby=entry.lobby and state.lobbies[entry.lobby]
+  if lobby and (lobby.phase=="Allocating" or lobby.phase=="Travel") then return end
+  if lobby then removeLobby(state,entry.lobby,"A participant left. Returned to queue.",user,now)
+  else state.entries[user]=nil end
+ end)
+end
+
+function Queue:heartbeat(job,users,invalid)
+ return self:change(function(state,now)
+  state.expires=now+7200
+  for user,entry in state.entries do
+   if entry.job~=job then continue end
+   local lobby=entry.lobby and state.lobbies[entry.lobby]
+   if lobby and (lobby.phase=="Allocating" or lobby.phase=="Travel") then continue end
+   if users[user] then
+    entry.expires=now+self.options.presence
+    if invalid[user] then entry.ready=nil end
+   elseif users[user]==false then
+    if lobby then removeLobby(state,entry.lobby,"A participant disconnected. Returned to queue.",user,now)
+    else state.entries[user]=nil end
+   end
+  end
+ end)
+end
+
+function Queue:form(format,id,teams)
+ assert(#teams==Queue.formats[format],"Team assignments do not fill the selected format")
+ return self:change(function(state,now)
+  local candidates={}
+  for user,entry in state.entries do
+   if entry.format==format and not entry.lobby then table.insert(candidates,user) end
+  end
+  table.sort(candidates,function(a,b)
+   local first,second=state.entries[a],state.entries[b]
+   return first.joined<second.joined or (first.joined==second.joined and tonumber(a)<tonumber(b))
+  end)
+  if #candidates<Queue.formats[format] then return end
+  local roster=table.move(candidates,1,#teams,1,{})
+  if self.options.balance then
+   -- A future rating policy may reorder this FIFO roster. The callback is
+   -- deterministic and cannot yield inside the MemoryStore transaction.
+   local balanced=self.options.balance(table.clone(roster),state.entries,teams)
+   local seen={}
+   for index=1,#teams do
+    local user=balanced[index]
+    assert(user and not seen[user] and table.find(roster,user),"Invalid team balancing result")
+    seen[user]=true
+   end
+   roster=balanced
+  end
+  state.lobbies[id]={format=format,phase="Accept",deadline=now+self.options.acceptance}
+  for index in teams do
+   local entry=state.entries[roster[index]]
+   entry.slot=index;entry.lobby=id;entry.notice=nil
+  end
+ end)
+end
+
+function Queue:accept(user,job,id)
+ return self:change(function(state,now)
+  local entry,lobby=state.entries[user],state.lobbies[id]
+  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Accept","Match offer expired")
+  entry.accepted=true
+  for _,other in state.entries do
+   if other.lobby==id and not other.accepted then return end
+  end
+  lobby.phase="SelectMode";lobby.deadline=now+50
+ end)
+end
+
+function Queue:vote(user,job,id,phase,ballotId,choice,roll)
+ return self:change(function(state,now)
+  local entry,lobby=state.entries[user],state.lobbies[id]
+  assert(entry and entry.job==job and entry.lobby==id and entry.accepted,"You are not a voting participant")
+  assert(lobby and lobby.phase==phase and (phase=="VoteMode" or phase=="VoteWorld")
+   and lobby.ballot.id==ballotId and now<lobby.deadline,"Voting has closed")
+  Voting.cast(lobby.ballot,user,choice)
+  local _,voted=Voting.tally(lobby.ballot)
+  if voted==Queue.formats[lobby.format] then closeBallot(lobby,now,roll) end
+ end)
+end
+
+function Queue:expireVote(id,phase,roll)
+ return self:change(function(state,now)
+  local lobby=state.lobbies[id]
+  if lobby and lobby.phase==phase and (phase=="VoteMode" or phase=="VoteWorld") and now>=lobby.deadline then
+   closeBallot(lobby,now,roll)
+  end
+ end)
+end
+
+function Queue:claimSelection(id,phase,token)
+ return self:change(function(state,now)
+  local lobby=state.lobbies[id]
+  if not lobby or lobby.phase~=phase or (lobby.selectionUntil or 0)>now then return end
+  lobby.selectionWorker=token
+  lobby.selectionUntil=now+20
+ end)
+end
+
+function Queue:advance(id,phase,worker,update)
+ return self:change(function(state,now)
+  local lobby=state.lobbies[id]
+  if not lobby or lobby.phase~=phase or lobby.selectionWorker~=worker or lobby.selectionUntil<=now then return end
+  if not update then
+   removeLobby(state,id,"Selected Arena content is unavailable. Returned to queue.",nil,now)
+   return
+  end
+  lobby.phase=update.phase
+  lobby.deadline=now+update.duration
+  lobby.ballot=update.ballot
+  lobby.winner=nil
+  lobby.selection=update.selection
+  lobby.modeSkipped=update.modeSkipped or lobby.modeSkipped
+  lobby.worldSkipped=update.worldSkipped
+  lobby.modeName=update.modeName
+  lobby.presentation=update.presentation
+  if update.ballot or update.phase=="Prepare" then
+   lobby.selectionWorker=nil
+   lobby.selectionUntil=nil
+  end
+  if update.teams then
+   for _,entry in state.entries do
+    if entry.lobby==id then entry.team=update.teams[entry.slot] end
+   end
+  end
+ end)
+end
+
+function Queue:ready(user,job,id,tank,snapshot,revision)
+ return self:change(function(state)
+  local entry,lobby=state.entries[user],state.lobbies[id]
+  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare","Preparation expired")
+  entry.tank=tank;entry.ready={snapshot=snapshot,revision=revision}
+ end)
+end
+
+function Queue:unready(user,job,id)
+ return self:change(function(state)
+  local entry,lobby=state.entries[user],state.lobbies[id]
+  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare","Preparation expired")
+  entry.ready=nil
+ end)
+end
+
+function Queue:claim(id,token)
+ return self:change(function(state,now)
+  local lobby=state.lobbies[id]
+  if not lobby or lobby.phase~="Prepare" then return end
+  for _,entry in state.entries do if entry.lobby==id and not entry.ready then return end end
+  lobby.phase="Allocating";lobby.worker=token;lobby.deadline=now+self.options.allocation
+ end)
+end
+
+function Queue:finish(id,token,deploy,reason)
+ return self:change(function(state,now)
+  local lobby=state.lobbies[id]
+  if not lobby or lobby.worker~=token or lobby.phase~="Allocating" then return end
+  if not deploy then removeLobby(state,id,reason,nil,now);return end
+  lobby.phase="Travel";lobby.deadline=now+5400
+  for _,entry in state.entries do if entry.lobby==id then entry.expires=lobby.deadline end end
+ end)
+end
+
+function Queue:close(id)
+ return self:change(function(state)
+  local lobby=state.lobbies[id]
+  if not lobby or lobby.phase~="Travel" then return end
+  for user,entry in state.entries do if entry.lobby==id then state.entries[user]=nil end end
+  state.lobbies[id]=nil
+ end)
+end
+
+return Queue

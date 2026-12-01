@@ -1,4 +1,7 @@
-check(network:GetAttribute("GameMode")=="BattleRoyale" and controls[101].mode=="OnFoot","public server ignores lab arrival data and stays Playground")
+check(network:GetAttribute("GameMode")=="BattleRoyale" and controls[101].mode=="Menu",
+ "public server ignores lab arrival data and starts in the Playground menu")
+enterPlayground(first);enterPlayground(second);advance(4)
+check(controls[101].mode=="OnFoot" and controls[102].mode=="OnFoot","both players can enter the public Playground normally")
 local travel=network:FindFirstChild("InnovationLabTravel")
 travel.OnServerEvent:Fire(first,"Enter")
 local call=departures[1]

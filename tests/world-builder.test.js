@@ -237,7 +237,11 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
  document.objects.push({id:'objective_crate',type:'builtin.crate',position:[0,0,-60],rotation:[0,0,0],scale:1,solid:true,destructible:true,hp:100});
  document.gameplay={
   sourceIdentity:'w_fixture',
-  markers:[{id:'spawn_alpha',kind:'TeamSpawnGroup',team:'alpha',capacity:3,position:[-30,0,0],heading:90,properties:{spacing:16,elevation:8}}],
+  markers:[
+   {id:'spawn_alpha',kind:'TeamSpawnGroup',team:'alpha',capacity:3,position:[-30,0,0],heading:90,properties:{spacing:16,elevation:8}},
+   {id:'west_entry',kind:'RaceCheckpoint',group:'main',position:[0,0,0],heading:90,properties:{width:16,sequence:1,checkpointGroup:'west'}},
+   {id:'ravine',kind:'ScoringZone',position:[0,0,10],heading:30,properties:{width:30,depth:24,height:12,bottomOffset:-12}},
+  ],
   objectives:[{id:'capture_crate',objectId:'objective_crate',team:'alpha',modeId:'fixture_mode',properties:{reset:true}}],
  };
  assert.deepEqual(JSON.parse(serialize(document,items)).gameplay,document.gameplay);

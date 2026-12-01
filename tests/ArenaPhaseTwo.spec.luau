@@ -119,4 +119,30 @@ assert(Filter.matches(ok(41,"ArenaListWorlds").worlds.course,{publication="withd
 ok(41,"ArenaArchiveMode",{id=duel.id,revision=1,publicationRevision=publishedMode.revision})
 rejects(41,"ArenaPublishMode",{id=duel.id,revision=2,publicationRevision=2},"Archived")
 assert(not catalog:getPointer("mode",duel.id).active)
+do
+ local Markers=require("GameplayMarkers")
+ registry:register("zone_mode",1,{rules={},formats={one_vs_one={teams={north=1,south=1}}},
+  goalHandlers={"ZoneEntryScoring"}})
+ local definition=mode("ravine_rules","zone_mode")
+ definition.objectiveRequirements={{id="ravine",name="Ravine",capability="ScoringZone",cardinality="Many"}}
+ definition.goals={{id="falls",name="Ravine falls",description="",kind="ZoneEntryScoring",scope="Everyone",endsMatch=false,objectives={"ravine"}}}
+ service:saveModeDraft(41,definition,0)
+ service:publish(41,"mode",definition.id,1,0)
+ local draft=Data.copy(original)
+ draft.id="ravine_world"
+ draft.gameplay={markers={Markers.new("ScoringZone","volume",20,0)}}
+ worldStore:save(41,draft,0)
+ local source={owner=41,id=draft.id,revision=1}
+ local settings={schemaVersion=1,enabled=true,usages={"Arena"},formats={"one_vs_one"},capabilities={},markers={},modeRules={},
+  objectiveBindings={[definition.id]={ravine={"removed_volume"}}}}
+ service:saveWorldDraft(41,"arena_ravine",source,settings,0)
+ local success,issue=pcall(service.publish,service,41,"world","arena_ravine",1,0)
+ assert(not success and tostring(issue):find("replace missing or incompatible target",1,true))
+ settings.objectiveBindings[definition.id].ravine={"volume"}
+ service:saveWorldDraft(41,"arena_ravine",source,settings,1)
+ local published=service:publish(41,"world","arena_ravine",2,0)
+ local snapshot=service:getPublished("world","arena_ravine",published.version)
+ assert(snapshot.value.document.gameplay.markers[1].kind=="ScoringZone"
+  and snapshot.value.metadata.objectiveBindings[definition.id].ravine[1]=="volume")
+end
 print("Arena Phase 2 authorization, typed configuration, catalog filters, compatibility, publication and legacy drafts passed")

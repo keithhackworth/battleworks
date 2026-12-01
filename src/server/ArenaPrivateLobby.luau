@@ -289,6 +289,7 @@ function Lobby:request(service,actor,action,args)
    players=self.options.players(actor),invited=self:incoming(actor),crossServer=coordinator~=nil,
    canResume=coordinator and not lobby and self.options.transport:assigned(actor)~=nil}
  end
+ if (action=="Create" or action=="Join") and self.options.checkQueue then self.options.checkQueue(actor) end
  if action=="Create" then
   assert(not lobby,"Leave your current lobby first")
   lobby={host=actor,members={[actor]={}},invites={},bots={},rules={},editor=args.editor==true}

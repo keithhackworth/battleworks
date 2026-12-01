@@ -18,15 +18,15 @@ local function marker(parent, size)
 	return node
 end
 
-function Picker.new(card, scroll, connect, onChange, cardHeight)
+function Picker.new(card, scroll, connect, onChange, cardHeight, onDone)
 	local closedHeight = cardHeight or 163
 	local openHeight = closedHeight + 178
 	local panel = make("Frame", card, {
-		Name = "TankColorPicker", BackgroundColor3 = Color3.fromRGB(16, 34, 44), BorderSizePixel = 0,
+		Name = if onDone then "ShapePickerControls" else "TankColorPicker", BackgroundColor3 = Color3.fromRGB(16, 34, 44), BorderSizePixel = 0,
 		Position = UDim2.new(.04, 0, 0, closedHeight), Size = UDim2.new(.92, 0, 0, 173), Visible = false,
 	})
 	local plane = make("Frame", panel, {
-		Name = "SaturationValue", Active = true, BorderSizePixel = 0,
+		Name = if onDone then "ShapeSaturationValue" else "SaturationValue", Active = true, BorderSizePixel = 0,
 		Position = UDim2.new(0, 8, 0, 8), Size = UDim2.new(1, -16, 0, 99),
 	})
 	for index, shade in ipairs({Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 0, 0)}) do
@@ -40,7 +40,7 @@ function Picker.new(card, scroll, connect, onChange, cardHeight)
 	end
 	local crosshair = marker(plane, UDim2.fromOffset(8, 8))
 	local hue = make("Frame", panel, {
-		Name = "Hue", Active = true, BorderSizePixel = 0,
+		Name = if onDone then "ShapeHue" else "Hue", Active = true, BorderSizePixel = 0,
 		Position = UDim2.fromOffset(8, 115), Size = UDim2.new(1, -16, 0, 18),
 	})
 	for i = 0, 5 do
@@ -51,11 +51,15 @@ function Picker.new(card, scroll, connect, onChange, cardHeight)
 		make("UIGradient", band, {Color = ColorSequence.new(Color3.fromHSV(i / 6, 1, 1), Color3.fromHSV((i + 1) / 6, 1, 1))})
 	end
 	local hueMarker = marker(hue, UDim2.fromOffset(5, 22))
-	local sample = make("TextLabel", panel, {
-		Name = "ColorPreview", BackgroundColor3 = Color3.fromRGB(28, 49, 59), BorderSizePixel = 0,
+	local sample = make(if onDone then "TextBox" else "TextLabel", panel, {
+		Name = if onDone then "ShapeColorPreview" else "ColorPreview", BackgroundColor3 = Color3.fromRGB(28, 49, 59), BorderSizePixel = 0,
 		TextColor3 = Color3.fromRGB(255, 255, 255), TextStrokeTransparency = 0,
 		Font = Enum.Font.Code, TextSize = 14, Position = UDim2.fromOffset(8, 141), Size = UDim2.new(.52, -8, 0, 24),
 	})
+	if onDone then
+		sample.ClearTextOnFocus = false
+		sample.PlaceholderText = "#RRGGBB"
+	end
 	local done = make("TextButton", panel, {
 		Name = "Done", Text = "Done", Font = Enum.Font.GothamMedium, TextSize = 14, BorderSizePixel = 0,
 		TextColor3 = Color3.fromRGB(237, 239, 224), BackgroundColor3 = Color3.fromRGB(40, 64, 76),
@@ -72,6 +76,12 @@ function Picker.new(card, scroll, connect, onChange, cardHeight)
 		sample.BackgroundColor3 = color
 		sample.Text = "#" .. color:ToHex()
 	end
+	local function applyHex()
+		local hex = sample.Text:match("^#?(%x%x%x%x%x%x)$")
+		if hex then h, s, v = Paint.color(hex):ToHSV() end
+		render()
+	end
+	if onDone then connect(sample.FocusLost, applyHex) end
 	local function stopDrag()
 		if active then
 			active = nil
@@ -132,7 +142,12 @@ function Picker.new(card, scroll, connect, onChange, cardHeight)
 			end
 		end)
 	end
-	connect(done.Activated, function() self:close() end)
+	connect(done.Activated, function()
+		if onDone then applyHex() end
+		local selectedRole, hex = role, sample.Text
+		self:close()
+		if onDone and selectedRole then onDone(selectedRole, hex) end
+	end)
 	return self
 end
 

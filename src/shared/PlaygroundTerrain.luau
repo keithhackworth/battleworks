@@ -112,8 +112,11 @@ end
 function T.configurationZone(data,position,clearance)
  if not data or not data.configurationZones then return nil end
  for _,zone in data.configurationZones do
-  if math.abs(position.X-zone.x)<=zone.halfX+(clearance or 0)
-   and math.abs(position.Z-zone.z)<=zone.halfZ+(clearance or 0) then return zone end
+  local x,z=position.X-zone.x,position.Z-zone.z
+  local c,s=math.cos(zone.yaw or 0),math.sin(zone.yaw or 0)
+  if math.abs(c*x-s*z)<=zone.halfX+(clearance or 0)
+   and math.abs(s*x+c*z)<=zone.halfZ+(clearance or 0)
+   and (not zone.yaw or math.abs(position.Y-zone.y)<6) then return zone end
  end
  return nil
 end

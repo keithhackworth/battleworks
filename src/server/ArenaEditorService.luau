@@ -128,6 +128,13 @@ function Editor:request(player,action,payload)
   assert(Data.finite(actor) and actor%1==0 and actor>0 and self.isPresent(player),"Player session is unavailable")
   local developer=self.authorize(actor,"admin",{})
   if action=="ArenaPermissions" then return {developer=developer} end
+  if action:sub(1,11)=="ArenaPublic" then
+   local matchmaking=self.publicQueue and self.publicQueue()
+   local verb=action:sub(12)
+   if verb=="State" and not matchmaking then return {available=false} end
+   assert(matchmaking,"Public matchmaking is unavailable in this session")
+   return matchmaking:request(actor,verb,payload or {},developer)
+  end
   if action:sub(1,12)=="ArenaPrivate" then
    local lobby=assert(self.privateLobby and self.privateLobby(),"Private Arena is unavailable")
    local verb=action:sub(13)
@@ -298,6 +305,7 @@ function Editor.connect(worlds,configuration,studio)
   authorize=authorize,requireIdentity=true,allocateModeIds=true,
   testSessions=function() return if studio then worlds.arenaTests else nil end,
   privateLobby=function() return worlds.arenaPrivate end,
+  publicQueue=function() return worlds.arenaPublic end,
   isPresent=function(player) return worlds.isPresent(player) and (not worlds.testHost or worlds.testHost==player.UserId) end,
   loadWorld=loadWorld,
   listWorlds=function(actor) return worlds.store:list(actor) end,
@@ -317,6 +325,7 @@ function Editor.connect(worlds,configuration,studio)
    return service
   end,
  })
+ worlds.arenaPublicationService=editor.service
  local busy=setmetatable({},{__mode="k"})
  local lastList=setmetatable({},{__mode="k"})
  return function(player,action,payload)

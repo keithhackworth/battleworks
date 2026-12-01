@@ -1,3 +1,4 @@
+local Shapes=require(script.Parent.WorldShapes)
 local Markers=require(script.Parent.GameplayMarkers)
 -- Shared authoring-v2 validation. Server validation supplies trusted native bounds.
 local State=require(script.Parent.WorldEditorState)
@@ -23,6 +24,7 @@ local function finite(n,min,max) return type(n)=="number" and n==n and n>=min an
 function Document.catalog(items)
  local byType,byPath={},{}
  for _,item in items do byType[item.id]=item;byPath[item.model]=item end
+ byType[Shapes.id]=Shapes.item;byPath[Shapes.asset]=Shapes.item
  return {items=items,byType=byType,byPath=byPath}
 end
 function Document.canResize(item,axis)
@@ -35,6 +37,9 @@ end
 function Document.checkEntry(doc,catalog,o)
  local item=catalog.byPath[o.asset]
  assert(item and item.id==o.type and Paths.valid(o.asset),"Asset identity is missing or conflicting")
+ assert((o.asset==Shapes.asset)==(o.shape~=nil),"Invalid authored shape")
+ local faces
+ if o.shape then o.bounds,faces=Shapes.compile(o.shape) end
  assert(type(o.id)=="string" and o.id:match("^[a-zA-Z][a-zA-Z0-9_-]*$") and #o.id<=64,"Invalid instance ID")
  assert(o.name==nil or (type(o.name)=="string" and #o.name<=100 and o.name:find("%S") and not o.name:find("%c")),"Invalid asset instance name")
  assert(type(o.solid)=="boolean" and type(o.destructible)=="boolean","Collision and destructibility must be boolean")
@@ -77,7 +82,7 @@ function Document.checkEntry(doc,catalog,o)
  if o.solid then
   local f=item.collider
   local collider=Geometry.from(o.position,o.rotation,bounds,o.scale,{f.widthFraction,f.heightFraction,f.depthFraction})
-  for _,part in (if f.fit=="faces" then Geometry.faces(collider,f.faces,f.bases,f.walls) else Geometry.cells(collider,f.boxes)) do for _,spawn in doc.spawns do
+  for _,part in (if f.fit=="faces" then Geometry.faces(collider,faces or f.faces,f.bases,f.walls) else Geometry.cells(collider,f.boxes)) do for _,spawn in doc.spawns do
    assert(not Geometry.spawnBlocked(part,math.rad(o.rotation[2]),spawn.position,if spawn.slot then 20 else 6),"Solid object overlaps a reserved tank starting area")
   end end
  end

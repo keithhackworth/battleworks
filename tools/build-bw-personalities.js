@@ -10,11 +10,12 @@ function build(entry) {
     const source = fs.readFileSync(path.join(root, 'programs/lib', name + '.bw'), 'utf8');
     return [...source.matchAll(/^function (\w+)\([^]*?(?=^function |$(?![^]))/gm)].map(match => ({name: match[1], source: match[0]}));
   });
+  const localFunctions = new Set(Array.from(program.matchAll(/^function (\w+)\(/gm), match => match[1]));
   const used = new Set();
   let scanned = program;
   for (let changed = true; changed;) {
     changed = false;
-    for (const fn of functions) if (!used.has(fn.name) && new RegExp('\\b' + fn.name + '\\s*\\(').test(scanned)) {
+    for (const fn of functions) if (!localFunctions.has(fn.name) && !used.has(fn.name) && new RegExp('\\b' + fn.name + '\\s*\\(').test(scanned)) {
       used.add(fn.name); scanned += '\n' + fn.source; changed = true;
     }
   }

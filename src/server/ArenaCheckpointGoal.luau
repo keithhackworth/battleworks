@@ -1,3 +1,4 @@
+local Objectives=require(game.ReplicatedStorage.Shared.ArenaObjectives)
 local CheckpointGoal={
  name="Reach checkpoints in order",
  defaultScope="EachParticipant",
@@ -5,23 +6,48 @@ local CheckpointGoal={
   direction={kind="enum",label="Traversal direction",default="Forward",values={"Forward","Reverse","Both"}},
   points={kind="integer",label="Points per completed sequence",default=0,min=0,max=10000},
   attribution={kind="enum",label="Award points to",default="Individual",values={"Individual","Team","IndividualAndTeam"}},
-  repeatable={kind="boolean",label="Allow repeated traversals",default=false},
+  repeatable={kind="boolean",default=false},
+  repetition={kind="enum",label="Sequence repetition",default="Single",values={"Single","Circular","Alternating","Restartable"}},
   completeGoal={kind="boolean",label="Complete goal on traversal",default=true},
  },
  objectives={capabilities={"Checkpoint"},min=1,max=32,cardinalities={Ordered=true,Route=true}},
  evaluate=function() end,
 }
 
-local function advance(attempt,route,contacts,reverse)
- local index=if reverse then #route-attempt.progress else attempt.progress+1
- if table.find(contacts,route[index]) then
-  attempt.progress+=1
-  return attempt.progress==#route
+function CheckpointGoal.resolve(schema,parameters,rules)
+ local input=table.clone(parameters or {})
+ input.repetition=Objectives.checkpointRepetition(input)
+ return rules.resolve(schema,input)
+end
+
+local function advance(attempt,route,contacts,params)
+ local length=#route
+ if attempt.progress==0 and not attempt.direction then
+  if params.direction~="Reverse" and table.find(contacts,route[1]) then attempt.direction="Forward"
+  elseif params.direction~="Forward" and table.find(contacts,route[length]) then attempt.direction="Reverse"
+  else return false end
  end
- -- A repeated start begins a fresh attempt. Unrelated routes are independent.
- local first=if reverse then route[#route] else route[1]
- if table.find(contacts,first) then attempt.progress=1 end
- return false
+ local reverse=attempt.direction=="Reverse"
+ local first=if reverse then route[length] else route[1]
+ local expected
+ if attempt.progress==length and params.repetition=="Circular" then expected=first
+ else expected=route[if reverse then length-attempt.progress else attempt.progress+1] end
+ if not expected or not table.find(contacts,expected) then return false end
+ if params.repetition=="Circular" then
+  if attempt.progress==length then attempt.progress=1;return true end
+  attempt.progress+=1
+  return false
+ end
+ attempt.progress+=1
+ if attempt.progress<length then return false end
+ if params.repetition=="Alternating" then
+  attempt.direction=if reverse then "Forward" else "Reverse"
+  attempt.progress=1
+ else
+  attempt.direction=nil
+  attempt.progress=0
+ end
+ return true
 end
 
 local function award(ctx,goal,subject,route)
@@ -30,13 +56,13 @@ local function award(ctx,goal,subject,route)
  for _,slot in ctx.config.participants do
   if slot.id==subject.id then team=slot.team;break end
  end
+ if params.points>0 then
+  if params.attribution~="Team" then ctx.score(subject.id,params.points,goal.name,true) end
+  if params.attribution~="Individual" and team then ctx.score(team,params.points,goal.name) end
+ end
  local completion={kind="CheckpointSequenceCompleted",participant=subject.id,team=team,goal=goal.id,route=route}
  ctx.note(completion.kind,completion)
  ctx.goalEvent(completion)
- if params.points<=0 then return end
- local individual=params.attribution~="Team"
- if individual then ctx.score(subject.id,params.points,goal.name,true) end
- if params.attribution~="Individual" and team then ctx.score(team,params.points,goal.name) end
 end
 
 function CheckpointGoal.event(ctx,goal,state,event,subject)
@@ -60,28 +86,23 @@ function CheckpointGoal.event(ctx,goal,state,event,subject)
  local credited
  local progress=0
  for _,id in goal.objectives do
-  if state.completedRoutes[id] and not params.repeatable then continue end
-  local route=(ctx.config.objectives or {})[id]
-  if not route or #route<(if params.repeatable then 2 else 1) then continue end
-  local attempts=state.attempts[id] or {forward={progress=0},reverse={progress=0}}
-  state.attempts[id]=attempts
-  local forward=params.direction~="Reverse" and advance(attempts.forward,route,contacts,false)
-  local reverse=params.direction~="Forward" and advance(attempts.reverse,route,contacts,true)
-  if forward or reverse then
-   -- One physical contact can intersect several route endpoints. Consume all
-   -- matching attempts, then credit the first route in authored order once.
+  if state.completedRoutes[id] and params.repetition=="Single" then continue end
+  local route=state.routes[id]
+  if not route or #route<(if params.repetition=="Single" then 1 else 2) then continue end
+  local attempt=state.attempts[id] or {progress=0}
+  state.attempts[id]=attempt
+  if advance(attempt,route,contacts,params) then
    state.completedRoutes[id]=true
-   state.attempts[id]=nil
    credited=credited or id
    progress=math.max(progress,#route)
   else
-   progress=math.max(progress,attempts.forward.progress,attempts.reverse.progress)
+   progress=math.max(progress,attempt.progress)
   end
  end
  if credited then
   state.completedSequences=(state.completedSequences or 0)+1
-  award(ctx,goal,subject,credited)
   if params.completeGoal then state.status="Complete" end
+  award(ctx,goal,subject,credited)
  end
  state.progress=progress
 end
