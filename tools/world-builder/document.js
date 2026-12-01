@@ -25,17 +25,22 @@ function attachedPose(parent,link){
  return {position:pose.slice(12,15),rotation:angles.map(n=>(n*180/Math.PI+360)%360)};
 }
 function fresh(worldId='new_world',name='New World') {return {schemaVersion:2,id:worldId,name,description:'',settings:{width:230,depth:230,ground:{material:'Grass',color:[100,112,86]},boundary:true},objects:[],spawns:[{id:'boomer_spawn',tank:'Boomer',position:[-22,0,34.5],heading:90},{id:'rattler_spawn',tank:'Rattler',position:[22,0,34.5],heading:270}],gameplay:{}};}
+function instanceName(name,at){
+ if(typeof name!=="string"||!name.trim()||Buffer.byteLength(name)>100||/[\x00-\x1f\x7f]/.test(name))fail(at,"invalid instance name");
+}
 function validateGameplay(gameplay,ids,objects,width,depth){
- keys(gameplay,['markers','objectives','sourceIdentity'],'gameplay');
+ keys(gameplay,['markers','objectives','sourceIdentity','nextInstance'],'gameplay');
  const arenaId=(value,at)=>{
   if(typeof value!=='string'||!/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(value))fail(at,'invalid Arena identifier');
  };
  if(own(gameplay,'sourceIdentity'))arenaId(gameplay.sourceIdentity,'gameplay.sourceIdentity');
+ if(own(gameplay,"nextInstance")&&(!Number.isInteger(gameplay.nextInstance)||gameplay.nextInstance<1||gameplay.nextInstance>1e9))fail("gameplay.nextInstance","invalid instance sequence");
  const markerTypes={
   TeamSpawn:{team:true,group:false,properties:{elevation:[-2000,2000,false,true]}},
   TeamSpawnGroup:{team:true,group:false,capacity:true,properties:{spacing:[1,100],elevation:[-2000,2000,false,true]}},
+  IndividualSpawn:{group:false,properties:{elevation:[-2000,2000,false,true]}},
   RaceStart:{group:true,properties:{width:[1,200]}},
-  RaceCheckpoint:{group:true,properties:{width:[1,200],sequence:[1,512,true]}},
+  RaceCheckpoint:{group:true,properties:{width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
   RaceFinish:{group:true,properties:{width:[1,200]}},
   ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
  };
@@ -50,10 +55,11 @@ function validateGameplay(gameplay,ids,objects,width,depth){
  const objectIds=new Set(objects.map(object=>object.id));
  for(const [index,marker] of (gameplay.markers||[]).entries()){
   const at='gameplay.markers['+index+']';
-  keys(marker,['id','kind','heading','position','team','group','modeId','capacity','properties'],at);
+  keys(marker,['id','name','kind','heading','position','team','group','modeId','capacity','properties'],at);
   const definition=Object.hasOwn(markerTypes,marker.kind)&&markerTypes[marker.kind];
   if(!definition)fail(at,'unsupported gameplay marker');
   unique(marker,at);
+  if(own(marker,"name"))instanceName(marker.name,at);
   vector(marker.position,3,-2000,2000,at+'.position');
   if(marker.position[1]!==0||Math.abs(marker.position[0])>width/2||Math.abs(marker.position[2])>depth/2)fail(at,'marker must be anchored inside the world');
   if(!Number.isFinite(marker.heading))fail(at,'invalid heading');
@@ -147,7 +153,7 @@ function validate(input,items){
  if(!Array.isArray(input.objects)||input.objects.length>MaxObjects)fail('objects',`expected array of up to ${MaxObjects} objects`);
  const catalog=new Map(items.map(i=>[i.id,i])),ids=new Set();
  const objects=input.objects.map((o,index)=>{
-  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','regenerationDelay','traction','sound','attachment'],at);
+  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','name','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','regenerationDelay','traction','sound','attachment'],at);
   id(o.id,`${at}.id`);if(ids.has(o.id))fail(at,'duplicate object ID');ids.add(o.id);
   let type=catalog.get(o.type);
   if(o.asset!==undefined){
@@ -172,6 +178,7 @@ function validate(input,items){
    number(o.traction,0,100,at+'.traction');
   }
   if(own(o,"regenerationDelay"))number(o.regenerationDelay,0,3600,at+".regenerationDelay");
+  if(own(o,"name"))instanceName(o.name,at);
   bool(o.solid,`${at}.solid`);bool(o.destructible,`${at}.destructible`);number(o.hp,1,100000,`${at}.hp`);
   if((o.solid||o.destructible)&&!type.collider)fail(at,'asset has no collider; configure its registry entry before enabling gameplay collision');
   const bounds=o.bounds||type.size;if(!bounds)fail(`${at}.bounds`,'asset dimensions must be measured from its Studio template');vector(bounds,3,.001,10000,`${at}.bounds`);

@@ -1,3 +1,5 @@
+local Records=require(script.Parent.ArenaRecords)
+local Goals=require(script.Parent.ArenaGoals)
 -- Match execution owns no Roblox players, storage, or workspace. Its host owns
 -- those resources and supplies an already resolved, authorized configuration.
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
@@ -13,9 +15,9 @@ local transitions={
 local classes={EditorTest=true,Private=true,Casual=true,Competitive=true}
 local participantKinds={Player=true,Bunny=true,Stationary=true}
 local events={
- TankDamaged=true,TankDestroyed=true,TankRespawned=true,PlayerEliminated=true,
+ ParticipantSpawned=true,ItemCollected=true,ObjectiveCaptured=true,TankDamaged=true,TankDestroyed=true,TankRespawned=true,PlayerEliminated=true,
  AssetDamaged=true,AssetDestroyed=true,ObjectiveCompleted=true,ZoneEntered=true,ZoneExited=true,
- CheckpointCrossed=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
+ CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
 }
 Match.events=table.freeze(events)
 
@@ -36,19 +38,39 @@ local function configuration(input)
  assert(Data.id(input.id) and classes[input.classification],"Invalid match identity or classification")
  assert(type(input.world)=="table" and type(input.world.document)=="table" and type(input.world.version)=="string","Match needs a pinned world snapshot")
  assert(type(input.mode)=="table" and Data.id(input.mode.id) and type(input.rules)=="table","Match needs a resolved mode and rules")
- assert(type(input.teams)=="table" and next(input.teams),"Match needs teams")
+ assert(type(input.teams)=="table","Match needs a participant format")
+ local individual=next(input.teams)==nil
+ Data.array(input.participants,1024)
+ if individual then
+  local min,max=input.minPlayers,input.maxPlayers
+  assert(Data.finite(min) and Data.finite(max) and min%1==0 and max%1==0 and min>=1 and min<=max
+   and #input.participants>=min and #input.participants<=max,"Invalid individual participant count")
+ end
  local counts,users,ids={},{},{}
  for team,capacity in input.teams do
   assert(Data.id(team) and Data.finite(capacity) and capacity%1==0 and capacity>=1,"Invalid match team")
   counts[team]=0
  end
- Data.array(input.participants,1024)
+ if input.teamOrder then
+  Data.ids(input.teamOrder,64)
+  for _,team in input.teamOrder do assert(counts[team]~=nil,"Unknown team in competition order") end
+  for team in counts do assert(table.find(input.teamOrder,team),"Missing team in competition order") end
+ end
+ for team,relationships in input.teamRelationships or {} do
+  assert(counts[team]~=nil and type(relationships)=="table","Unknown team relationship source")
+  for other,relationship in relationships do
+   assert(team~=other and counts[other]~=nil and table.find({"Hostile","Allied","Neutral"},relationship)
+    and input.teamRelationships[other] and input.teamRelationships[other][team]==relationship,"Invalid or asymmetric team relationship")
+  end
+ end
  assert(#input.participants>0,"Match needs participants")
  for _,participant in input.participants do
   assert(Data.id(participant.id) and not ids[participant.id] and participantKinds[participant.kind]
-   and counts[participant.team]~=nil and type(participant.tank)=="table","Invalid or repeated participant")
-  counts[participant.team]+=1
-  assert(counts[participant.team]<=input.teams[participant.team],"Team exceeds capacity: "..participant.team)
+   and (if individual then participant.team==nil else counts[participant.team]~=nil) and type(participant.tank)=="table","Invalid or repeated participant")
+  if not individual then
+   counts[participant.team]+=1
+   assert(counts[participant.team]<=input.teams[participant.team],"Team exceeds capacity: "..participant.team)
+  end
   if participant.kind=="Player" then
    local userId=participant.userId
    assert(Data.finite(userId) and userId%1==0 and userId>0 and not users[userId],"Invalid or repeated player")
@@ -86,7 +108,7 @@ end
 
 function Match:view()
  return {id=self.config.id,modeName=self.config.mode.name or self.config.mode.id,run=self.run,state=self.state,round=self.round,time=self.elapsed,
-  roundTime=self.roundElapsed,countdown=self.countdown,scores=table.clone(self.scores or {}),presentation=self.presentation,results=self.results}
+  roundTime=self.roundElapsed,individual=next(self.config.teams)==nil,countdown=self.countdown,scores=table.clone(self.scores or {}),presentation=self.presentation,goals=Goals.progress(self.goals),results=self.results}
 end
 
 function Match:diagnostics()
@@ -107,18 +129,29 @@ function Match:context()
  local selfMatch=self
  return {
   config=self.config,state={},
+  relationship=function(first,second)
+   if first==nil or second==nil then return "Neutral" end
+   if first==second then return "Allied" end
+   local relationships=selfMatch.config.teamRelationships
+   return (relationships and relationships[first] and relationships[first][second]) or selfMatch.config.mode.teamRelationship or "Hostile"
+  end,
+  goalEvent=function(event) Goals.event(selfMatch.goals,event) end,
   note=function(kind,details) selfMatch:record(kind,details) end,
   respawn=function(id)
    if not selfMatch.host.respawn then return false,"Host does not provide respawns" end
-   return selfMatch.host.respawn(selfMatch.contextValue,id)
+   local spawned,reason=selfMatch.host.respawn(selfMatch.contextValue,id)
+   if spawned then Goals.event(selfMatch.goals,{kind="TankRespawned",participant=id}) end
+   return spawned,reason
   end,
   view=function() return selfMatch:view() end,
-  score=function(team,delta,reason)
-   assert(selfMatch.state=="Active" and selfMatch.scores[team]~=nil and Data.finite(delta),"Invalid Arena score update")
-   local value=selfMatch.scores[team]+delta
+  scores=function(individual) return table.clone(if individual and next(selfMatch.config.teams) then selfMatch.individualScores else selfMatch.scores) end,
+  score=function(id,delta,reason,individual)
+   local scores=if individual and next(selfMatch.config.teams) then selfMatch.individualScores else selfMatch.scores
+   assert(selfMatch.state=="Active" and scores[id]~=nil and Data.finite(delta),"Invalid Arena score update")
+   local value=scores[id]+delta
    assert(Data.finite(value),"Arena score exceeds numeric bounds")
-   selfMatch.scores[team]=value
-   selfMatch:record("ScoreChanged",{team=team,delta=delta,score=value,reason=reason})
+   scores[id]=value
+   selfMatch:record("ScoreChanged",{subject=id,team=if individual then nil else id,delta=delta,score=value,reason=reason})
   end,
   present=function(data) selfMatch.presentation=immutable(data) end,
   status=function(id,status)
@@ -148,8 +181,17 @@ function Match:finish(result,cancelled)
  self.terminal=true
  local collected=table.clone(result)
  collected.cancelled=cancelled
+ collected.duration=collected.duration or self.activeElapsed or 0
  collected.scores=table.clone(self.scores)
+ collected.individualScores=table.clone(self.individualScores)
  collected.rounds=table.clone(self.roundResults)
+ collected.goals=Goals.progress(self.goals)
+ local measurements=self.runtime.measurements
+ if measurements and not cancelled then
+  local measured,values=pcall(measurements,self.contextValue)
+  if measured then collected.performance=values else self:record("MetricError",tostring(values)) end
+ end
+ collected.competitiveRecord=Records.result(self.config,collected)
  collected.rewardEligible=self.config.rewardEligible and not cancelled
  local ok,detail=pcall(self.hook,self,"results",immutable(collected))
  if ok then collected.mode=detail else self:record("Error",tostring(detail)) end
@@ -195,12 +237,17 @@ end
 local function initialize(self)
  return self:guard(function()
   self.run+=1
-  self.elapsed,self.roundElapsed,self.round=0,0,0
-  self.history,self.roundResults,self.scores,self.participantStatus={},{},{},{}
+  self.elapsed,self.roundElapsed,self.round,self.activeElapsed=0,0,0,0
+  self.history,self.roundResults,self.scores,self.participantStatus,self.individualScores={},{},{},{},{}
   self.terminal,self.cleanupFailed,self.results,self.presentation=false,false,nil,nil
   for team in self.config.teams do self.scores[team]=0 end
-  for _,participant in self.config.participants do self.participantStatus[participant.id]="Preparing" end
+  for _,participant in self.config.participants do
+   self.participantStatus[participant.id]="Preparing"
+   if not participant.team then self.scores[participant.id]=0 else self.individualScores[participant.id]=0 end
+  end
+  self.goals=nil
   self.contextValue=self:context()
+  self.goals=Goals.new(self.contextValue,self.runtime.defaultDestructionScoring==true)
   self:record("State","Initialized")
   self:hook("initialize")
   self:transition("Preparing");self:hostCall("prepare")
@@ -221,10 +268,14 @@ function Match:start()
 end
 
 function Match:evaluate()
- local outcome=self:hook("evaluate")
+ local outcome=Goals.evaluate(self.goals) or self:hook("evaluate")
  if outcome==nil then return end
  assert(type(outcome)=="table" and (outcome.kind=="Round" or outcome.kind=="Match"),"Invalid match outcome")
- local result=immutable(outcome.result or {})
+ local payload=outcome.result or {}
+ if self.config.mode.goalOutcome=="SharedMission" and (outcome.kind=="Match" or outcome.final==true) and payload.success==nil then
+  payload={success=false,reason=payload.reason or "Mission ended before all requirements were met"}
+ end
+ local result=immutable(payload)
  if result.winnerTeam then assert(self.config.teams[result.winnerTeam],"Unknown winning team") end
  if result.winnerParticipant then assert(self.participantStatus[result.winnerParticipant],"Unknown winning participant") end
  assert((not result.draw or not (result.winnerTeam or result.winnerParticipant)) and
@@ -252,10 +303,15 @@ function Match:step(dt)
     self:transition("Active")
     if self.round==1 then self:hook("start") end
     self:hook("startRound",self.round)
+    for _,participant in self.config.participants do
+     Goals.event(self.goals,{kind="ParticipantSpawned",participant=participant.id,team=participant.team})
+    end
    end
   else
    self.roundElapsed+=dt
+   self.activeElapsed+=dt
    self:hook("step",dt)
+   Goals.tick(self.goals,dt)
    self:evaluate()
   end
  end)
@@ -274,6 +330,7 @@ function Match:emitBatch(envelopes)
    local event=immutable(envelope)
    self:record(event.kind,event)
    self:hook("event",event)
+   Goals.event(self.goals,event)
    accepted=true
   end
   if accepted then self:evaluate() end

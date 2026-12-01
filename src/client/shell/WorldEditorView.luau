@@ -71,6 +71,8 @@ function View.new(context)
  end
  self.cameraSensitivity=row(make("TextBox",self.properties,{Name="CameraSensitivity",Size=UDim2.new(1,-8,0,28),Text="1",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
  self.selected=row(text(self.properties,"SelectedObject","Select a placed object to inspect it.",46));self.selected.Size=UDim2.new(1,-8,0,0);self.selected.AutomaticSize=Enum.AutomaticSize.Y
+ self.instanceNameLabel=row(text(self.properties,"InstanceNameLabel","Instance name",20))
+ self.instanceName=row(make("TextBox",self.properties,{Name="InstanceName",Size=UDim2.new(1,-8,0,27),Text="",PlaceholderText="Optional name",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
  for _,spec in {{"x","Position X"},{"y","Height Y (lowest point)"},{"z","Position Z"},{"pitch","Tilt X / pitch (degrees)"},{"yaw","Yaw Y (degrees)"},{"roll","Tilt Z / roll (degrees)"},{"scale","Uniform scale"},{"sizeX","Local width (studs)"},{"sizeY","Local height (studs)"},{"sizeZ","Local length (studs)"},{"hp","Durability / HP"}} do
   self.fieldLabels[spec[1]]=row(text(self.properties,spec[1].."Label",spec[2],20))
   self.fields[spec[1]]=row(make("TextBox",self.properties,{Name=spec[1],Size=UDim2.new(1,-8,0,28),Text="",PlaceholderText="—",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=Color3.fromRGB(62,73,46),TextSize=14,Font=Enum.Font.Code}))
@@ -316,6 +318,8 @@ function View:soundChoices(rows,choose,preview)
 end
 function View:selection(entry,item)
  local focused=game:GetService("UserInputService"):GetFocusedTextBox()
+ local nameable=entry~=nil and (item~=nil or entry.kind~=nil) and entry.slot==nil
+ if nameable and focused~=self.instanceName then self.instanceName.Text=entry.name or "" end
  local tractionVisible=entry~=nil and Document.canSetAssetTraction(item)
  self.assetTractionLabel.Visible=tractionVisible;self.assetTraction.Visible=tractionVisible
  if tractionVisible and focused~=self.assetTraction then
@@ -343,7 +347,7 @@ function View:selection(entry,item)
   return
  end
  for _,field in self.fields do field.TextEditable=true end
- self.selected.Text=if entry then entry.id.."\n"..entry.asset else "Select a placed object to inspect it."
+ self.selected.Text=if entry then (entry.name or entry.id).."\n"..entry.asset else "Select a placed object to inspect it."
  local values=if entry then {x=entry.position[1],y=entry.position[2],z=entry.position[3],pitch=entry.rotation[1],yaw=entry.rotation[2],roll=entry.rotation[3],scale=entry.scale,hp=entry.hp} else {}
  for axis,key in {"sizeX","sizeY","sizeZ"} do
   local field=self.fields[key]

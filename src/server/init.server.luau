@@ -358,7 +358,10 @@ local simulationTime=0
 local function bwClock(tank)
  return if diagnostics and tank.state.controlMode=="Auto" then diagnostics.clock else simulationTime
 end
-local scanner=DirectionalScanner.new(workspace,function()return scannerScene:read()end)
+local scanner=DirectionalScanner.new(workspace,function()return scannerScene:read()end,function(source,target)
+ local sessions=playerWorlds and playerWorlds.arenaTests
+ if sessions then return sessions:affiliation(source,target) end
+end)
 local function executeScan(tank,angle,hardware,observationTime)
  local started=if diagnostics then os.clock() else 0
  profileBegin("BattleWorks.Scan")
@@ -783,7 +786,11 @@ end
 Players.PlayerAdded:Connect(registerPlayer)
 Players.PlayerRemoving:Connect(function(player)
  if lab and royale then lab:clear(royale,player,true) end
- if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:depart(player.UserId) end
+ if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:depart(player.UserId) end
+ if playerWorlds and playerWorlds.arenaTests then
+  local coordinator=playerWorlds.arenaCoordinator
+  if not coordinator or not coordinator:depart(player.UserId) then playerWorlds.arenaTests:depart(player.UserId) end
+ end
  if royale then royale:remove(player)else leaveBattle(player)end
  sessions[player.UserId]=nil
  if playerWorlds then playerWorlds:remove(player) end
@@ -1307,12 +1314,15 @@ local function updateShells(now)
 			local _, before, after = PracticeTargets.impact(hit,targets,now,shell.damage)
    if worldObjects then
     local record,oldHealth,newHealth,destroyed=worldObjects:impact(hit,shell.damage,shell)
-    local attacker=tanks[shell.owner]
-    if record and attacker and attacker.arenaMatchId and playerWorlds and playerWorlds.arenaTests then
+    local source=shell.arenaSource
+    if record and source and playerWorlds and playerWorlds.arenaTests then
      local tests=playerWorlds.arenaTests
-     local details={assetId=record.id,damage=oldHealth-newHealth,health=newHealth}
-     tests:queueEvent(attacker.arenaMatchId,"AssetDamaged",attacker.arenaParticipant,details)
-     if destroyed then tests:queueEvent(attacker.arenaMatchId,"AssetDestroyed",attacker.arenaParticipant,details) end
+     local details={assetId=record.id,damage=oldHealth-newHealth,health=newHealth,attackerTeam=source.team,source=source.source}
+     tests:queueEvent(source.matchId,"AssetDamaged",source.participant,details)
+     if destroyed then
+      tests:queueEvent(source.matchId,"AssetDestroyed",source.participant,details)
+      tests:supportDestroyed(tanks,record.id,source,simulationTime)
+     end
     end
     if destroyed then
      -- Lightweight wood-chip burst, never a physics Explosion or damage source.
@@ -1591,9 +1601,12 @@ if isRoyale then
   idleSeconds=if lab then nil else 30,
   nativeSpawn=nativeSpawn,programAutonomy=bwEnabled,
   beforeJoin=if lab then function(member,id)return lab:start(royale,member,id)end else function(member,id,destination)
+   if playerWorlds and playerWorlds.arenaCoordinator and playerWorlds.arenaCoordinator.dedicated and destination~="ArenaPrivate" then
+    return false,"This server is reserved for an Arena match."
+   end
    if playerWorlds and playerWorlds.arenaHost then
     if not playerWorlds.arenaHost:admission(member.player.UserId,destination) then return false,"An Arena editor test has reserved this server." end
-    if destination=="ArenaEditorTest" then return true end
+    if destination=="ArenaEditorTest" or destination=="ArenaPrivate" then return true end
    end
    local session=sessions[member.player.UserId]
    if session and session.configuring then return false,"Wait for the current configuration save." end
@@ -1625,7 +1638,7 @@ if isRoyale then
    if playerWorlds and playerWorlds.arenaTests then
     playerWorlds.arenaTests:queueEvent(tank.arenaMatchId,"TankDestroyed",tank.arenaParticipant,{
      life=tank.arenaLife,attacker=attacker and attacker.participant,attackerTeam=attacker and attacker.team,
-     targetTeam=tank.arenaTeam,source=attacker and attacker.source or cause,cause=cause,
+     targetTeam=tank.arenaTeam,source=attacker and attacker.source or cause,cause=cause,collapse=attacker and attacker.collapse,
     })
    end
   end,
@@ -1682,7 +1695,7 @@ if isRoyale then
   end,
   notify=function(player,reading)royaleControl:FireClient(player,reading)end,
  })
- if playerWorlds and playerWorlds.studio and not isLab then
+ if playerWorlds and not isLab then
   require(script.ArenaEditorTestIntegration).install({
    worlds=playerWorlds,players=Players,royale=royale,sessions=sessions,tanks=tanks,
    battlefieldAvailable=function() return not normalArena and next(battles)==nil end,
@@ -1690,7 +1703,14 @@ if isRoyale then
    spawnTank=createTank,removeTank=removeTank,
    spawnClear=function(slot,pose) return require(script.ArenaSpawnSafety).clear(slot,pose,worldSettings,worldObjects,tanks) end,
    http=game:GetService("HttpService"),
+   distributed=not RunService:IsStudio(),
+   reconnectTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaReconnectTimeout")) or 60,10,180),
+   admissionTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaAdmissionTimeout")) or 30,5,120),
   })
+  if game.BindToClose then game:BindToClose(function()
+   playerWorlds.arenaPrivate:shutdown()
+   if playerWorlds.arenaCoordinator then playerWorlds.arenaCoordinator:shutdown() end
+  end) end
  end
  for _,player in Players:GetPlayers()do royale:register(player)end
  Players.CharacterAutoLoads=true
@@ -1793,6 +1813,8 @@ end
 local accumulator, snapshotClock = 0, 0
 RunService.Heartbeat:Connect(function(dt)
  if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1)) end
+ if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:step() end
+ if playerWorlds and playerWorlds.arenaCoordinator then playerWorlds.arenaCoordinator:tick() end
  -- A temporary editor playtest keeps its existing lifecycle until the
  -- shared Training Grounds world is restored.
  if royale and not normalArena and not royale:simulationActive() then
@@ -1905,18 +1927,27 @@ RunService.Heartbeat:Connect(function(dt)
         for _,record in contactBodies do
             local tank=tanks[record.id]
             Simulation.reconcileGround(tank.state,environment,record.carryVelocity~=nil)
-            if Simulation.stepDeepWater(tank.state,environment.terrainSettings,Config.Step,environment) then
+            local drowned=Simulation.stepDeepWater(tank.state,environment.terrainSettings,Config.Step,environment)
+            -- Authored worlds are walled. This catches tanks that escape the wall solver.
+            local outside=tank.arenaMatchId and (math.abs(tank.state.position.X)>mapSize.X/2+1 or math.abs(tank.state.position.Z)>mapSize.Y/2+1)
+            local hazard=if outside then "World boundary" elseif drowned then "Deep water" else nil
+            local tests=playerWorlds and playerWorlds.arenaTests
+            local collapse=if tank.supportLoss and tests then tests:supportCause(tank,simulationTime,outside) else nil
+            if hazard then
                 local battle=if tank.public then royale.battle else battles[tank.owner]
                 local beforeHealth=tank.state.health
                 if battle and Battle.environmentDamage(battle,tank) then
                     if tank.arenaMatchId and playerWorlds and playerWorlds.arenaTests then
                      playerWorlds.arenaTests:queueEvent(tank.arenaMatchId,"TankDamaged",tank.arenaParticipant,{
-                      life=tank.arenaLife,damage=beforeHealth,targetTeam=tank.arenaTeam,source="Deep water",cause="Environment",
+                      life=tank.arenaLife,damage=beforeHealth,targetTeam=tank.arenaTeam,source=hazard,cause="Environment",
                      })
                     end
-                    if tank.public then royale:destroyed(tank,if tank.arenaMatchId then {source="Deep water"} else nil,nil,"Environment")
+                    if tank.public then royale:destroyed(tank,if tank.arenaMatchId then {source=hazard,collapse=collapse} else nil,nil,"Environment")
                     elseif multiplayer then tank.respawnAt=simulationTime+3 end
                 end
+            end
+            if tests and tank.arenaMatchId then
+             tests:checkpoints(tank,tank.state.motionStepStart,tank.state.position)
             end
             MovementTelemetry.update(tank.state,tank.state.motionStepStart,Config.Step)
             tank.hitbox.CFrame=CFrame.new(tank.state.position+Vector3.new(0,Components.get(tank.state).Chassis.HitboxHeight,0))*CFrame.Angles(0,tank.state.yaw,0)

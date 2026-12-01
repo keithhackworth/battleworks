@@ -37,9 +37,9 @@ function App.new(parent, options)
 	local instances = {}
 	local visibleLayout
 	local router
-	local editorView = false
+	local editorView, arenaLobby = false, false
 	local function updateVisibility()
-		gui.Enabled = not (editorView and parent:GetAttribute("BattleWorksGameplayActive")==true)
+		gui.Enabled = not ((editorView or arenaLobby) and parent:GetAttribute("BattleWorksGameplayActive")==true)
 	end
 	local gameplayChanged = parent:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(updateVisibility)
 
@@ -80,6 +80,7 @@ function App.new(parent, options)
 		end
 		visibleLayout = layout
 		editorView = page.editor == true
+		arenaLobby = page.arenaLobby == true
 		updateVisibility()
 		root.BackgroundTransparency = if page.playground and not editorView then 1 else 0
 		if layout.setPlayground then layout:setPlayground(page.playground == true, editorView) end

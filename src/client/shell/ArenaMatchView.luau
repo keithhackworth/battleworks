@@ -24,11 +24,18 @@ function View.summary(match)
  if presentation.showRound then table.insert(lines,"Round "..match.round) end
  if match.state=="Countdown" then table.insert(lines,"Starts in "..math.ceil(match.countdown)) end
  if type(presentation.remaining)=="number" then table.insert(lines,"Time remaining   "..math.ceil(math.max(0,presentation.remaining))) end
- values(lines,match.scores,"Team ")
+ values(lines,match.scores,if match.individual then "Participant " else "Team ")
+ for _,goal in match.goals or {} do
+  if goal.endsMatch then
+   local objective=if goal.description and goal.description~="" then goal.description else goal.name
+   table.insert(lines,objective..(if goal.subject then " • "..goal.subject else "").." • "..goal.status.." ("..goal.progress..")")
+  end
+ end
  values(lines,presentation.stats,"")
  values(lines,presentation.status,"")
  if result then
   if result.cancelled then table.insert(lines,"Match cancelled")
+  elseif result.success~=nil and not result.reason then table.insert(lines,if result.success then "Mission accomplished" else "Mission failed")
   elseif result.draw then table.insert(lines,"Draw")
   elseif result.winnerTeam then table.insert(lines,"Winning team   "..result.winnerTeam)
   elseif result.winnerParticipant then table.insert(lines,"Winner   "..result.winnerParticipant) end
@@ -44,7 +51,7 @@ function View.diagnostics(info)
  local lines={"Match "..info.id.." / "..info.state,"Snapshot "..info.snapshot,"Mode "..info.mode.id}
  values(lines,info.rules,"Rule ")
  for _,participant in info.participants do
-  table.insert(lines,participant.id.." / "..participant.kind.." / "..participant.team.." / "..(participant.status or "Pending"))
+  table.insert(lines,participant.id.." / "..participant.kind.." / "..(participant.team or "Individual").." / "..(participant.status or "Pending"))
  end
  for _,event in info.events do
   local detail=event.detail

@@ -102,6 +102,8 @@ function Presentation.install(view, context, ui)
 	Skin.metal(toolbar, nil, 0.35)
 	Skin.metal(view.left, nil, 0.75)
 	view.selected.Parent = inspector
+	view.instanceNameLabel.Parent = inspector
+	view.instanceName.Parent = inspector
 	view.selected.AutomaticSize = Enum.AutomaticSize.None
 	view.selected.TextSize = 12
 	local groups = {}
@@ -516,7 +518,7 @@ function Presentation.install(view, context, ui)
 
 
 	view.objectiveFields = {}
-	for index, entry in ipairs({{"id","Objective ID"},{"team","Objective team (optional)"},{"modeId","Objective game mode (optional)"}}) do
+	for index, entry in ipairs({{"id","Objective ID"},{"team","Objective team (optional)"},{"modeId","Objective game mode (optional)"},{"group","Objective group (optional)"}}) do
 		local label = text(groups.Placement, entry[1].."ObjectiveLabel", entry[2], 21)
 		label.LayoutOrder = 300 + index*2
 		local field = make("TextBox", groups.Placement, {Name=entry[1].."ObjectiveField",Text="",ClearTextOnFocus=false,
@@ -583,7 +585,7 @@ function Presentation.install(view, context, ui)
 	for _, rows in ipairs({view.soundFields, view.spinFields, view.motionFields, view.waypointFields}) do
 		for _, row in pairs(rows) do Skin.field(view, row.field) end
 	end
-	for _, control in ipairs({view.grid, view.brushTraction, view.assetTraction, view.regenerationDelay, view.cameraSensitivity}) do
+	for _, control in ipairs({view.instanceName, view.grid, view.brushTraction, view.assetTraction, view.regenerationDelay, view.cameraSensitivity}) do
 		Skin.field(view, control)
 	end
 	for _, part in ipairs({shared, brushSettings, assetPreview, view.soundRelationships, view.brushPanel}) do
@@ -610,8 +612,11 @@ function Presentation.install(view, context, ui)
 		local content = y + headerHeight + 4
 		area(view.selected, 9, content, w - 18, 34)
 		area(view.objectActions, 9, content + 37, w - 18, 25)
-		area(view.startDetails, 9, content + 64, w - 18, 39)
-		local fieldsTop = content + (if start then 105 else 65)
+		local nameHeight = if view.instanceName.Visible then 29 else 0
+		area(view.instanceNameLabel, 9, content + 65, 74, 25)
+		area(view.instanceName, 84, content + 65, w - 93, 25)
+		area(view.startDetails, 9, content + 64 + nameHeight, w - 18, 39)
+		local fieldsTop = content + nameHeight + (if start then 105 else 65)
 		for _, group in pairs(groups) do area(group, 4, fieldsTop, w - 8, h - fieldsTop - 4) end
 		area(view.soundRelationships, 4, fieldsTop, w - 8, h - fieldsTop - 4)
 		area(view.brushPanel, 4, content, w - 8, h - content - 4)
@@ -708,6 +713,8 @@ function Presentation.install(view, context, ui)
 		self.startDetails.Visible = start
 		self.selected.Visible = not browsing and current ~= "Terrain" and (selected or not start)
 		self.objectActions.Visible = not browsing and selected and current ~= "Terrain"
+		local nameable = self.objectActions.Visible and (selection.asset ~= nil or selection.kind ~= nil)
+		self.instanceNameLabel.Visible, self.instanceName.Visible = nameable, nameable
 		for _, control in ipairs({self.duplicate, self.deleteCommand}) do
 			control.Interactable = selected
 			Skin.refresh(control)

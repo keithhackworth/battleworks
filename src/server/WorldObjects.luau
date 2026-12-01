@@ -106,7 +106,7 @@ function Objects:add(model,spec)
  end
  end
  local material=Materials.withAssetTraction(Materials.fromMaterial((model.PrimaryPart or Visual.parts(model)[1]).Material),spec.traction)
- for _,geometry in geometries do geometry.material=material end
+ for _,geometry in geometries do geometry.material=material; geometry.assetId=spec.id end
  local record={id=spec.id,model=model,proxy=proxies[1],proxies=proxies,body=bodies[1],bodies=bodies,geometry=geometries[1],geometries=geometries,visuals=visuals,solid=v.solid,destructible=v.destructible,regenerates=v.regenerates~=false,regenerationDelay=v.regenerationDelay or Document.DefaultRegenerationDelay,maxHealth=v.hp,health=v.hp,destroyed=v.destructible and v.hp<=0}
  for _,proxy in proxies do self.byPart[proxy]=record end
  self.records[record.id]=record;self.placements[record.id].record=record

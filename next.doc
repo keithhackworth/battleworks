@@ -1,0 +1,66 @@
+ Extend the checkpoint goal architecture to support repeatable scoring events in addition to
+  course and goal completion.
+
+  A checkpoint sequence must support:
+
+  • An ordered collection of bound world checkpoints.
+  • Forward-only, reverse-only, or bidirectional traversal.
+  • Individual participant progress tracking.
+  • Configurable points awarded upon successful sequence completion.
+  • Individual and/or team score attribution.
+  • Optional repeated sequence completion.
+  • Optional goal completion upon successful traversal.
+  • Multiple independent checkpoint sequences contributing to the same scoring goal.
+
+  For example, in Falling Bridges, each bridge has an entrance, midpoint, and exit checkpoint.
+  A participant earns one point every time they successfully traverse any complete bridge
+  sequence in an allowed direction.
+
+  Prevent scoring exploits:
+
+  • Skipping required checkpoints must not award points.
+  • Repeatedly entering the final checkpoint must not award additional points.
+  • Each participant must independently complete the entire sequence.
+  • Overlapping checkpoint triggers must not generate duplicate completion events.
+  • A completed repeatable sequence must rearm appropriately before another traversal can
+    count.
+
+  • Teleportation, respawning, and match restarts must not accidentally complete sequences.
+  • Define whether participant destruction resets incomplete sequence progress.
+
+  All checkpoint progress and scoring must be authoritative and server-side.
+
+  Emit sequence completion and scoring events through the existing shared Arena goal
+  architecture. Do not introduce a separate scoring engine.
+
+  Support combining checkpoint scoring with existing destruction scoring, score thresholds,
+  team goals, individual goals, and mission-wide goal composition.
+
+  Add the relevant configuration controls to the Goals category and reuse the World Editor
+  objective binding infrastructure for checkpoint collections.
+
+  Preserve ordinary racing and timed course completion behavior.
+
+  Add regression tests for ordered traversal, reverse traversal, skipped checkpoints, repeated
+  crossings, independent bridge sequences, simultaneous participants, score attribution, and
+  duplicate scoring prevention.
+
+Checkpoint sequence progress must persist when a participant exits a checkpoint volume. Exiting and reentering the same checkpoint must not advance sequence progress or award points.
+
+Support configurable sequence repetition modes:
+
+- Single completion: Complete the sequence once.
+- Circular: Repeat the ordered sequence as a continuous circuit.
+- Alternating: Traverse the sequence forward, then backward, repeatedly.
+- Restartable: Return to the initial checkpoint to begin another traversal without awarding points for the return trip.
+
+For alternating sequences, each completed directional traversal may award points independently.
+
+For example, a Falling Bridges world defines checkpoint groups A and B on opposite sides of a river. Initial entry establishes the participant's starting checkpoint without awarding points. A → B awards one point, B → A awards another point, and so on. Leaving and reentering A or B without visiting the opposite checkpoint awards nothing.
+
+Allow checkpoint groups to contain multiple trigger volumes representing equivalent locations.
+
+Maintain independent server-authoritative sequence state for each participant. Death, respawning, and teleportation must not generate artificial crossing points. Respawning should invalidate incomplete traversal progress and require establishing a valid starting checkpoint again.
+
+Add regression tests for repeated entry, alternating traversal, circular traversal, multiple equivalent checkpoint volumes, and respawn-related scoring exploits.
+

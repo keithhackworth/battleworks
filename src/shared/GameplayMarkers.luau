@@ -10,16 +10,27 @@ end
 
 local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
 
-Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","RaceStart","RaceCheckpoint","RaceFinish","ObjectiveZone"}
+Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","RaceStart","RaceCheckpoint","RaceFinish","ObjectiveZone"}
 Markers.types={
  LegacyStart={label="Numbered start",placement="legacy"},
  TeamSpawn={label="Team spawn",placement="terrain",shape="spawn",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation}},
  TeamSpawnGroup={label="Team spawn group",placement="terrain",shape="group",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation,capacity=number("Spawn capacity",2,1,64,true),spacing=number("Spacing (studs)",16,1,100)}},
+ IndividualSpawn={label="Individual spawn",placement="terrain",shape="spawn",color={126,219,207},fields={group=group,modeId=mode,elevation=elevation}},
  RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
- RaceCheckpoint={label="Race checkpoint",placement="terrain",shape="line",color={247,186,59},fields={group=race,modeId=mode,width=number("Gate width",16,1,200),sequence=number("Sequence",1,1,512,true)}},
+ RaceCheckpoint={label="Checkpoint",placement="terrain",shape="checkpoint",color={247,186,59},fields={group=race,modeId=mode,width=number("Checkpoint width",16,1,200),depth={label="Checkpoint depth",kind="number",default=4,min=1,max=200,optional=true},height={label="Checkpoint height",kind="number",default=12,min=1,max=200,optional=true},sequence=number("Sequence",1,1,512,true)}},
  RaceFinish={label="Race finish",placement="terrain",shape="line",color={242,235,221},fields={group=race,modeId=mode,width=number("Gate width",16,1,200)}},
  ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Radius",12,1,100)}},
 }
+
+function Markers.checkpointSize(marker)
+ local props=marker.properties
+ return Vector3.new(props.width,props.height or 12,props.depth or 4)
+end
+
+function Markers.checkpointPose(marker,ground)
+ local size=Markers.checkpointSize(marker)
+ return CFrame.new(marker.position[1],ground+size.Y/2,marker.position[3])*CFrame.Angles(0,-math.rad(marker.heading),0)
+end
 
 function Markers.list(document)
  return document.gameplay and document.gameplay.markers or {}
@@ -62,12 +73,14 @@ end
 
 function Markers.validate(document,ids)
  local gameplay=document.gameplay or {}
- Data.keys(gameplay,{markers=true,objectives=true,sourceIdentity=true})
+ Data.keys(gameplay,{markers=true,objectives=true,sourceIdentity=true,nextInstance=true})
  assert(gameplay.sourceIdentity==nil or Data.id(gameplay.sourceIdentity),"Invalid saved world identity")
+ assert(gameplay.nextInstance==nil or (Data.finite(gameplay.nextInstance) and gameplay.nextInstance>=1 and gameplay.nextInstance<=1000000000 and gameplay.nextInstance%1==0),"Invalid instance sequence")
  Data.array(Markers.list(document),512)
  for _,marker in Markers.list(document) do
-  Data.keys(marker,{kind=true,id=true,heading=true,position=true,properties=true,team=true,group=true,modeId=true,capacity=true})
+  Data.keys(marker,{kind=true,id=true,name=true,heading=true,position=true,properties=true,team=true,group=true,modeId=true,capacity=true})
   assert(Data.id(marker.id) and not ids[marker.id],"Invalid or duplicate marker ID")
+  if marker.name~=nil then Data.text(marker.name,100,true) end
   ids[marker.id]=true
   local fields=assert(Markers.types[marker.kind] and Markers.types[marker.kind].fields,"Unknown gameplay marker type")
   Data.array(marker.position,3)
@@ -101,6 +114,6 @@ end
 
 function Markers.label(marker)
  local definition=Markers.types[marker.kind]
- return definition.label..(if marker.team then " / "..marker.team elseif marker.properties.sequence then " "..marker.properties.sequence else "")
+ return (if marker.name then marker.name.." / " else "")..definition.label..(if marker.team then " / "..marker.team elseif marker.properties.sequence then " "..marker.properties.sequence else "")
 end
 return Markers

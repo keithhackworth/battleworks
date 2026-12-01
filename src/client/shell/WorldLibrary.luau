@@ -1,3 +1,4 @@
+local ArenaFormats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 -- Private saved-world UI. All network waits are cancellable from this screen.
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
 local Filter=require(game.ReplicatedStorage.Shared.ArenaWorldFilter)
@@ -197,7 +198,7 @@ function Library:fetchArena(epoch)
   for id,name in formats do availableFormats[id]=name end
   for _,info in self.arena do
    for _,mode in info.modes or {} do names[mode.id]=mode.name end
-   for _,format in info.metadata.formats do availableFormats[format]=availableFormats[format] or format end
+   for _,format in info.metadata.formats do availableFormats[format]=availableFormats[format] or ArenaFormats.label(format) end
   end
   self.arenaChoices={arena={{id=true,name="Eligible"}},private={{id=true,name="Ready"}},mode=choices(names),
    assignment=choices(names),format=choices(availableFormats),publication=choices({

@@ -38,6 +38,12 @@ local function markerModel(parent,marker,height,editable)
  local size=if definition.shape=="line" then Vector3.new(props.width,.2,2)
   elseif definition.shape=="group" then Vector3.new((marker.capacity-1)*props.spacing+8,.2,8)
   elseif definition.shape=="zone" then Vector3.new(props.radius*2,.2,props.radius*2) else Vector3.new(8,.2,8)
+ if definition.shape=="checkpoint" then
+  size=Markers.checkpointSize(marker)
+  local volume=part(model,"CheckpointVolume",size,Markers.checkpointPose(marker,height),color,.76)
+  volume.CanQuery=editable
+  size=Vector3.new(size.X,.2,size.Z)
+ end
  local base=part(model,"MarkerArea",size,pose,color,.45);base.CanQuery=editable
  if definition.shape=="zone" then base.Shape=Enum.PartType.Cylinder;base.Size=Vector3.new(.2,size.X,size.Z);base.CFrame=pose*CFrame.Angles(0,0,math.pi/2) end
  part(model,"Facing",Vector3.new(.5,.23,4),pose*CFrame.new(0,.2,-3),color)
@@ -300,8 +306,8 @@ function Scene:sync(document,catalog,preview)
   for _,marker in Markers.list(document) do
    starts[marker.id]=true
    local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
-   local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0}
-   for _,name in {"sequence","width","spacing","radius"} do table.insert(key,marker.properties[name] or 0) end
+   local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
+   for _,name in {"sequence","width","depth","height","spacing","radius"} do table.insert(key,marker.properties[name] or 0) end
    key=table.concat(key,":")
    local old=self.spawnModels[marker.id]
    if not old or old.key~=key then

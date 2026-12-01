@@ -1077,17 +1077,29 @@ do
   table.insert(requests,{action=action,payload=payload})
   if action=="ArenaGames" then
    return {ok=true,drafts={},worlds={{arenaId="test_world",name="Training Map"}},publications={},implementations={{
-    key="fixture",version=1,executable=false,formats={one_vs_one={teams={first=1,second=1}},two_vs_two={teams={first=2,second=2}},three_vs_three={teams={first=3,second=3}}},
+    key="fixture",version=1,executable=false,formatLimits={perTeam=6,total=12},formats={one_vs_one={teams={first=1,second=1}},two_vs_two={teams={first=2,second=2}},three_vs_three={teams={first=3,second=3}}},
+    goalHandlers={DestructionPoints={name="Tank destruction scoring",parameters={}},
+     ReachScore={name="Reach a score",parameters={target={label="Target score",default=10}}}},
     rules={duration={kind="integer",default=120,min=30,max=900,privateOverride=true,worldOverride=true},
      weapons={kind="boolean",default=true},manual={kind="boolean",default=true},respawn={kind="boolean",default=true,privateOverride=true},
+     environmentKills={kind="boolean",default=false},environmentPoints={kind="integer",default=1,min=0,max=100},
+     environmentLastAttacker={kind="boolean",default=false},environmentCreditWindow={kind="decimal",default=8,min=0,max=60},
      respawnDelay={kind="integer",default=3,min=0,max=60,worldOverride=true}},
    }}}
   end
-  if action=="ArenaSaveMode" then return {ok=true,draft={revision=1,value=payload.mode}} end
+  if action=="ArenaSaveMode" then
+   local mode=table.clone(payload.mode);mode.id="fixture_mode"
+   return {ok=true,draft={revision=1,value=mode}}
+  end
   if action=="ArenaPublishMode" then return {ok=true,publication={active=true,revision=2,draftRevision=1}} end
   if action=="ArenaWorld" then
-   return {ok=true,world={source={id="fixture",revision=1},revision=0,formats={"one_vs_one"},modes={},
-    metadata={enabled=false,formats={},modeRules={}}}}
+   return {ok=true,world={source={id="fixture",revision=1},revision=0,formats={"one_vs_one"},
+    metadata={enabled=false,formats={},modeRules={}},
+    modes={{id="fixture_mode",name="Fixture",policy="AnyCompatibleWorld",formats={},rules={},
+     objectives={{id="tower",name="North Tower",capability="Destructible",cardinality="One"}},
+     targets={north={id="north",name="North Tower",capability="Destructible"},
+      south={id="south",name="South Tower",capability="Destructible"}}}}}}
+
   end
   return {ok=false,message="Test validation feedback"}
  end
@@ -1107,7 +1119,7 @@ do
  local function category(name) manager.railButtons[name].Activated:Fire() end
  check(manager.identity.Text=="Untitled game mode" and manager.rows.description.frame:FindFirstChild("description").MultiLine,
   "a new draft has a persistent header and multiline metadata")
- typeInto(manager.rows.id.frame:FindFirstChild("id"),"fixture_mode")
+ check(not manager.rows.id,"a new mode does not expose an internal identifier")
  typeInto(manager.rows.name.frame:FindFirstChild("name"),"Fixture Match")
  typeInto(manager.rows.thumbnail.frame:FindFirstChild("thumbnail"),"12345")
  check(manager.scroll:FindFirstChild("ThumbnailPreview").Image=="rbxassetid://12345","valid thumbnail IDs update the preview")
@@ -1115,9 +1127,49 @@ do
  local formats=manager.rows.formats.frame
  check(formats:FindFirstChild("one_vs_one").Position.X.Scale<formats:FindFirstChild("two_vs_two").Position.X.Scale
   and formats:FindFirstChild("two_vs_two").Position.X.Scale<formats:FindFirstChild("three_vs_three").Position.X.Scale,"formats are ordered left to right")
- formats:FindFirstChild("one_vs_one").Activated:Fire()
- category("Combat & Scoring")
+ check(formats:FindFirstChild("one_vs_one"):GetAttribute("Checked"),"new drafts default to 1v1")
+ local capacities=manager.scroll:FindFirstChild("CustomFormat")
+ typeInto(capacities:FindFirstChild("First"),"1")
+ typeInto(capacities:FindFirstChild("Second"),"3")
+ category("Combat & Equipment")
+ category("Teams & Players")
+ capacities=manager.scroll:FindFirstChild("CustomFormat")
+ check(capacities:FindFirstChild("Second").Text=="3","pending custom capacities survive switching categories")
+ capacities:FindFirstChild("Add").Activated:Fire()
+ local custom=manager.scroll:FindFirstChild("teams_1_3")
+ check(manager.mode.formats[2].teamSizes[2]==3 and custom and custom:GetAttribute("Checked"),
+  "added custom formats appear selected")
+ custom.Activated:Fire()
+ check(#manager.mode.formats==1 and not manager.scroll:FindFirstChild("teams_1_3"),
+  "deselecting a custom format removes it from the draft")
+ category("Combat & Equipment")
  check(manager.rows.weapons.frame:FindFirstChild("Default"):GetAttribute("Checked"),"weapons use an actual toggle indicator")
+ category("Goals")
+ check(manager.scroll:FindFirstChild("AddGoal") and not manager.rows.environmentKills and not manager.scroll:FindFirstChild("GoalName"),
+  "a new goal list starts empty with only the add action")
+ manager.scroll:FindFirstChild("AddGoal").Activated:Fire()
+ check(not manager.scroll:FindFirstChild("ChooseGoal_DestructionPoints"),"scoring stays out of the goal picker")
+ manager.scroll:FindFirstChild("ChooseGoal_ReachScore").Activated:Fire()
+ local row=manager.scroll:FindFirstChild("GoalListRow")
+ check(row and row:FindFirstChild("EditGoal") and row:FindFirstChild("DeleteGoal"),"goals have list-row edit and delete actions")
+ typeInto(manager.scroll:FindFirstChild("GoalDescription"),"Destroy opposing tanks.")
+ check(row:FindFirstChild("GoalSummary").Text:find("Destroy opposing tanks.",1,true),"custom objective text updates its summary")
+ manager.scroll:FindFirstChild("AddGoal").Activated:Fire()
+ manager.scroll:FindFirstChild("ChooseGoal_ReachScore").Activated:Fire()
+ row=manager.scroll:FindFirstChild("GoalListRow")
+ row:FindFirstChild("MoveGoalDown").Activated:Fire()
+ check(manager.mode.goals[2].description=="Destroy opposing tanks.","down arrow reorders the goal draft")
+ row=manager.scroll:FindFirstChild("GoalListRow")
+ row:FindFirstChild("DeleteGoal").Activated:Fire()
+ check(#manager.mode.goals==1 and manager.mode.goals[1].kind=="ReachScore","delete removes the selected row's goal")
+ manager.scroll:FindFirstChild("GoalListRow"):FindFirstChild("EditGoal").Activated:Fire()
+ manager.scroll:FindFirstChild("DestructionScoring"):FindFirstChild("Toggle").Activated:Fire()
+ check(manager.mode.goals[2].kind=="DestructionPoints","the separate scoring rule enables the existing scoring handler")
+ check(manager.rows.environmentKills and not manager.rows.environmentPoints,"disabled environmental settings are initially hidden")
+ manager.rows.environmentKills.frame:FindFirstChild("Default").Activated:Fire()
+ check(manager.rows.environmentPoints and not manager.rows.environmentCreditWindow,"enabling environmental kills exposes scoring but keeps fallback settings conditional")
+ manager.rows.environmentLastAttacker.frame:FindFirstChild("Default").Activated:Fire()
+ check(manager.rows.environmentCreditWindow,"last-attacker attribution exposes its window")
  category("Match Rules")
  local duration=manager.rows.duration.frame
  check(duration:FindFirstChild("HostOverride") and duration:FindFirstChild("WorldOverride"),"override permissions share the setting row")
@@ -1154,7 +1206,7 @@ do
  check(requests[#requests].payload.revision==1 and manager.publish.Text=="Update Publication","publishing uses the saved revision and updates the permanent footer")
  category("General")
  local name=manager.rows.name.frame:FindFirstChild("name")
- check(not manager.rows.id.frame:FindFirstChild("id").TextEditable,"the stable ID becomes read-only after saving")
+ check(not manager.rows.id and manager.mode.id=="fixture_mode","the saved draft adopts its server-generated identity")
  typeInto(name,"Pending rename")
  check(controller.view:dismissPresentation() and dialog.frame.Visible and manager.actions:FindFirstChild("DiscardChanges"),"Escape asks before discarding unsaved manager edits")
  manager.actions:FindFirstChild("DiscardChanges").Activated:Fire()
@@ -1164,8 +1216,19 @@ do
  dialog:openWorld("fixture",false)
  control("OFF  /  Arena eligibility").Activated:Fire()
  control("OFF  /  1v1").Activated:Fire()
+ control("Choose targets for North Tower").Activated:Fire()
+ local search
+ for _,child in dialog.list:GetChildren() do if child:IsA("TextBox") then search=child;break end end
+ typeInto(search,"north")
+ check(control("North Tower").Visible and not control("South Tower").Visible,"the binding selector filters by meaningful names")
+ control("North Tower").Activated:Fire()
+ for _,child in dialog.list:GetChildren() do if child:IsA("TextBox") then typeInto(child,"south");break end end
+ control("South Tower").Activated:Fire()
+ for _,child in dialog.targetFooter:GetChildren() do if child.Text=="Use Selected Targets" then child.Activated:Fire();break end end
  control("Save Arena configuration").Activated:Fire()
  local request=requests[#requests]
+ check(request.payload.metadata.objectiveBindings.fixture_mode.tower[1]=="north" and request.payload.metadata.objectiveBindings.fixture_mode.tower[2]=="south",
+  "Destroy Asset accepts multiple named instance IDs from a legacy single-target objective")
  check(request.payload.metadata.enabled and request.payload.metadata.formats[1]=="one_vs_one" and request.payload.sourceRevision==1,
   "World Settings submits the selected formats for the exact saved revision")
  dialog:hide()

@@ -1,6 +1,10 @@
+local Records=require(script.Parent.ArenaRecords)
+local Goals=require(script.Parent.ArenaGoals)
 local Shared=game.ReplicatedStorage.Shared
+local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Rules=require(Shared.ArenaRules)
+local Objectives=require(Shared.ArenaObjectives)
 local Registry={}
 Registry.__index=Registry
 
@@ -50,6 +54,7 @@ function Registry:register(key,version,implementation)
  assert(not versions[version],"Implementation version already registered")
  Rules.checkSchema(implementation.rules,self.resolveReference)
  checkRequirements(implementation.requirements)
+ Goals.describe(implementation.goalHandlers)
  assert(type(implementation.formats)=="table" and next(implementation.formats),"Implementation needs supported formats")
  local shapes={}
  for id,format in implementation.formats do
@@ -74,8 +79,8 @@ function Registry:register(key,version,implementation)
  for id,shape in shapes do self.formatShapes[id]=shape end
 end
 
-local runtimeHooks={validateParticipants=true,validateRules=true,canDamage=true,canFire=true,fired=true,canControl=true,validateTank=true,initialize=true,deploy=true,countdown=true,start=true,startRound=true,step=true,event=true,
- evaluate=true,roundComplete=true,resetRound=true,results=true,cleanup=true}
+local runtimeHooks={participantDisconnected=true,participantConnectionChanged=true,validateParticipants=true,validateRules=true,canDamage=true,canFire=true,fired=true,canControl=true,validateTank=true,initialize=true,deploy=true,countdown=true,start=true,startRound=true,step=true,event=true,
+ evaluate=true,measurements=true,roundComplete=true,resetRound=true,results=true,cleanup=true}
 
 function Registry:registerRuntime(key,version,runtime)
  local definition=assert(self:get(key,version),"Register the authoring descriptor first")
@@ -85,7 +90,9 @@ function Registry:registerRuntime(key,version,runtime)
  assert(type(runtime.evaluate)=="function","Match runtime requires a completion evaluator")
  local versions=self.runtimes[key] or {}
  assert(not versions[version],"Runtime already registered")
- versions[version]=table.freeze(table.clone(runtime))
+ local executable=table.clone(runtime)
+ executable.defaultDestructionScoring=definition.defaultDestructionScoring==true
+ versions[version]=table.freeze(executable)
  self.runtimes[key]=versions
 end
 
@@ -105,7 +112,7 @@ function Registry:describe()
  local result={}
  for key,versions in self.implementations do
   for version,implementation in versions do
-   table.insert(result,{key=key,version=version,executable=implementation.executable~=false,playable=self:runtime(key,version)~=nil,rules=Data.copy(implementation.rules),formats=Data.copy(implementation.formats),requirements=Data.copy(implementation.requirements or {})})
+   table.insert(result,{key=key,version=version,executable=implementation.executable~=false,playable=self:runtime(key,version)~=nil,rules=Data.copy(implementation.rules),goalHandlers=Goals.describe(implementation.goalHandlers),defaultDestructionScoring=implementation.defaultDestructionScoring,hostileTeamsOnly=implementation.hostileTeamsOnly,formatLimits=Data.copy(implementation.formatLimits),formats=Data.copy(implementation.formats),requirements=Data.copy(implementation.requirements or {})})
   end
  end
  table.sort(result,function(a,b)return a.key<b.key or (a.key==b.key and a.version<b.version) end)
@@ -133,15 +140,24 @@ function Registry:editorModes()
 end
 
 function Registry:normalize(input)
- Data.keys(input,{schemaVersion=true,id=true,name=true,archived=true,description=true,instructions=true,thumbnail=true,enabled=true,implementation=true,implementationVersion=true,formats=true,selection=true,rules=true,worldOverrides=true,privateOverrides=true})
+ Data.keys(input,{schemaVersion=true,id=true,name=true,archived=true,description=true,instructions=true,thumbnail=true,enabled=true,implementation=true,implementationVersion=true,formats=true,selection=true,rules=true,worldOverrides=true,privateOverrides=true,goals=true,goalComposition=true,competitiveRecords=true,teamRelationship=true,goalOutcome=true,objectiveRequirements=true})
  assert(input.schemaVersion==1 and Data.id(input.id) and type(input.enabled)=="boolean","Invalid Arena game mode")
  assert(input.archived==nil or (type(input.archived)=="boolean" and (not input.archived or not input.enabled)),"Invalid archived mode state")
  Data.text(input.name,100,true);Data.text(input.description,1000,false);Data.text(input.instructions,5000,false)
  Data.asset(input.thumbnail)
  local implementation=assert(self:get(input.implementation,input.implementationVersion),"Unregistered game rule implementation")
- Data.ids(input.formats,64)
+ Data.array(input.formats,64)
  assert(#input.formats>0,"Select at least one supported format")
- for _,id in input.formats do assert(implementation.formats[id],"Unsupported format: "..id) end
+ local formats={}
+ local individual=false
+ for _,entry in input.formats do
+  local shape=Formats.resolve(entry,implementation)
+  assert(not shape.maxPlayers or not individual,"Choose one No Teams participant range")
+  individual=individual or shape.maxPlayers~=nil
+  local id=Formats.id(entry)
+  assert(not formats[id],"Duplicate competition format")
+  formats[id]=true
+ end
  local selection=input.selection
  Data.keys(selection,{policy=true,worldIds=true,worldId=true})
  if selection.policy=="AnyCompatibleWorld" then
@@ -163,6 +179,16 @@ function Registry:normalize(input)
   end
  end
  local mode=Data.copy(input)
+ assert(mode.teamRelationship==nil or table.find({"Hostile","Allied","Neutral"},mode.teamRelationship),"Invalid team relationship")
+ assert(not implementation.hostileTeamsOnly or mode.teamRelationship==nil or mode.teamRelationship=="Hostile","This runtime requires hostile teams")
+ Records.normalize(mode.competitiveRecords)
+ Objectives.requirements(mode.objectiveRequirements or {})
+ Goals.normalize(mode,implementation)
+ if individual then
+  for _,goal in mode.goals or {} do
+   assert(goal.scope=="Everyone" or goal.scope=="EachParticipant","A No Teams format requires individual or collective goal scopes: "..goal.name)
+  end
+ end
  mode.rules=Rules.resolve(implementation.rules,input.rules,nil,self.resolveReference)
  local runtime=self:runtime(mode.implementation,mode.implementationVersion)
  if runtime and runtime.validateRules then

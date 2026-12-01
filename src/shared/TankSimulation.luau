@@ -154,8 +154,9 @@ end
 function Simulation.reconcileGround(state,environment,carried)
  local terrain=environment and environment.terrainSettings
  if state.motionDeferredDt and not carried then limitTerrainRise(state,terrain,environment) end
- local c=Components.get(state); local h,p,r,kind=0,0,0,"Grass"
- if environment then h,p,r,kind=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
+ local c=Components.get(state); local h,p,r,kind,supportAsset=0,0,0,"Grass",nil
+ local _
+ if environment then h,p,r,kind,_,_,_,supportAsset=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
  if terrain then
   local _,gx,gz=Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,state.position.X,state.position.Z,true)
   state.terrainFaceDegrees=math.deg(math.atan(math.sqrt(gx*gx+gz*gz)))
@@ -184,6 +185,7 @@ function Simulation.reconcileGround(state,environment,carried)
    Motion.setVelocity(state,Vector3.new(v.X,math.min(0,v.Y),v.Z))
   end
  end
+ state.supportAsset=if math.abs(state.position.Y-h-(state.groundPlaneY or 0))<=.001 then supportAsset else nil
  Motion.sync(state)
 end
 function Simulation.step(state, command, dt, mapSize, environment, deferContacts)

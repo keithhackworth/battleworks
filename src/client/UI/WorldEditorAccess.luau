@@ -1,5 +1,6 @@
 local WorldEditorAccess = {}
 local openEditor, closeEditor, confirmExit
+local privateLobby
 
 function WorldEditorAccess.register(open, close, confirm)
 	openEditor, closeEditor, confirmExit = open, close, confirm
@@ -12,6 +13,14 @@ end
 
 function WorldEditorAccess.close()
 	if closeEditor then closeEditor() end
+end
+
+function WorldEditorAccess.setPrivateLobbyHandler(handler)
+ privateLobby=handler
+end
+
+function WorldEditorAccess.openPrivateLobby()
+ if privateLobby then privateLobby() end
 end
 
 function WorldEditorAccess.confirmExit(proceed)

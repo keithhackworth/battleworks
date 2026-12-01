@@ -1,3 +1,5 @@
+local Checkpoints=require(script.Parent.ArenaCheckpoints)
+local Destruction=require(script.Parent.ArenaDestruction)
 -- Local editor authorization, admission, and diagnostics are host concerns.
 -- Private/public hosts can use the same Match engine without these policies.
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
@@ -46,6 +48,7 @@ function Sessions:request(service,actor,developer,action,input)
  if action=="ArenaTestOptions" then return self:optionsFor(service,actor,developer,input) end
  if action=="ArenaTestStart" then return {match=self:start(service,actor,developer,input)} end
  local match=assert(self:matchFor(actor),"No Arena test for this player")
+ assert(match.config.classification=="EditorTest","No Arena test for this player")
  assert(not input.matchId or input.matchId==match.config.id,"Arena test has changed")
  if action=="ArenaTestState" then return {match=match:view()} end
  if action=="ArenaTestDiagnostics" then
@@ -97,12 +100,36 @@ function Sessions:combat(attacker,target)
  if not target.arenaMatchId then return id==nil end
  local match=self.matches[target.arenaMatchId]
  if not match or match.state~="Active" or id~=target.arenaMatchId then return false end
- return match:hook("canDamage",attacker.participant,target.arenaParticipant)~=false
+ local decision=match:hook("canDamage",attacker.participant,target.arenaParticipant)
+ if decision~=nil then return decision==true end
+ local first,second
+ for _,slot in match.config.participants do
+  if slot.id==attacker.participant then first=slot end
+  if slot.id==target.arenaParticipant then second=slot end
+ end
+ if not first or not second or match.config.rules.weapons==false then return false end
+ if first==second then return true end
+ if not first.team and not second.team then return match.config.rules.weapons~=false end
+ local relation=match.contextValue.relationship(first.team,second.team)
+ return relation=="Hostile" or (relation=="Allied" and match.config.rules.friendlyFire==true)
+
+end
+
+function Sessions:affiliation(source,target)
+ if not source.arenaMatchId and not target.arenaMatchId then return nil end
+ if source.arenaMatchId~=target.arenaMatchId then return "neutral" end
+ local match=self.matches[source.arenaMatchId]
+ if not match or not match.contextValue then return "neutral" end
+ if not source.arenaTeam and not target.arenaTeam then
+  return if match.config.rules.weapons==false then "neutral" else "enemy"
+ end
+ local relationship=match.contextValue.relationship(source.arenaTeam,target.arenaTeam)
+ return if relationship=="Hostile" then "enemy" elseif relationship=="Allied" then "teammate" else "neutral"
 end
 
 function Sessions:canFire(tank)
  local match=self.matches[tank.arenaMatchId]
- return match~=nil and match.state=="Active" and match:hook("canFire",tank.arenaParticipant)~=false
+ return match~=nil and match.state=="Active" and match.config.rules.weapons~=false and match:hook("canFire",tank.arenaParticipant)~=false
 end
 
 function Sessions:fired(tank)
@@ -113,6 +140,35 @@ end
 function Sessions:control(tank,mode)
  local match=self.matches[tank.arenaMatchId]
  return match~=nil and match:hook("canControl",tank.arenaParticipant,mode)~=false
+end
+
+function Sessions:supportDestroyed(tanks,assetId,source,now)
+ local match=self.matches[source.matchId]
+ if not match or match.state~="Active" then return end
+ for _,tank in tanks do Destruction.supportLost(tank,assetId,source,now) end
+end
+
+function Sessions:supportCause(tank,now,outside)
+ return Destruction.supportCause(tank,now,outside)
+end
+
+function Sessions:checkpoints(tank,from,to)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.state~="Active" or not from or tank.state.health<=0 then return end
+ if not match.checkpointVolumes then match.checkpointVolumes=Checkpoints.compile(match.config) end
+ if #match.checkpointVolumes==0 then return end
+ local previous=tank.arenaCheckpointPosition
+ tank.arenaCheckpointPosition=to
+ if previous and (from-previous).Magnitude>.05 then
+  self:queueEvent(match.config.id,"CheckpointProgressReset",tank.arenaParticipant)
+  return
+ end
+ if from==to then return end
+ local offset=Vector3.new(0,.5,0)
+ for _,ids in Checkpoints.contacts(match.checkpointVolumes,from+offset,to+offset) do
+  match.checkpointContact=(match.checkpointContact or 0)+1
+  self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{checkpoints=ids,contact=match.checkpointContact})
+ end
 end
 
 function Sessions:queueEvent(matchId,kind,participant,details)

@@ -1,11 +1,12 @@
 local Data=require(script.Parent.ArenaData)
+local Objectives=require(script.Parent.ArenaObjectives)
 local World={}
 
 function World.normalize(input,document)
  if input==nil then
   return {schemaVersion=1,enabled=false,usages={},formats={},capabilities={},markers={},modeRules={}}
  end
- Data.keys(input,{schemaVersion=true,enabled=true,usages=true,formats=true,capabilities=true,markers=true,modeRules=true,thumbnail=true,description=true})
+ Data.keys(input,{schemaVersion=true,enabled=true,usages=true,formats=true,capabilities=true,markers=true,modeRules=true,thumbnail=true,description=true,objectiveBindings=true})
  assert(input.schemaVersion==1 and type(input.enabled)=="boolean","Unknown Arena world metadata schema")
  local usages=Data.ids(input.usages,24)
  local formats=Data.ids(input.formats,64)
@@ -53,6 +54,7 @@ function World.normalize(input,document)
    assert(count<=64 and Data.id(id) and (type(value)=="boolean" or Data.finite(value) or Data.reference(value)),"Invalid world rule override value")
   end
  end
+ if input.objectiveBindings then Objectives.bindings(input.objectiveBindings) end
  return Data.copy(input)
 end
 

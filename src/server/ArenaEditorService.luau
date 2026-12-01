@@ -1,6 +1,8 @@
 local Shared=game.ReplicatedStorage.Shared
+local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
+local Objectives=require(Shared.ArenaObjectives)
 local Rules=require(Shared.ArenaRules)
 local Editor={}
 Editor.__index=Editor
@@ -42,17 +44,30 @@ function Editor:worlds(actor,service)
  return worlds
 end
 
-function Editor:modes(service)
- local modes={}
+function Editor:modes(service,actor,developer)
+ local modes,official,editing={},{},{}
  for _,pointer in service:listPublished("mode") do
   local version=assert(service:getPublished("mode",pointer.id,pointer.version))
   if not pointer.active then version.value.enabled=false end
   table.insert(modes,version.value)
+  if pointer.active then official[version.value.id]=version.value end
  end
- return modes
+ if developer then
+  local indices={}
+  for index,mode in modes do indices[mode.id]=index end
+  for _,draft in service:listDrafts(actor,"mode") do
+   if draft.value.archived then continue end
+   local published=official[draft.id]
+   local pointer=published and service.catalog:getPointer("mode",draft.id)
+   if pointer and pointer.draftRevision==draft.revision then continue end
+   if indices[draft.id] then modes[indices[draft.id]]=draft.value else table.insert(modes,draft.value) end
+   editing[draft.id]=true
+  end
+ end
+ return modes,official,editing
 end
 
-function Editor:inspect(service,actor,source,modes)
+function Editor:inspect(service,actor,source,modes,official,editing,includeTargets)
  local document,bodies=self.loadWorld(actor,source.id,source.revision)
  local identity=document.gameplay and document.gameplay.sourceIdentity
  assert(not self.requireIdentity or identity,"Save a new revision of this legacy world before configuring Arena")
@@ -66,6 +81,9 @@ function Editor:inspect(service,actor,source,modes)
  for _,implementation in service:describeImplementations() do
   for format in implementation.formats do formatSet[format]=true end
  end
+ for _,mode in modes do
+  for _,format in Formats.ids(mode.formats) do formatSet[format]=true end
+ end
  for _,format in metadata.formats do formatSet[format]=true end
  result.formats={}
  for format in formatSet do table.insert(result.formats,format) end
@@ -75,18 +93,28 @@ function Editor:inspect(service,actor,source,modes)
  result.changed=pointer~=nil and ((pointer.draftRevision or service:getPublished("world",id,pointer.version).draftRevision)~=result.revision or linkedRevision~=source.revision)
  for _,mode in modes do
   local implementation=service.registry:get(mode.implementation,mode.implementationVersion)
-  local entry={id=mode.id,name=mode.name,policy=mode.selection.policy,formats={},rules={},defaults=mode.rules}
+  local entry={id=mode.id,name=mode.name,policy=mode.selection.policy,formats={},rules={},defaults=mode.rules,objectives=mode.objectiveRequirements,draft=editing and editing[mode.id]}
+  if includeTargets and entry.objectives and #entry.objectives>0 then entry.targets=Objectives.candidates(document,mode.id) end
   entry.assigned=mode.selection.worldId==id or (mode.selection.worldIds and table.find(mode.selection.worldIds,id)~=nil) or false
   for ruleId,rule in (implementation and implementation.rules or {}) do
    if mode.enabled and rule.worldOverride and (not mode.worldOverrides or table.find(mode.worldOverrides,ruleId)) then entry.rules[ruleId]=rule end
   end
-  for _,format in mode.formats do
+  for _,format in Formats.ids(mode.formats) do
    local world={document=document,metadata=metadata,bodies=bodies}
    local evaluation=service:evaluate(mode,id,world,format,{authoring=true})
-   local private=metadata.enabled and service:evaluate(mode,id,world,format,{private=true}).eligible
-   entry.formats[format]={status=evaluation.status,issues=evaluation.issues,compatible=evaluation.eligible or evaluation.status=="compatible",private=private}
+   local published=if not official then mode else official[mode.id]
+   local private=metadata.enabled and published~=nil and service:evaluate(published,id,world,format,{private=true}).eligible
+   entry.formats[format]={status=evaluation.status,issues=evaluation.issues,compatible=evaluation.eligible or evaluation.status=="compatible",private=private,playable=evaluation.playable}
    result.privateReady=result.privateReady or private
-   result.publicReady=result.publicReady or (metadata.enabled and evaluation.eligible)
+   result.publicReady=result.publicReady or (metadata.enabled and published==mode and evaluation.eligible)
+  end
+  local published=official and official[mode.id]
+  if metadata.enabled and published and published~=mode then
+   local world={document=document,metadata=metadata,bodies=bodies}
+   for _,format in Formats.ids(published.formats) do
+    result.publicReady=result.publicReady or service:evaluate(published,id,world,format).eligible
+    result.privateReady=result.privateReady or service:evaluate(published,id,world,format,{private=true}).eligible
+   end
   end
   table.insert(result.modes,entry)
  end
@@ -96,9 +124,15 @@ end
 function Editor:request(player,action,payload)
  local actor=player.UserId
  local ok,result=pcall(function()
+  assert(type(action)=="string","Unknown Arena action")
   assert(Data.finite(actor) and actor%1==0 and actor>0 and self.isPresent(player),"Player session is unavailable")
   local developer=self.authorize(actor,"admin",{})
   if action=="ArenaPermissions" then return {developer=developer} end
+  if action:sub(1,12)=="ArenaPrivate" then
+   local lobby=assert(self.privateLobby and self.privateLobby(),"Private Arena is unavailable")
+   local verb=action:sub(13)
+   return lobby:request(if verb=="State" or verb=="Join" or verb=="Leave" or verb=="Resume" or verb=="Return" then nil else self.service(),actor,verb,payload or {})
+  end
   if tests[action] then
    local sessions=self.testSessions and self.testSessions()
    if action=="ArenaTestOptions" and not sessions then return {modes={},participants={},developer=developer} end
@@ -123,7 +157,16 @@ function Editor:request(player,action,payload)
    return {drafts=service:listDrafts(actor,"mode"),worlds=worlds,publications=pointers(service,"mode"),implementations=service:describeImplementations()}
   end
   if action=="ArenaValidateMode" or action=="ArenaSaveMode" then
-   local mode=service.registry:normalize(input.mode)
+   local candidate=input.mode
+   if self.allocateModeIds and action=="ArenaSaveMode" and input.revision==0 then
+    assert(type(candidate)=="table" and (candidate.id==nil or candidate.id==""),"New modes receive an identity when saved")
+   end
+   if type(candidate)=="table" and (candidate.id==nil or candidate.id=="") then
+    assert(input.revision==0 or action=="ArenaValidateMode","An existing draft requires its original identity")
+    candidate=table.clone(candidate)
+    candidate.id=if action=="ArenaValidateMode" then "unsaved_mode" else assert(self.newModeId,"Game mode identity allocation unavailable")()
+   end
+   local mode=service.registry:normalize(candidate)
    for _,id in mode.selection.worldIds or (mode.selection.worldId and {mode.selection.worldId}) or {} do
     assert(service.catalog:getDraft("world",id) or service.catalog:getPointer("world",id),"Unknown assigned Arena world: "..id)
    end
@@ -141,7 +184,7 @@ function Editor:request(player,action,payload)
     if not seen[pointer.id] then
      local snapshot=service:getPublished("world",pointer.id,pointer.version)
      local formats={}
-     for _,format in mode.formats do formats[format]=service:evaluate(mode,pointer.id,snapshot.value,format,{authoring=true}) end
+     for _,format in Formats.ids(mode.formats) do formats[format]=service:evaluate(mode,pointer.id,snapshot.value,format,{authoring=true}) end
      table.insert(worlds,{id=pointer.id,name=pointer.summary.name,status={formats=formats}})
     end
    end
@@ -160,12 +203,12 @@ function Editor:request(player,action,payload)
    draft.value.archived=draft.value.archived or action=="ArenaArchiveMode"
    return {draft=service:saveModeDraft(actor,draft.value,input.revision)}
   end
-  local modes=self:modes(service)
+  local modes,official,editing=self:modes(service,actor,developer)
   if action=="ArenaListWorlds" then
    local results={}
    for _,world in self:worlds(actor,service) do
     if world.arenaConfigured then
-     local checked,details=pcall(self.inspect,self,service,actor,world,modes)
+     local checked,details=pcall(self.inspect,self,service,actor,world,modes,official,editing)
      if checked then
       results[world.id]={revision=details.revision,sourceIdentity=details.source.identity,publication=details.publication,changed=details.changed,privateReady=details.privateReady,
        publicReady=details.publicReady,needsSourceSave=details.needsSourceSave,metadata={enabled=details.metadata.enabled,formats=details.metadata.formats},modes=details.modes}
@@ -187,12 +230,12 @@ function Editor:request(player,action,payload)
     local id=assert(service:findWorldDraft(actor,actor,source.id,identity),"No Arena publication for this world")
     return {publication=service:setActive(actor,"world",id,input.publicationRevision,false)}
    end
-   local info=self:inspect(service,actor,source,modes)
+   local info=self:inspect(service,actor,source,modes,official,editing,true)
    if action=="ArenaSaveWorld" or action=="ArenaPublishWorld" then
     assert(not self.requireIdentity or input.sourceIdentity==info.source.identity,"The world was replaced. Reopen the world.")
    end
    if action=="ArenaSaveWorld" then
-    Data.keys(input.metadata,{enabled=true,formats=true,description=true,thumbnail=true,modeRules=true})
+    Data.keys(input.metadata,{enabled=true,formats=true,description=true,thumbnail=true,modeRules=true,objectiveBindings=true})
     assert(info.revision==input.revision and input.sourceRevision==source.revision,"World draft changed. Reopen Arena Configuration.")
     local pending=input.metadata
     local metadata=info.metadata
@@ -203,6 +246,10 @@ function Editor:request(player,action,payload)
     if pending.enabled and not usage then table.insert(metadata.usages,"Arena") end
     metadata.description,metadata.thumbnail=pending.description,pending.thumbnail
     metadata.modeRules=pending.modeRules
+    if pending.objectiveBindings~=nil then
+     Objectives.bindings(pending.objectiveBindings)
+     metadata.objectiveBindings=pending.objectiveBindings
+    end
     local available={}
     for _,mode in modes do available[mode.id]=mode end
     for id,overrides in metadata.modeRules do
@@ -211,7 +258,7 @@ function Editor:request(player,action,payload)
      Rules.resolve(implementation.rules,mode.rules,overrides,service.registry.resolveReference,{worldPermissions=mode.worldOverrides})
     end
     service:saveWorldDraft(actor,info.id,{owner=actor,id=source.id,revision=source.revision,identity=info.source.identity},metadata,input.revision)
-    info=self:inspect(service,actor,source,modes)
+    info=self:inspect(service,actor,source,modes,official,editing,true)
    elseif action=="ArenaPublishWorld" then
     assert(info.publicReady,"World needs a compatible published game mode and team format")
     local draft=assert(service:getDraft(actor,"world",info.id),"Save Arena configuration first")
@@ -248,15 +295,21 @@ function Editor.connect(worlds,configuration,studio)
  local service
  local function loadWorld(owner,id,revision,identity) return worlds:loadArenaSource(owner,id,revision,identity) end
  local editor=Editor.new({
-  authorize=authorize,requireIdentity=true,
-  testSessions=function() return worlds.arenaTests end,
+  authorize=authorize,requireIdentity=true,allocateModeIds=true,
+  testSessions=function() return if studio then worlds.arenaTests else nil end,
+  privateLobby=function() return worlds.arenaPrivate end,
   isPresent=function(player) return worlds.isPresent(player) and (not worlds.testHost or worlds.testHost==player.UserId) end,
   loadWorld=loadWorld,
   listWorlds=function(actor) return worlds.store:list(actor) end,
+  newModeId=function() return "m_"..game:GetService("HttpService"):GenerateGUID(false) end,
   newWorldId=function() return "w_"..game:GetService("HttpService"):GenerateGUID(false) end,
   service=function()
    service=service or Service.roblox(if studio then "Studio" else "Live",{
     authorize=authorize,loadWorld=loadWorld,registry=Definitions.new(),
+    authorizePrivate=function(actor,action,reference)
+     local lobby=worlds.arenaPrivate
+     return lobby and lobby:authorizeSnapshot(actor,action,reference)==true
+    end,
     filterText=function(actor,value)
      return game:GetService("TextService"):FilterStringAsync(value,actor,Enum.TextFilterContext.PublicChat):GetNonChatStringForBroadcastAsync()
     end,

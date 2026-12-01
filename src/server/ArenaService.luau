@@ -1,4 +1,5 @@
 local Shared=game.ReplicatedStorage.Shared
+local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local Rules=require(Shared.ArenaRules)
@@ -126,7 +127,7 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
    for _,pointer in self.catalog:list("mode") do
     if not pointer.active then continue end
     local mode=self.catalog:getVersion("mode",pointer.id,pointer.version).value
-    for _,format in mode.formats do
+    for _,format in Formats.ids(mode.formats) do
      if Compatibility.evaluate(self.registry,mode,id,{document=document,metadata=metadata,bodies=bodies},format).eligible then
       ready=true;break
      end
@@ -149,7 +150,12 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
   value.name=publicText(self,actor,value.name,100)
   value.description=publicText(self,actor,value.description,1000)
   value.instructions=publicText(self,actor,value.instructions,5000)
-  summary={name=value.name,enabled=value.enabled,formats=value.formats,thumbnail=value.thumbnail}
+  for _,goal in value.goals or {} do
+   goal.name=publicText(self,actor,goal.name,100)
+   goal.description=publicText(self,actor,goal.description,1000)
+  end
+  for _,objective in value.objectiveRequirements or {} do objective.name=publicText(self,actor,objective.name,100) end
+  summary={name=value.name,enabled=value.enabled,formats=Formats.ids(value.formats),thumbnail=value.thumbnail}
  end
  return self.catalog:publish(kind,id,publicationRevision,draftRevision,actor,value,summary)
 end
@@ -222,7 +228,7 @@ function Service:preparePrivateWorld(actor,request)
  end
  local snapshot=self.catalog:savePrivateWorld(request.matchId,{
   document=document,metadata=metadata,mode={id=mode.id,version=mode.version},format=request.format,
-  rules=evaluation.rules,permitted=permitted,expiresAt=request.expiresAt,
+  rules=evaluation.rules,objectives=evaluation.objectives,permitted=permitted,expiresAt=request.expiresAt,
  })
  return {kind="private",matchId=request.matchId,version=snapshot.version}
 end
@@ -242,7 +248,7 @@ function Service:resolveWorld(actor,reference)
  if not snapshot or snapshot.value.expiresAt<=self.clock() or not snapshot.value.permitted[tostring(actor)] then return nil end
  local value=snapshot.value
  return {reference=Data.copy(reference),document=value.document,metadata=value.metadata,
-  mode=value.mode,format=value.format,rules=value.rules,competitive=false,rewardsEligible=false}
+  mode=value.mode,format=value.format,rules=value.rules,objectives=value.objectives,competitive=false,rewardsEligible=false}
 end
 
 function Service:rotation(formatId)
@@ -262,7 +268,7 @@ function Service:rotation(formatId)
    local validation=Compatibility.evaluate(self.registry,mode.value,world.id,world.value,formatId)
    if validation.eligible then table.insert(compatible,{id=world.id,version=world.version,rules=validation.rules}) end
   end
-  if #compatible>0 then table.insert(modes,{id=mode.id,version=mode.version,worlds=compatible,requiredWorld=mode.value.selection.policy=="RequiredWorld"}) end
+  if #compatible>0 then table.insert(modes,{id=mode.id,version=mode.version,worlds=compatible,automaticWorld=if #compatible==1 then compatible[1] else nil,requiredWorld=mode.value.selection.policy=="RequiredWorld"}) end
  end
  return modes
 end

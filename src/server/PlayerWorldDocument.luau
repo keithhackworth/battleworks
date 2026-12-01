@@ -35,7 +35,7 @@ function Adapter.validate(raw,items,assets)
  Document.resolveAttachments(raw)
  local specs={}
  for _,object in raw.objects do
-  keys(object,{id=true,type=true,asset=true,position=true,rotation=true,scale=true,stretch=true,solid=true,destructible=true,hp=true,bounds=true,motion=true,spin=true,regenerates=true,regenerationDelay=true,traction=true,sound=true,attachment=true})
+  keys(object,{id=true,name=true,type=true,asset=true,position=true,rotation=true,scale=true,stretch=true,solid=true,destructible=true,hp=true,bounds=true,motion=true,spin=true,regenerates=true,regenerationDelay=true,traction=true,sound=true,attachment=true})
   array(object.position,3);array(object.rotation,3)
   local item=catalog.byPath[object.asset]
   assert(item and item.id==object.type and item.available,"Asset is not available in this experience")

@@ -1,3 +1,4 @@
+local Destruction=require(script.Parent.ArenaDestruction)
 local Deathmatch={}
 local function player(ctx,id) return ctx.state.participants[id] end
 local function time(ctx) return ctx.view().roundTime end
@@ -30,8 +31,8 @@ function Deathmatch.initialize(ctx)
  assert(Deathmatch.validateParticipants(ctx.config.participants))
  ctx.state.participants={}
  for _,slot in ctx.config.participants do
-  ctx.state.participants[slot.id]={team=slot.team,label=slot.id.." / "..(slot.tank.name or slot.id),life=1,alive=true,protection=0,stats={
-   kills=0,deaths=0,friendlyDestructions=0,environmentalDeaths=0,damageDealt=0,damageReceived=0,respawns=0,
+  ctx.state.participants[slot.id]={id=slot.id,team=slot.team,label=slot.id.." / "..(slot.tank.name or slot.id),life=1,alive=true,protection=0,stats={
+   kills=0,deaths=0,friendlyDestructions=0,environmentalDeaths=0,environmentalKills=0,selfDestructions=0,damageDealt=0,damageReceived=0,respawns=0,
   }}
  end
  ctx.present({objective="Destroy opposing tanks"})
@@ -60,7 +61,11 @@ function Deathmatch.canDamage(ctx,attacker,victim)
  if not a or not b or not b.alive then return false end
  local reason
  if b.protection>time(ctx) then reason="Spawn protection"
- elseif attacker~=victim and a.team==b.team and not ctx.config.rules.friendlyFire then reason="Friendly fire disabled" end
+ elseif attacker~=victim then
+  local relationship=ctx.relationship(a.team,b.team)
+  if relationship=="Neutral" then reason="Neutral participant"
+  elseif relationship=="Allied" and not ctx.config.rules.friendlyFire then reason="Friendly fire disabled" end
+ end
  if reason then
   ctx.note("IgnoredCombat",{attacker=attacker,participant=victim,reason=reason})
   return false
@@ -91,32 +96,37 @@ function Deathmatch.event(ctx,event)
   return
  end
  local selfDamage=details.attacker==event.participant
- local friendly=attacker and attacker.team==p.team and not selfDamage
- if friendly and not ctx.config.rules.friendlyFire then
-  ctx.note("IgnoredCombat",{participant=event.participant,reason="Friendly fire disabled"})
+ local relationship=attacker and ctx.relationship(attacker.team,p.team)
+ local friendly=relationship=="Allied" and not selfDamage
+ if details.cause=="Weapon" and (relationship=="Neutral" or (friendly and not ctx.config.rules.friendlyFire)) then
+  ctx.note("IgnoredCombat",{participant=event.participant,reason=if relationship=="Neutral" then "Neutral participant" else "Friendly fire disabled"})
   return
  end
  if event.kind=="TankDamaged" then
   local damage=details.damage or 0
   p.stats.damageReceived+=damage
   if attacker and not selfDamage then attacker.stats.damageDealt+=damage end
+  if details.cause=="Weapon" then Destruction.remember(ctx,p,attacker,damage) end
   return
  end
+ local classification,credit=Destruction.resolve(ctx,ctx.state.participants,p,details)
+ p.lastAttacker=nil
  p.alive=false
  if p.protection>0 then ctx.note("SpawnProtection",{participant=event.participant,active=false,reason="Destroyed"}) end
  p.protection=0
  p.stats.deaths+=1
- if details.cause=="Environment" then p.stats.environmentalDeaths+=1 end
- if details.cause=="Weapon" and attacker and not selfDamage then
-  if friendly then
-   attacker.stats.friendlyDestructions+=1
-   ctx.score(attacker.team,-ctx.config.rules.friendlyPenalty,"Friendly tank destruction")
+ if classification=="Environment" then p.stats.environmentalDeaths+=1 end
+ if classification=="Self" then p.stats.selfDestructions+=1 end
+ ctx.note("DestructionResolved",{participant=event.participant,classification=classification,source=details.source,
+  credited=credit and credit.participant,method=credit and credit.method,assetId=details.collapse and details.collapse.assetId})
+ if credit then
+  local stats=player(ctx,credit.participant).stats
+  if credit.friendly then stats.friendlyDestructions+=1
   else
-   attacker.stats.kills+=1
-   ctx.score(attacker.team,ctx.config.rules.enemyScore,"Enemy tank destruction")
+   stats.kills+=1
+   if credit.environmental then stats.environmentalKills+=1 end
   end
- else
-  ctx.note("UnscoredDestruction",{participant=event.participant,cause=details.cause or "Unknown"})
+  ctx.goalEvent(credit)
  end
  if ctx.config.rules.respawn then
   p.respawnAt=time(ctx)+ctx.config.rules.respawnDelay

@@ -9,6 +9,8 @@ end
 function Definitions.new()
  local registry=Registry.new()
  registry:register("team_deathmatch",1,{
+  goalHandlers={"DestructionPoints","DestroyEnemyTanks","ReachCheckpoints","ReachScore","DestroyTargets"},defaultDestructionScoring=true,hostileTeamsOnly=true,
+  formatLimits={perTeam=6,total=12},
   formats={one_vs_one={teams={alpha=1,bravo=1}},two_vs_two={teams={alpha=2,bravo=2}},three_vs_three={teams={alpha=3,bravo=3}}},
   requirements={markers={{kind="TeamSpawn",perTeam="teamCapacity",includeGroups=true}}},
   validateTeamSpawns=true,
@@ -19,6 +21,10 @@ function Definitions.new()
    duration=rule("Match duration (seconds, 0 for no timer)","integer",300,0,1800),
    overtime=rule("Sudden-death overtime","boolean",true),
    overtimeLimit=rule("Overtime limit (seconds)","integer",60,1,600),
+   environmentKills=rule("Environmental kill scoring","boolean",false),
+   environmentPoints=rule("Environmental destruction points","integer",1,0,100),
+   environmentLastAttacker=rule("Credit last attacker","boolean",false),
+   environmentCreditWindow=rule("Last-attacker window","decimal",8,0,60),
    enemyScore=rule("Enemy destruction points","integer",1,1,100),
    scoreLimit=rule("Score limit (0 for none)","integer",0,0,1000),
    friendlyFire=rule("Friendly fire","boolean",false),

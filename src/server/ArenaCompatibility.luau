@@ -1,6 +1,8 @@
 local Shared=game.ReplicatedStorage.Shared
+local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Rules=require(Shared.ArenaRules)
+local Objectives=require(Shared.ArenaObjectives)
 local Geometry=require(Shared.ArenaMarkerValidation)
 local Markers=require(Shared.GameplayMarkers)
 local Compatibility={}
@@ -33,7 +35,7 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  local private=options.private==true or options.editorTest==true
  local selection=mode.selection
  local assigned=selection.worldId==worldId or (selection.worldIds and table.find(selection.worldIds,worldId)~=nil) or false
- local result={eligible=false,assigned=assigned,policyAllowed=options.editorTest==true or (private and selection.policy~="RequiredWorld") or selection.policy=="AnyCompatibleWorld" or assigned,issues={}}
+ local result={eligible=false,playable=false,assigned=assigned,policyAllowed=options.editorTest==true or (private and selection.policy~="RequiredWorld") or selection.policy=="AnyCompatibleWorld" or assigned,issues={}}
  local function finish(status,reason)
   result.status=status
   if reason then table.insert(result.issues,reason) end
@@ -44,8 +46,8 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  if not impl then return finish("incompatible","Rule implementation is unavailable") end
  if private and not options.editorTest and selection.policy=="RequiredWorld" then return finish("incompatible","This mode requires its published world") end
  if not private and not options.authoring and (not world.metadata.enabled or not table.find(world.metadata.usages,"Arena")) then return finish("disabled","World is disabled for Arena") end
- local format=impl.formats[formatId]
- if not format or not table.find(mode.formats,formatId)
+ local format=Formats.find(mode,formatId,impl)
+ if not format
   or ((not private or #world.metadata.formats>0) and not table.find(world.metadata.formats,formatId)) then
   return finish("incompatible","Team format is not supported by both the game mode and world")
  end
@@ -59,6 +61,21 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   if not valid then return finish("incompatible",reason) end
  end
  result.rules=rules
+ result.objectives=Objectives.validate(mode.objectiveRequirements or {},(world.metadata.objectiveBindings or {})[mode.id] or {},
+  Objectives.candidates(world.document,mode.id),result.issues)
+ for _,goal in mode.goals or {} do
+  if goal.kind~="ReachCheckpoints" then continue end
+  local params=goal.parameters or {}
+  if params.points and params.points>0 and params.attribution=="Team" and format.maxPlayers then
+   table.insert(result.issues,goal.name..": team-only checkpoint points require a team format")
+  end
+  if params.repeatable then
+   for _,id in goal.objectives do
+    local targets=result.objectives[id]
+    if targets and #targets<2 then table.insert(result.issues,goal.name..": bind at least two distinct checkpoints per repeatable route") end
+   end
+  end
+ end
  local markers={}
  local authored=world.document.gameplay and world.document.gameplay.markers
  for _,marker in authored or world.metadata.markers do
@@ -90,7 +107,14 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   end
  end
  if #result.issues>0 then return finish("missingConfiguration") end
- if impl.validateTeamSpawns then
+ if format.maxPlayers then
+  local individual={}
+  for _,marker in markers do if marker.kind=="IndividualSpawn" then table.insert(individual,marker) end end
+  if #individual<format.maxPlayers then return finish("missingConfiguration","Add "..format.maxPlayers.." individual spawn positions") end
+  local valid,reason=Geometry.teamSpawns(world.document,individual,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
+  if not valid then return finish("incompatible",reason) end
+ end
+ if impl.validateTeamSpawns and not format.maxPlayers then
   local allowed={}
   for _,marker in markers do
    if marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" then
@@ -111,6 +135,7 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  end
  if not result.policyAllowed then return finish("compatible","This world is outside the game mode's world selection policy") end
  result.eligible=true
+ result.playable=runtime~=nil
  return finish(if assigned then "assigned" else "automatic")
 end
 

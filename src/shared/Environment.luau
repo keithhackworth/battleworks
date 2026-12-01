@@ -156,9 +156,9 @@ function Environment.pose(data,position,yaw,footprint)
   return floor,math.atan(-tunnel.slope*(s*tunnel.x+c*tunnel.z)),math.atan(tunnel.slope*(c*tunnel.x-s*tunnel.z)),"Tunnel",1,tunnel.material
  end
  local structural=data.worldObjects and data.worldObjects.footprintSupport
- local structureHeight,structurePitch,structureRoll,structureMaterial,platform
+ local structureHeight,structurePitch,structureRoll,structureMaterial,platform,supportAsset
  if structural then
-  structureHeight,structurePitch,structureRoll,structureMaterial,platform=data.worldObjects:footprintSupport(position,yaw,shape)
+  structureHeight,structurePitch,structureRoll,structureMaterial,platform,supportAsset=data.worldObjects:footprintSupport(position,yaw,shape)
  end
  local length,width=shape.ContactLength,shape.ContactWidth
 	local x,z=position.X,position.Z
@@ -211,7 +211,7 @@ function Environment.pose(data,position,yaw,footprint)
  end
  local traction=data.terrainSettings and data.terrainSettings.terrain.traction
  if structureHeight and structureHeight>=terrainHeight then
-  return structureHeight,structurePitch,structureRoll,"Structure",1,structureMaterial and Materials.withTraction(structureMaterial,traction),platform
+  return structureHeight,structurePitch,structureRoll,"Structure",1,structureMaterial and Materials.withTraction(structureMaterial,traction),platform,supportAsset
  end
  local material=if reference then reference.material and Materials.withTraction(reference.material,traction)
   elseif data.terrainSettings then painted or Materials.withTraction(Materials.forGround(data.terrainSettings.ground.material,kind),data.terrainSettings.terrain.traction)

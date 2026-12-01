@@ -1,3 +1,5 @@
+local Objectives=require(game.ReplicatedStorage.Shared.ArenaObjectives)
+local Formats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 local ModeFields=require(script.Parent.ArenaModeFields)
 local ModeWorkspace=require(script.Parent.ArenaModeWorkspace)
 local Skin=require(script.Parent.WorldEditorSkin)
@@ -8,7 +10,7 @@ Dialog.__index=Dialog
 
 local captions={one_vs_one="1v1",two_vs_two="2v2",three_vs_three="3v3",
  AnyCompatibleWorld="Any Compatible World",AssignedWorldsOnly="Assigned Worlds Only",RequiredWorld="Required World"}
-local function caption(id) return captions[id] or id:gsub("_"," ") end
+local function caption(id) return captions[id] or Formats.label(id):gsub("_"," ") end
 local function keys(record)
  local result={}
  for id in record do table.insert(result,id) end
@@ -65,6 +67,7 @@ function Dialog:hide(force)
   return false
  end
  self:releaseWorkspace()
+ self:clearTargetFooter()
  self.epoch+=1
  self.frame.Visible=false
  self.busy=false
@@ -104,7 +107,16 @@ function Dialog:send(action,payload,onSuccess,onStale,onError)
  end)
 end
 
+function Dialog:clearTargetFooter()
+ if not self.targetFooter then return end
+ Skin.release(self.targetSkin)
+ self.targetFooter:Destroy()
+ self.targetSkin=nil;self.targetFooter=nil
+ self.close.Visible=true
+end
+
 function Dialog:clear(keepScroll)
+ self:clearTargetFooter()
  for _,child in self.list:GetChildren() do if child:IsA("GuiObject") then child:Destroy() end end
  if not keepScroll then self.list.CanvasPosition=Vector2.zero end
  self.order=0
@@ -172,21 +184,21 @@ function Dialog:showWorld(info,keepScroll)
  self:clear(keepScroll)
  local metadata=info.metadata
  local draft={enabled=metadata.enabled,formats=Data.copy(metadata.formats),description=metadata.description,
-  thumbnail=metadata.thumbnail,modeRules=Data.copy(metadata.modeRules)}
+  thumbnail=metadata.thumbnail,modeRules=Data.copy(metadata.modeRules),objectiveBindings=Data.copy(metadata.objectiveBindings or {})}
  self:label("Private compatibility: "..(if info.privateReady then "Ready for private matches when available" else "Requirements not met"))
  self:label("Official catalog: "..(if info.changed then "Published with unpublished draft changes" elseif info.publication and info.publication.active then "Published"
   elseif info.publicReady then "Ready for official publication" else "Requirements not met"))
  self:toggle("Arena eligibility",draft.enabled,function(value) draft.enabled=value end)
- self:label("SUPPORTED TEAM FORMATS")
+ self:label("SUPPORTED COMPETITION FORMATS")
  for _,format in info.formats do self:toggle(caption(format),table.find(draft.formats,format)~=nil,function(on) toggleList(draft.formats,format,on) end) end
  self:input("Arena description",draft.description,function(value) draft.description=value end)
  self:input("Roblox thumbnail asset ID",draft.thumbnail,function(value) draft.thumbnail=optional(value) end)
  for _,entry in info.modes do
-  self:label(entry.name.." / "..(if entry.assigned and entry.policy=="RequiredWorld" then "Required world"
+  self:label(entry.name..(if entry.draft then " (unpublished draft)" else "").." / "..(if entry.assigned and entry.policy=="RequiredWorld" then "Required world"
    elseif entry.assigned then "Explicitly assigned" else caption(entry.policy)))
   for _,id in keys(entry.formats) do
    local format=entry.formats[id]
-   self:label(caption(id).." / "..format.status)
+   self:label(caption(id).." / "..format.status..(if format.compatible and not format.playable then " • Authoring only" else ""))
    for _,issue in format.issues do
     local marker=issue:match("^([%w_-]+) / position") or issue:match("^([%w_-]+): use a team") or issue:match("%(([%w_-]+)%)$")
     if marker and self.onLocate then
@@ -195,6 +207,30 @@ function Dialog:showWorld(info,keepScroll)
       if self.onLocate(marker) then self:hide() else self.status.Text="Marker is unavailable in this draft." end
      end)
     else self:label(issue) end
+   end
+  end
+  if entry.objectives and #entry.objectives>0 then
+   self:label("OBJECTIVE BINDINGS")
+   local bindings=draft.objectiveBindings[entry.id] or {}
+   local function repaint()
+    draft.objectiveBindings[entry.id]=bindings
+    local nextInfo=table.clone(info)
+    nextInfo.metadata=draft
+    self:showWorld(nextInfo,true)
+   end
+   for _,objective in entry.objectives do
+    local chosen=bindings[objective.id] or {}
+    local names={}
+    for _,id in chosen do table.insert(names,(entry.targets[id] and entry.targets[id].name) or "Missing target ("..id..")") end
+    self:label(objective.name.." / "..Objectives.capabilities[objective.capability].." / "..Objectives.targetLabel(objective))
+    self:label(#names>0 and table.concat(names,if objective.cardinality=="Ordered" or objective.cardinality=="Route" then " → " else ", ") or "Unbound")
+    self:action("Choose targets for "..objective.name,function() self:objectiveTargets(entry,objective,chosen,function(targets)
+     bindings[objective.id]=targets
+     repaint()
+    end,repaint) end)
+    if self.onLocate and #chosen==1 and entry.targets[chosen[1]] then
+     self:action("Locate "..names[1],function() if self.onLocate(chosen[1]) then self:hide() end end)
+    end
    end
   end
   for _,id in keys(entry.rules) do
@@ -225,6 +261,101 @@ function Dialog:showWorld(info,keepScroll)
  end)
 end
 
+function Dialog:objectiveTargets(entry,objective,original,confirm,back)
+ local targets=Data.copy(original)
+ local kind=Objectives.targetKind(objective)
+ local query=""
+ local function render()
+  self:clear(true)
+  self:label(objective.name.." / "..Objectives.targetLabel(objective))
+  if kind=="Route" then
+   local route={}
+   for _,id in targets do table.insert(route,entry.targets[id] and entry.targets[id].name or "Missing checkpoint") end
+   self:label(if #route==0 then "Select named checkpoints in the order players must reach them." else table.concat(route," → "))
+   if #route>0 then self:action("Clear checkpoint order",function() table.clear(targets);render() end) end
+  end
+  local search=self:input("Search target names",query,function(value) query=value end)
+  local style={on=function(_,signal,callback) return signal:Connect(callback) end}
+  self.targetSkin=style
+  Skin.field(style,search)
+  local rows={}
+  local function filter()
+   for control,name in rows do control.Visible=name:lower():find(query:lower(),1,true)~=nil end
+  end
+  if search then search:GetPropertyChangedSignal("Text"):Connect(function() query=search.Text;filter() end) end
+  local ids=keys(entry.targets)
+  table.sort(ids,function(a,b)
+   local left,right=entry.targets[a],entry.targets[b]
+   if kind=="Ordered" and left.sequence~=right.sequence then return (left.sequence or 0)<(right.sequence or 0) end
+   if left.name==right.name then return a<b end
+   return left.name<right.name
+  end)
+  for _,id in ids do
+   local target=entry.targets[id]
+   if target.capability~=objective.capability then continue end
+   local title=if target.sequence and kind~="Route" then tostring(target.sequence)..". "..target.name else target.name
+   local control=self:action((if table.find(targets,id) then "Selected  •  " else "")..title,function()
+    local index=table.find(targets,id)
+    if index then table.remove(targets,index)
+    elseif kind=="One" then targets={id}
+    else
+     table.insert(targets,id)
+     if kind=="Ordered" then
+      local positions={}
+      for order,targetId in ids do positions[targetId]=order end
+      table.sort(targets,function(a,b) return (positions[a] or math.huge)<(positions[b] or math.huge) end)
+     end
+    end
+    render()
+   end)
+   Skin.button(style,control,{size=13})
+   Skin.select(control,table.find(targets,id)~=nil)
+   rows[control]=target.name
+  end
+  if not next(rows) then self:label("No compatible targets. Name the assets in the inspector and enable Destructible for destroy targets.") end
+  if kind=="Group" then
+   local groups={}
+   for _,id in ids do
+    local target=entry.targets[id]
+    if target.capability==objective.capability and target.group then
+     groups[target.group]=groups[target.group] or {}
+     table.insert(groups[target.group],id)
+    end
+   end
+   for _,group in keys(groups) do
+    local members=groups[group]
+    local action=self:action("Select group • "..group.." ("..#members..")",function() targets=Data.copy(members);render() end)
+    Skin.button(style,action,{size=13})
+    rows[action]=group
+   end
+  end
+  if kind=="One" then
+   self:action("Match by Name",function()
+    local matches={}
+    for id,target in entry.targets do
+     if target.capability==objective.capability and target.name:lower()==objective.name:lower() then table.insert(matches,id) end
+    end
+    if #matches~=1 then self.status.Text="No unique compatible target has that name.";return end
+    targets=matches;render()
+   end)
+  end
+  self.close.Visible=false
+  local footer=make("Frame",self.panel,{Name="ObjectiveTargetActions",BackgroundTransparency=1,
+   Position=UDim2.new(0,8,1,-33),Size=UDim2.new(1,-16,0,28)})
+  self.targetFooter=footer
+  local cancel=button(footer,"Cancel")
+  cancel.Size=UDim2.fromOffset(90,28)
+  Skin.button(style,cancel,{size=13})
+  cancel.Activated:Connect(back)
+  local apply=button(footer,"Use Selected Targets")
+  apply.Size=UDim2.fromOffset(164,28);apply.Position=UDim2.new(1,-164,0,0)
+  Skin.button(style,apply,{size=13,gold=true})
+  apply.Activated:Connect(function() confirm(targets) end)
+  filter()
+ end
+ render()
+end
+
 function Dialog:openWorld(id,dirty)
  if not self:hide() then return end
  self:clear();self.status.Text=""
@@ -245,7 +376,7 @@ function Dialog:showGames(data)
  for _,definition in data.implementations do
   self:action("New "..ModeFields.label(definition.key).." (v"..definition.version..")",function()
    self:editMode(data,{schemaVersion=1,id="",name="",description="",instructions="",enabled=true,implementation=definition.key,
-    implementationVersion=definition.version,formats={},selection={policy="AnyCompatibleWorld"},rules={},worldOverrides={},privateOverrides={}},0)
+    implementationVersion=definition.version,formats=if definition.formats.one_vs_one then {"one_vs_one"} else {},selection={policy="AnyCompatibleWorld"},rules={},worldOverrides={},privateOverrides={},goals={}},0)
   end)
  end
 end
@@ -277,11 +408,12 @@ function Dialog:openGames(message,force)
  end)
 end
 
-function Dialog:openTest(document,legacy)
+function Dialog:openTest(document,legacy,friends)
  if not self:hide() then return end
  self:clear();self.frame.Visible=true;self.status.Text=""
  self.title.Text="SAVE & PLAY TEST"
  self:action("Legacy Save & Play",function() self:hide();legacy() end)
+ if friends then self:action("Play With Friends",function() friends(self) end) end
  if not self.request then return end
  self:send("ArenaTestOptions",{document=document},function(response)
   if #response.modes==0 then self:label("Arena game-mode testing requires a playable game mode.") end
@@ -313,16 +445,17 @@ function Dialog:testConfiguration(document,mode,formatId,participants)
  local slotNumber=0
  local choices={{name="Empty"}}
  for _,participant in participants do table.insert(choices,participant) end
- for _,team in keys(format.teams) do
-  self:label("Team "..team)
-  for index=1,format.teams[team] do
+ local teams=if format.maxPlayers then {individual=format.maxPlayers} else format.teams
+ for _,team in keys(teams) do
+  self:label(if format.maxPlayers then "Individual participants ("..format.minPlayers.."–"..format.maxPlayers..")" else "Team "..team)
+  for index=1,teams[team] do
    slotNumber+=1
    local id="slot_"..slotNumber
    local selected=1
    self:action("Slot "..index.." / Empty",function(control)
     selected=selected%#choices+1
     local choice=choices[selected]
-    slots[id]=if choice.kind then {id=id,team=team,kind=choice.kind,userId=choice.userId,tankId=choice.tankId} else nil
+    slots[id]=if choice.kind then {id=id,team=if format.maxPlayers then nil else team,kind=choice.kind,userId=choice.userId,tankId=choice.tankId} else nil
     control.Text="Slot "..index.." / "..choice.name
    end)
   end

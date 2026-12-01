@@ -8,12 +8,16 @@ local Compatibility=require(script.Parent.BWProgramCompatibility)
 local BW=require(script.Parent.BWController)
 local Host=require(script.Parent.ArenaEditorHost)
 local Sessions=require(script.Parent.ArenaTestSessions)
+local Lobby=require(script.Parent.ArenaPrivateLobby)
+local Match=require(script.Parent.ArenaMatch)
+local Coordinator=require(script.Parent.ArenaDistributedHost)
+local RobloxTransport=require(script.Parent.ArenaRobloxTransport)
 local Integration={}
 
 function Integration.install(options)
  local worlds,royale=options.worlds,options.royale
  local host=Host.new({
-  clock=os.clock,
+  clock=os.clock,admissionTimeout=options.admissionTimeout,
   checkAvailable=function()
    assert(options.battlefieldAvailable(),"Return everybody to the menu before starting an Arena test")
   end,
@@ -88,10 +92,10 @@ function Integration.install(options)
  worlds.arenaHost=host
  worlds.arenaTests=Sessions.new({
   checkDeployment=Host.checkDeployment,
-  validateTanks=function(world,mode,teams,participants)
+  validateTanks=function(world,mode,teams,participants,maxPlayers)
    local vehicles={}
    for _,slot in participants do table.insert(vehicles,Components.resolve(Components.decodeAssembly(slot.tank.assembly))) end
-   return Host.checkDeployment(world,mode.id,teams,vehicles)
+   return Host.checkDeployment(world,mode.id,teams,vehicles,maxPlayers)
   end,
   validateWorld=function(document) return worlds:validate(document) end,
   ownsSource=function(actor,id,identity)
@@ -132,5 +136,99 @@ function Integration.install(options)
   newId=function() return "m_"..options.http:GenerateGUID(false) end,
   createHost=function(config) return host:create(config) end,
  })
+ local setup=table.clone(worlds.arenaTests.options)
+ local resolve=setup.resolveTank
+ setup.resolveTank=function(actor,slot,mode,rules)
+  if slot.kind=="Player" and type(slot.tankId)=="string" and slot.tankId:match("^stock:") then
+   return nil,"Select an owned Motor Pool tank"
+  end
+  local tank,reason=resolve(actor,slot,mode,rules)
+  if not tank or slot.kind~="Player" then return tank,reason end
+  local record=options.sessions[actor].appearance.record
+  local equipment=record.tanks[slot.tankId].hardware.equipmentBySlot
+  return tank,nil,equipment
+ end
+ local transport,coordinator
+ if options.distributed then
+  local ok,result=pcall(function()
+   local adapter=RobloxTransport.new(game,options.players)
+   return Coordinator.new({
+    transport=adapter,host=host,job=game.JobId,reservedId=game.PrivateServerId,place=game.PlaceId,clock=os.time,
+    timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
+    player=function(id)return options.players:GetPlayerByUserId(id)end,
+    register=function(match) worlds.arenaTests.matches[match.config.id]=match end,
+   })
+  end)
+  if ok then coordinator=result;transport=result.transport
+  else warn("BattleWorks Arena transport unavailable: "..tostring(result)) end
+ end
+ worlds.arenaCoordinator=coordinator
+ worlds.arenaPrivate=Lobby.new({
+  transport=transport,coordinator=coordinator,job=game.JobId,place=game.PlaceId,
+  player=function(id)return options.players:GetPlayerByUserId(id)end,
+  friend=function(actor,id)
+   local player=options.players:GetPlayerByUserId(actor)
+   return player and player:IsFriendsWithAsync(id)
+  end,
+  worlds=worlds,setup=setup,clock=os.clock,id=setup.newId,
+  profileRevision=function(id)
+   local session=options.sessions[id]
+   local profile=session and session.appearance
+   return profile and not profile.pending and not profile.stale and profile.record.revision
+  end,
+  present=function(id) return options.players:GetPlayerByUserId(id)~=nil and royale.members[id]~=nil end,
+  name=function(id) local player=options.players:GetPlayerByUserId(id);return player and player.DisplayName or tostring(id) end,
+  players=function(actor)
+   local list={}
+   for _,player in options.players:GetPlayers() do
+    if player.UserId~=actor then table.insert(list,{userId=player.UserId,name=player.DisplayName or player.Name}) end
+   end
+   return list
+  end,
+  launch=function(config,runtime,lobby,keys)
+   if coordinator then
+    local leases={}
+    for key in keys do table.insert(leases,key) end
+    table.sort(leases)
+    return coordinator:launch(config,leases,lobby.id)
+   end
+   assert(not options.distributed,"Cross-server transport is unavailable. Try again later.")
+   local match=Match.new(config,runtime,host:create(config))
+   worlds.arenaTests.matches[config.id]=match
+   local ok,reason=match:start()
+   if not ok then worlds.arenaTests.matches[config.id]=nil;error(reason,0) end
+   return match
+  end,
+  forget=function(match) worlds.arenaTests.matches[match.config.id]=nil end,
+ })
+ if coordinator then
+  local function arriving(player)
+   task.spawn(function()
+    local ok,reason=pcall(function()
+     if coordinator:arrive(player) then return end
+     if coordinator.dedicated then player:Kick("This Arena server requires an active participant assignment.");return end
+     local joined=player:GetJoinData()
+     local hint=type(joined.TeleportData)=="table" and joined.TeleportData or {}
+     local code=hint.arenaInvite
+     if type(joined.LaunchData)=="string" then code=code or joined.LaunchData:match("^bw%-arena:([%w_-]+)$") end
+     if code then
+      local route=transport:invitation(player.UserId,code)
+      if route and route.job==game.JobId then
+       worlds.arenaPrivate:request(nil,player.UserId,"Join",{code=code})
+       player:SetAttribute("ArenaMatchArrival",true)
+      elseif route then
+       worlds.arenaPrivate:request(nil,player.UserId,"Join",{code=code})
+      else
+       player:SetAttribute("ArenaTravelStatus","Invitation unavailable. Ask the host for a new code.")
+       player:SetAttribute("ArenaMatchArrival",true)
+      end
+     elseif hint.arenaReturn or worlds.arenaPrivate.members[player.UserId] then player:SetAttribute("ArenaMatchArrival",true) end
+    end)
+    if not ok and player.Parent==options.players then player:SetAttribute("ArenaTravelStatus",tostring(reason)) end
+   end)
+  end
+  options.players.PlayerAdded:Connect(arriving)
+  for _,player in options.players:GetPlayers() do arriving(player) end
+ end
 end
 return Integration

@@ -59,7 +59,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
   end
  end
  for _,marker in markers do
-  if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" then continue end
+  if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" and marker.kind~="IndividualSpawn" then continue end
   local heading=math.rad(marker.heading)
   local capacity=marker.capacity or 1
   local spacing=marker.properties.spacing or 0

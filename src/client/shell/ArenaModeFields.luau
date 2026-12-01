@@ -1,13 +1,14 @@
 local Catalog=require(game.ReplicatedStorage.Shared.ComponentCatalog)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local Fields={}
-Fields.categories={"General","Teams & Players","Combat & Scoring","Match Rules","Respawning","World Selection"}
-Fields.general={"id","name","description","instructions","thumbnail","enabled"}
-Fields.labels={id="Stable game mode ID",name="Display name",description="Description",instructions="Player instructions",
- thumbnail="Roblox thumbnail asset ID",enabled="Game mode enabled",formats="Supported team formats",selection="World selection"}
+Fields.categories={"General","Teams & Players","Combat & Equipment","Goals","Match Rules","Respawning","World Selection"}
+Fields.general={"name","description","instructions","thumbnail","enabled"}
+Fields.labels={name="Display name",description="Description",instructions="Player instructions",
+ thumbnail="Roblox thumbnail asset ID",enabled="Game mode enabled",formats="Supported competition formats",selection="World selection"}
 local groups={
  ["Teams & Players"]={"manual","bunny"},
- ["Combat & Scoring"]={"weapons","equipment","friendlyFire","enemyScore","friendlyPenalty"},
+ ["Combat & Equipment"]={"weapons","equipment","friendlyFire"},
+ Goals={"enemyScore","friendlyPenalty","environmentKills","environmentPoints","environmentLastAttacker","environmentCreditWindow"},
  ["Match Rules"]={"duration","scoreLimit","overtime","overtimeLimit"},
  Respawning={"respawn","respawnDelay","spawnProtection"},
 }
@@ -17,6 +18,10 @@ local details={
  weapons={"Weapons enabled"},equipment={"Allowed weapons",nil,"weapons"},
  friendlyFire={"Friendly fire"},
  enemyScore={"Enemy destruction points"},
+ environmentKills={"Environmental kill scoring","Credits supported hazards when a participant caused the death."},
+ environmentPoints={"Environmental destruction points","Points for an attributed hostile environmental kill.", "environmentKills"},
+ environmentLastAttacker={"Credit last attacker","Uses recent tank damage when the hazard has no confirmed cause.", "environmentKills"},
+ environmentCreditWindow={"Last-attacker window","Maximum time between damage and death.", "environmentLastAttacker","sec"},
  friendlyPenalty={"Friendly destruction penalty",nil,"friendlyFire"},
  duration={"Match duration","0 allows unlimited time.",nil,"sec"},
  scoreLimit={"Score limit","0 leaves the score unlimited."},
@@ -52,6 +57,7 @@ function Fields.rules(category,schema)
  return list
 end
 function Fields.category(id,schema)
+ if id=="goals" or id=="goalComposition" or id=="goalOutcome" or id=="competitiveRecords" or id=="objectiveRequirements" then return "Goals" end
  if id=="formats" then return "Teams & Players" end
  if id=="selection" then return "World Selection" end
  if table.find(Fields.general,id) then return "General" end
@@ -84,8 +90,8 @@ end
 function Fields.available(mode,schema,id)
  local parent=details[id] and details[id][3]
  local rule=parent and schema[parent]
- return not rule or Fields.value(mode,parent,rule)==true
-  or Fields.permission(mode,parent,rule,true) or Fields.permission(mode,parent,rule,false)
+ return not rule or (Fields.available(mode,schema,parent) and (Fields.value(mode,parent,rule)==true
+  or Fields.permission(mode,parent,rule,true) or Fields.permission(mode,parent,rule,false)))
 end
 function Fields.option(id,value)
  if id=="equipment" then
@@ -109,13 +115,12 @@ function Fields.formatOrder(formatsById)
 end
 function Fields.errors(mode,schema)
  local errors={}
- if not Data.id(mode.id) then errors.id="Use 1–40 letters, numbers, hyphens, or underscores, starting with a letter." end
  if not mode.name:find("%S") or #mode.name>100 then errors.name="Enter a name of 1–100 characters." end
  if #mode.description>1000 then errors.description="Use at most 1,000 characters." end
  if #mode.instructions>5000 then errors.instructions="Use at most 5,000 characters." end
  if not pcall(Data.asset,mode.thumbnail) then errors.thumbnail="Enter a positive Roblox asset ID using digits only." end
  if #mode.formats==0 then errors.formats="Select at least one team format." end
- if mode.selection.policy=="RequiredWorld" and not mode.selection.worldId then errors.selection="Choose the required world." end
+ if mode.selection.policy=="AssignedWorldsOnly" and #mode.selection.worldIds==0 then errors.selection="Choose at least one assigned world." end
  for id,rule in schema do
   local value=Fields.value(mode,id,rule)
   if rule.kind=="integer" or rule.kind=="decimal" then
@@ -130,10 +135,11 @@ function Fields.serverError(message,schema)
  local token=message:match("Invalid value for ([%w_-]+)") or message:match("Unknown rule: ([%w_-]+)")
   or message:match("permission: ([%w_-]+)")
  if token and schema[token] then return token,"Review the value or override permissions for "..Fields.label(token,schema[token]).."." end
- if message:find("Unsupported format",1,true) then return "formats","Select a format supported by this rule schema." end
+ if message:find("format",1,true) or message:find("participant range",1,true) or message:find("team capacities",1,true) then return "formats","Select a format supported by this rule schema." end
  if message:find("assigned Arena world",1,true) or message:find("Required World",1,true) then
   return "selection","Choose a world that’s still available in the Arena catalog."
  end
+ if message:find("objective",1,true) or message:find("goal",1,true) or message:find("prerequisite",1,true) then return "goals",message end
  if message:find("control method",1,true) and schema.manual then return "manual",message end
  if schema.duration and (message:find("time limit",1,true) or message:find("time or score limit",1,true)) then return "duration",message end
  for id,rule in schema do

@@ -34,6 +34,12 @@ function State:change(fn)
 end
 function State:restoreHistory(snapshot)
  self.document=copy(snapshot.document);self.pins=copy(snapshot.pins or {})
+ local savedSequence=self.saved.gameplay and self.saved.gameplay.nextInstance
+ local sequence=self.document.gameplay and self.document.gameplay.nextInstance
+ if savedSequence and savedSequence>(sequence or 0) then
+  self.document.gameplay=self.document.gameplay or {}
+  self.document.gameplay.nextInstance=savedSequence
+ end
  -- Keep the user's present selection; history never selects an old object.
  for id in self.selection do if not self:find(id) then self.selection[id]=nil end end
 end
@@ -57,7 +63,22 @@ function State:select(id,extend)
 end
 function State:snapValue(value) return if self.snap then math.round(value/self.grid)*self.grid else value end
 function State:nextId()
- local n=1; while self:find("object_"..n) do n+=1 end; return "object_"..n
+ local n=math.max(self.nextInstance or 1,self.document.gameplay and self.document.gameplay.nextInstance or 1)
+ for _,entry in self.document.objects do
+  local number=tonumber(entry.id:match("^object_(%d+)$"))
+  if number then n=math.max(n,number+1) end
+ end
+ for _,entry in Markers.list(self.document) do
+  local number=tonumber(entry.id:match("^object_(%d+)$"))
+  if number then n=math.max(n,number+1) end
+ end
+ while self:find("object_"..n) do n+=1 end
+ self.nextInstance=n+1
+ return "object_"..n
+end
+function State:sealInstanceSequence()
+ self.document.gameplay=self.document.gameplay or {}
+ self.document.gameplay.nextInstance=self.nextInstance
 end
 function State.defaultSolid(item)
  return item.solid==true or (item.collider~=nil and item.collider.explicitCollision==true)
@@ -66,6 +87,7 @@ function State:add(item,position,bounds,scale,deferHistory)
  assert(#self.document.objects<512,"Object limit: 512")
  local id=self:nextId()
  local function insert()
+  self:sealInstanceSequence()
   table.insert(self.document.objects,{id=id,type=item.id,asset=item.model,position={self:snapValue(position[1]),0,self:snapValue(position[3])},rotation={0,0,0},scale=scale or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,bounds=copy(bounds or item.size)})
   if Audio.isAsset(item.model) then self.document.objects[#self.document.objects].sound=copy(Audio.Default) end
   self.selection={[id]=true}
@@ -88,6 +110,7 @@ end
 function State:addMarker(kind,position)
  local id=self:nextId()
  self:change(function()
+  self:sealInstanceSequence()
   local gameplay=self.document.gameplay
   gameplay.markers=gameplay.markers or {}
   table.insert(gameplay.markers,Markers.new(kind,id,self:snapValue(position.X),self:snapValue(position.Z)))
@@ -96,8 +119,15 @@ function State:addMarker(kind,position)
  return id
 end
 
+function State:preserveInstanceSequence()
+ local id=self:nextId()
+ self.nextInstance=tonumber(id:match("%d+"))
+ self:sealInstanceSequence()
+end
+
 function State:delete()
  self:change(function()
+  self:preserveInstanceSequence()
   for id in self.selection do local p,spawn=self:find(id);assert(not spawn or p.slot or p.kind,"Legacy tank spawns cannot be deleted") end
   local markers=Markers.list(self.document)
   for i=#markers,1,-1 do if self.selection[markers[i].id] then table.remove(markers,i) end end
@@ -134,6 +164,7 @@ function State:duplicate(inPlace)
    if not inPlace then o.position[1]+=self.grid end
    table.insert(self.document.objects,o);self.selection[o.id]=true
   end
+  if #originals+#duplicates>0 then self:sealInstanceSequence() end
   for _,o in originals do
    if o.attachment then o.attachment.parent=ids[o.attachment.parent] or o.attachment.parent end
    if o.sound and o.sound.targets then for i,id in o.sound.targets do o.sound.targets[i]=ids[id] or id end end

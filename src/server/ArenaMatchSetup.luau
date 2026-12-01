@@ -1,6 +1,7 @@
 -- Authoritative test preparation. UI selections identify records; the
 -- server resolves the actual world, mode, rules and vehicle configurations.
 local Shared=game.ReplicatedStorage.Shared
+local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
@@ -55,9 +56,9 @@ function Setup.world(service,options,actor,input)
  return {document=document,metadata=Metadata.normalize(metadata,document),bodies=specs and MarkerValidation.collisionBoxes(document,specs)}
 end
 
-local function verifyDeployment(options,world,mode,teams,check)
+local function verifyDeployment(options,world,mode,format,check)
  if not check.eligible or not options.checkDeployment then return end
- local eligible,reason=options.checkDeployment(world,mode.id,teams)
+ local eligible,reason=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers)
  if not eligible then
   check.eligible=false
   table.insert(check.issues,reason)
@@ -73,10 +74,11 @@ function Setup.options(service,options,actor,developer,input)
   local mode=entry.mode
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
   local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,formats={},rules={}}
-  for _,format in mode.formats do
+  for _,format in Formats.ids(mode.formats) do
    local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true})
-   verifyDeployment(options,world,mode,descriptor.formats[format].teams,check)
-   result.formats[format]={eligible=check.eligible,issues=check.issues,teams=descriptor.formats[format].teams,defaults=check.rules}
+   local shape=Formats.find(mode,format,descriptor)
+   verifyDeployment(options,world,mode,shape,check)
+   result.formats[format]={eligible=check.eligible,issues=check.issues,teams=shape.teams,minPlayers=shape.minPlayers,maxPlayers=shape.maxPlayers,defaults=check.rules}
   end
   for id,rule in descriptor.rules do
    if rule.privateOverride and mode.privateOverrides and table.find(mode.privateOverrides,id) then result.rules[id]=rule end
@@ -92,17 +94,17 @@ function Setup.editor(service,options,actor,developer,input)
  local mode=entry.mode
  local runtime=assert(service.registry:runtime(mode.implementation,mode.implementationVersion),"Mode is authoring only")
  local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
- local format=assert(descriptor.formats[input.format],"Unknown team format")
+ local format=assert(Formats.find(mode,input.format,descriptor),"Unknown team format")
  local world=Setup.world(service,options,actor,input)
  local compatibility=service:evaluate(mode,world.document.id,world,input.format,{editorTest=true,privateRules=input.rules})
- verifyDeployment(options,world,mode,format.teams,compatibility)
+ verifyDeployment(options,world,mode,format,compatibility)
  assert(compatibility.eligible,table.concat(compatibility.issues,"; "))
  Data.array(input.participants,1024)
  local participants={}
  local hostPresent=false
  for _,slot in input.participants do
   Data.keys(slot,{id=true,team=true,kind=true,userId=true,tankId=true})
-  assert(format.teams[slot.team],"Unknown participant team")
+  assert(if format.maxPlayers then slot.team==nil else format.teams[slot.team],"Unknown participant team")
   if slot.kind=="Player" then
    assert(options.authorizeParticipant(actor,slot.userId),"Player has not joined this editor test")
    hostPresent=hostPresent or slot.userId==actor
@@ -123,15 +125,15 @@ function Setup.editor(service,options,actor,developer,input)
   assert(valid==true,reason or "Invalid mode participants")
  end
  if options.validateTanks then
-  local accepted,reason=options.validateTanks(world,mode,format.teams,participants)
+  local accepted,reason=options.validateTanks(world,mode,format.teams,participants,format.maxPlayers)
   assert(accepted,reason or "The selected tanks cannot deploy")
  end
  local id=options.newId()
  return Match.configuration({
   id=id,classification="EditorTest",hostUserId=actor,format=input.format,
   world={version=id,document=world.document,metadata=world.metadata},mode=mode,
-  modeVersion=entry.version or entry.draftRevision,rules=compatibility.rules,
-  teams=format.teams,participants=participants,rewardEligible=false,
+  modeVersion=entry.version or entry.draftRevision,rules=compatibility.rules,objectives=compatibility.objectives,
+  teams=format.teams,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=participants,rewardEligible=false,
  }),runtime
 end
 return Setup

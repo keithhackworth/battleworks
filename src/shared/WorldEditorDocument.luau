@@ -36,6 +36,7 @@ function Document.checkEntry(doc,catalog,o)
  local item=catalog.byPath[o.asset]
  assert(item and item.id==o.type and Paths.valid(o.asset),"Asset identity is missing or conflicting")
  assert(type(o.id)=="string" and o.id:match("^[a-zA-Z][a-zA-Z0-9_-]*$") and #o.id<=64,"Invalid instance ID")
+ assert(o.name==nil or (type(o.name)=="string" and #o.name<=100 and o.name:find("%S") and not o.name:find("%c")),"Invalid asset instance name")
  assert(type(o.solid)=="boolean" and type(o.destructible)=="boolean","Collision and destructibility must be boolean")
  assert(o.regenerates==nil or type(o.regenerates)=="boolean","Invalid regeneration setting")
  assert(o.regenerationDelay==nil or finite(o.regenerationDelay,0,Document.MaxRegenerationDelay),"Regeneration delay must be 0–3600 seconds")

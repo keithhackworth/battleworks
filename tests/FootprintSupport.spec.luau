@@ -25,6 +25,22 @@ local function step(state,env,command)
  Contacts.solve({Contacts.body("tank",state,Components.get(state).Chassis)},env.worldObjects:obstacles(),1/60)
  Sim.reconcileGround(state,env)
 end
+do
+ local deck=box(0,10,0,30,30)
+ deck.assetId="bridge"
+ local env=environment({deck})
+ local state=Sim.new(Vector3.new(0,10,0),"Boomer")
+ Sim.reconcileGround(state,env)
+ check(state.supportAsset=="bridge","ground reconciliation identifies the supporting bridge")
+ env.worldObjects.records["1"].destroyed=true
+ step(state,env)
+ check(state.supportAsset==nil and state.lift>0,"removing bridge collision leaves the tank falling")
+ local left=box(-5,10,0,10,30)
+ local right=box(5,10,0,10,30)
+ left.assetId="bridge";right.assetId="bank"
+ local height,_,_,_,_,support=F.solve({left,right},Vector3.new(0,10,0),0,shape)
+ check(height and support==nil,"mixed support does not assign a single causal asset")
+end
 -- A diagonal seam passes through every point of the old five-point cross:
 -- most of the footprint still lies on real faces on both sides of that seam.
 local function diagonalSeam(gap)

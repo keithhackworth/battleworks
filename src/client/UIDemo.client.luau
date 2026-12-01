@@ -98,6 +98,12 @@ local function start()
 	end
 end
 
+local function openArenaArrival()
+ if app and player:GetAttribute("ArenaMatchArrival") then app.router:navigate("competitions") end
+end
+
+local arenaArrival=player:GetAttributeChangedSignal("ArenaMatchArrival"):Connect(openArenaArrival)
+
 local gameplayChanged=playerGui:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(function()
 	if not app or app.router:current()~="world_editor" then return end
 	local active=playerGui:GetAttribute("BattleWorksGameplayActive")==true
@@ -105,10 +111,11 @@ local gameplayChanged=playerGui:GetAttributeChangedSignal("BattleWorksGameplayAc
 end)
 
 open.Activated:Connect(start)
-if startAtHome then task.defer(start) end
+if startAtHome then task.defer(function() start();openArenaArrival() end) end
 
 launcher.Destroying:Connect(function()
 	gameplayChanged:Disconnect()
+	arenaArrival:Disconnect()
 	setCursorActive(false)
 	if app then app:destroy() end
 end)

@@ -207,6 +207,27 @@ do
     "standard "..format.." deploys all slots with one human and a validated Bunny tank")
    testRequest("ArenaTestReturn",{matchId=sized.id})
   end
+  local draft=testRequest("ArenaSaveMode",{revision=0,mode={
+   schemaVersion=1,name="Asymmetric Exercise",description="",instructions="",enabled=true,
+   implementation="team_deathmatch",implementationVersion=1,formats={{teamSizes={1,3}}},
+   selection={policy="AnyCompatibleWorld"},
+  }}).draft
+  check(draft.value.id:match("^m_")~=nil,"the production editor assigns the new game mode identity")
+  payload.mode={id=draft.value.id,draftRevision=draft.revision}
+  payload.format="teams_1_3"
+  payload.rules={}
+  payload.participants={{id="pilot",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"}}
+  for index=1,3 do
+   table.insert(payload.participants,{id="opponent_"..index,kind="Stationary",team="bravo",tankId="stock:Rattler"})
+  end
+  local asymmetric=testRequest("ArenaTestStart",payload).match
+  local capacities={alpha=0,bravo=0}
+  for _,tank in royale.options.tanks do
+   if tank.arenaMatchId==asymmetric.id then capacities[tank.arenaTeam]+=1 end
+  end
+  check(asymmetric.state=="Countdown" and capacities.alpha==1 and capacities.bravo==3,
+   "the production Arena editor host deploys the ordered 1v3 slots")
+  testRequest("ArenaTestReturn",{matchId=asymmetric.id})
  end
  ArenaService.roblox=original
  os.clock=baseClock

@@ -16,6 +16,7 @@ function Client.start(inLab)
  if not inLab then require(script.Parent.PlaygroundPresentation).start(arena) end
  local reading,shell,gameplay,experiment,ownedSelection,destination
  local sessionActive=false
+ local privateActive=false
  local platformRide=require(script.Parent.MovingPlatformRide).new(workspace)
  local platformStep=game:GetService("RunService").PreSimulation:Connect(function()
   platformRide:step(if reading and reading.mode=="OnFoot" and sessionActive then Players.LocalPlayer.Character else nil)
@@ -139,6 +140,11 @@ end
   notice.Text="The saved Playground could not be loaded. The default arena is open.";notice.Visible=true
  end
  local function home()
+  if privateActive then
+   privateActive=false
+   session:leave()
+   return
+  end
   if startsAtHome and shell and shell.playtest then shell.exitBattle();return end
   if startsAtHome and grounds.openHome() then return end
   local ok,result=pcall(function() ensureShell().home() end)
@@ -235,7 +241,7 @@ end
   modePending=false
   showMode(reading.controlMode)
   if not session:receive(requestId,nextReading.mode~="Menu",nextReading.message)then return end
-  if nextReading.mode=="Menu"then gameplay:setActive(false)else gameplay:setActive(true)end
+  if nextReading.mode=="Menu"then privateActive=false;gameplay:setActive(false)else gameplay:setActive(true)end
   gui.Enabled=nextReading.mode=="OnFoot";navigation.Enabled=nextReading.mode~="Menu"
  end)
  Actions:BindActionAtPriority("BattleWorksSprint",function(_,state,input)
@@ -267,6 +273,14 @@ end
  end,false,3000,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
  request("Sync")
  if grounds then
+  grounds.registerPrivate(function()
+   if session.mode~="Menu" then return false,"Return to the menu first." end
+   destination="ArenaPrivate"
+   local joined=session:join()
+   privateActive=joined==true
+   destination=nil
+   return joined
+  end)
   grounds.register(function(tankId)
    if session.mode=="Menu" then
     ownedSelection=tankId;destination="TrainingGrounds"

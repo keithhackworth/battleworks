@@ -67,10 +67,13 @@ function F.solve(boxes,position,yaw,shape)
  local contacts={};local weight,sx,sz,sy,sxx,szz,sxz,sxy,szy=0,0,0,0,0,0,0,0,0
  local material,bestArea=nil,0
  local platforms,staticArea=nil,0
+ local supportAsset
  for _,candidate in candidates do
   -- Distant lower decks cannot prop up a chassis above a cliff or upper level.
   if candidate.height>=highest-Geometry.MaxStep-.001 then
    if candidate.height>=highest-.05 then
+    local asset=candidate.box.assetId or false
+    if supportAsset==nil then supportAsset=asset elseif supportAsset~=asset then supportAsset=false end
     local support=candidate.box.platform
     if support then
      platforms=platforms or {}
@@ -112,6 +115,6 @@ function F.solve(boxes,position,yaw,shape)
    end
   end
  end
- return height,math.atan(pitch),math.atan(roll),material,platform
+ return height,math.atan(pitch),math.atan(roll),material,platform,supportAsset or nil
 end
 return F

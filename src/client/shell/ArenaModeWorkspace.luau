@@ -1,3 +1,5 @@
+local Objectives=require(game.ReplicatedStorage.Shared.ArenaObjectives)
+local Formats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 local Skin=require(script.Parent.WorldEditorSkin)
 local Fields=require(script.Parent.ArenaModeFields)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
@@ -157,12 +159,12 @@ function Workspace:layout()
  local nav=math.clamp(math.floor(width*.26),103,182)
  local footerHeight=if compact then 90 else 58
  local available=size.Y-footerHeight-82
- local short=size.Y>0 and available<171
- local railHeight=math.clamp(math.floor((available-15)/6),26,36)
+ local short=size.Y>0 and available<204
+ local railHeight=math.clamp(math.floor((available-18)/#Fields.categories),26,36)
  self.rail.Position=UDim2.fromOffset(7,75)
  self.rail.Size=if short then UDim2.new(1,-14,0,55) else UDim2.new(0,nav,1,-footerHeight-82)
- self.railGrid.FillDirectionMaxCells=if short then 3 else 1
- self.railGrid.CellSize=if short then UDim2.new(1/3,-2,0,25) else UDim2.new(1,0,0,railHeight)
+ self.railGrid.FillDirectionMaxCells=if short then 4 else 1
+ self.railGrid.CellSize=if short then UDim2.new(1/4,-3,0,25) else UDim2.new(1,0,0,railHeight)
  self.scroll.Position=if short then UDim2.fromOffset(7,135) else UDim2.fromOffset(nav+12,75)
  self.scroll.Size=if short then UDim2.new(1,-14,1,-footerHeight-142) else UDim2.new(1,-nav-19,1,-footerHeight-82)
  self.footer.Position=UDim2.new(0,7,1,-footerHeight)
@@ -288,7 +290,6 @@ function Workspace:general()
  for _,id in Fields.general do
   local isToggle=id=="enabled"
   local multiline=id=="description" or id=="instructions"
-  local fixed=id=="id" and self.revision>0
   local height=if isToggle then 34 elseif multiline then 87 else 52
   local row,data=self:row(id,height)
   local caption=label(row,Fields.label(id),13)
@@ -299,11 +300,10 @@ function Workspace:general()
    control.Interactable=not self.mode.archived
   else
    local value=self.mode[id] or ""
-   local box,edge=field(row,id,value,multiline,not fixed)
+   local box,edge=field(row,id,value,multiline,true)
    box.Position=UDim2.fromOffset(0,22);box.Size=UDim2.new(1,0,0,height-25)
    self:bindField(box,edge,data,id,function(text) self.mode[id]=if id=="thumbnail" and text=="" then nil else text end)
   end
-  if id=="id" then self:help("Used internally. The display name is what players see. This ID is fixed after the first save.") end
   if id=="thumbnail" then
    local preview=self:insert(make("ImageLabel",self.scroll,{Name="ThumbnailPreview",BackgroundColor3=Skin.olive,BorderSizePixel=0,
     Size=UDim2.fromOffset(128,72),ScaleType=Enum.ScaleType.Fit}))
@@ -331,7 +331,7 @@ function Workspace:general()
   end
   local duplicate=self:insert(self:button(self.scroll,"Duplicate","Duplicate as New Mode",function()
    local copy=Data.copy(self.mode)
-   copy.id="";copy.name=self.mode.name.." copy";copy.archived=nil;copy.enabled=false
+   copy.id="";copy.name=self.mode.name:sub(1,95).." copy";copy.archived=nil;copy.enabled=false
    self:confirm(function()
     self.dialog:editMode(self.data,copy,0)
    end)
@@ -428,21 +428,87 @@ function Workspace:teams()
   Skin.select(control,table.find(self.mode.formats,id)~=nil)
   control:SetAttribute("Checked",table.find(self.mode.formats,id)~=nil)
  end
+ if not self.schema.hostileTeamsOnly then
+  for _,entry in {{"Hostile","Hostile teams"},{"Allied","Allied teams"},{"Neutral","Neutral teams"}} do
+   local choice=self:insert(self:button(self.scroll,"TeamRelationship",entry[2],function()
+    self.mode.teamRelationship=entry[1];self:changed("formats");self:render(true)
+   end))
+   choice.Size=UDim2.new(1,0,0,26)
+   Skin.select(choice,(self.mode.teamRelationship or "Hostile")==entry[1])
+  end
+ end
+ local limits=self.schema.formatLimits
+ if not limits then return end
+ for index,format in self.mode.formats do
+  if type(format)=="string" then continue end
+  local id=Formats.id(format)
+  local choice=self:insert(self:button(self.scroll,id,Formats.label(id),function()
+   table.remove(self.mode.formats,index)
+   self:changed("formats");self:render(true)
+  end))
+  choice.Size=UDim2.new(1,0,0,28)
+  Skin.select(choice,true)
+  choice:SetAttribute("Checked",true)
+ end
+ local function addFormat(individual)
+  local limit=if individual then limits.individual else limits.perTeam
+  if not limit then return end
+  self:help(if individual then "No Teams • 1–"..limit.." participants"
+   else "Custom format • 1–"..limit.." per team, "..limits.total.." total")
+  local controls=self:insert(frame(self.scroll,"CustomFormat"))
+  controls.Size=UDim2.new(1,0,0,31)
+  self.pendingFormat=self.pendingFormat or {}
+  local key=if individual then "individual" else "team"
+  local pending=self.pendingFormat[key] or {"",""}
+  self.pendingFormat[key]=pending
+  local left=field(controls,"First",pending[1],false,true)
+  local right=field(controls,"Second",pending[2],false,true)
+  left:GetPropertyChangedSignal("Text"):Connect(function() pending[1]=left.Text end)
+  right:GetPropertyChangedSignal("Text"):Connect(function() pending[2]=right.Text end)
+  left.PlaceholderText=if individual then "Minimum" else "Team A"
+  right.PlaceholderText=if individual then "Maximum" else "Team B"
+  left.Size=UDim2.new(.29,-4,1,0)
+  right.Position=UDim2.fromScale(.29,0);right.Size=left.Size
+  local add=self:button(controls,"Add",if individual then "Add No Teams" else "Add Format",function()
+   local a,b=tonumber(left.Text),tonumber(right.Text)
+   local format=if individual then {teamSizes={},minPlayers=a,maxPlayers=b} else {teamSizes={a,b}}
+   if not a or not b or not pcall(Formats.resolve,format,self.schema) then
+    self:setNotice("Enter whole numbers within the supported limits.",true)
+    return
+   end
+   local id=Formats.id(format)
+   if table.find(Formats.ids(self.mode.formats),id) or (individual and self.noTeamsSelected) then
+    self:setNotice("This competition format is already selected.",true)
+    return
+   end
+   table.insert(self.mode.formats,if self.schema.formats[id] then id else format)
+   self.pendingFormat[key]=nil
+   self:setNotice("");self:changed("formats");self:render(true)
+  end)
+  add.Position=UDim2.fromScale(.58,0);add.Size=UDim2.fromScale(.42,1)
+ end
+ self.noTeamsSelected=false
+ for _,format in self.mode.formats do
+  if type(format)=="table" and #format.teamSizes==0 then self.noTeamsSelected=true;break end
+ end
+ addFormat(false)
+ addFormat(true)
 end
 
 local policies={
  {"AnyCompatibleWorld","Any Compatible World","Any eligible world that satisfies the mode’s requirements."},
  {"AssignedWorldsOnly","Assigned Worlds Only","Only worlds explicitly assigned to this mode."},
- {"RequiredWorld","Required World","Use one specific world and skip world voting."},
 }
 function Workspace:worlds()
  local selection=self.mode.selection
+ local legacy=selection.policy=="RequiredWorld"
+ local policy=if legacy then "AssignedWorldsOnly" else selection.policy
  for _,info in policies do
-  local current=selection.policy==info[1]
+  local current=policy==info[1]
   local row=if current then self:row("selection",48) else self:insert(frame(self.scroll,"PolicyRow"))
   if not current then row.Size=UDim2.new(1,0,0,48) end
-  local radio=controlMark(row,info[1],"Radio",selection.policy==info[1],function()
-   self.selectionCache[selection.policy]=selection
+  local radio=controlMark(row,info[1],"Radio",current,function()
+   self.selectionCache[policy]=selection
    self.mode.selection=self.selectionCache[info[1]] or {policy=info[1],worldIds=if info[1]=="AssignedWorldsOnly" then {} else nil}
    self:changed("selection")
    self:render(true)
@@ -454,7 +520,10 @@ function Workspace:worlds()
   detail.Position=UDim2.fromOffset(29,21);detail.Size=UDim2.new(1,-29,0,27)
  end
  if selection.policy=="AnyCompatibleWorld" then return end
- self:heading(if selection.worldIds then "Assigned worlds" else "Required world")
+ self:heading("Assigned worlds")
+ if legacy then
+  self:help("This older assignment uses its published world for live matches. Changing the assignment removes that restriction.")
+ end
  local search=field(self.scroll,"WorldSearch",self.worldQuery or "",false,true)
  self:insert(search);search.Size=UDim2.new(1,0,0,31);search.PlaceholderText="Search worlds"
  local controls={}
@@ -470,22 +539,349 @@ function Workspace:worlds()
   local row=self:insert(frame(self.scroll,"WorldChoice"))
   row.Size=UDim2.new(1,0,0,29)
   local checked=selection.worldId==id or (selection.worldIds and table.find(selection.worldIds,id)~=nil)
-  local choice=controlMark(row,"WorldChoice",if selection.worldIds then "Checkbox" else "Radio",checked,function(on)
-   if selection.worldIds then
-    local existing=table.find(selection.worldIds,id)
-    if on and not existing then table.insert(selection.worldIds,id)
-    elseif not on and existing then table.remove(selection.worldIds,existing) end
-   else selection.worldId=id end
+  local choice=controlMark(row,"WorldChoice","Checkbox",checked,function(on)
+   if legacy then
+    self.mode.selection={policy="AssignedWorldsOnly",worldIds={selection.worldId}}
+    selection=self.mode.selection
+   end
+   local existing=table.find(selection.worldIds,id)
+   if on and not existing then table.insert(selection.worldIds,id)
+   elseif not on and existing then table.remove(selection.worldIds,existing) end
    self:changed("selection")
-   if not selection.worldIds then self:render(true) end
+   if legacy then self:render(true) end
   end,world.name,true)
   choice.Size=UDim2.new(1,0,1,0)
   local name=label(row,world.name,13)
   name.Position=UDim2.fromOffset(29,0);name.Size=UDim2.new(1,-29,1,0)
-  controls[row]=(world.name.." "..id):lower()
+  controls[row]=world.name:lower()
  end
  if not next(controls) then self:help("Save Arena configuration for a world to make it available for assignment.") end
  filter()
+end
+
+function Workspace:newGoalId(list)
+ local used={}
+ for _,goal in list do used[goal.id]=true end
+ local index=1
+ while used["goal_"..index] do index+=1 end
+ return "goal_"..index
+end
+
+function Workspace:goalControls()
+ local function control(name,caption,callback)
+  local button=self:insert(self:button(self.scroll,name,caption,callback))
+  button.Size=UDim2.new(1,0,0,27)
+  return button
+ end
+ local function change()
+  self:changed("goals");self:render(true)
+ end
+ local tabs={"Goals","World Objectives","Competitive Records"}
+ local page=self.goalPage or tabs[1]
+ local row=self:row("goals",25)
+ label(row,page,13).Size=UDim2.fromScale(1,1)
+ local tabsRow=self:insert(frame(self.scroll,"GoalSections"))
+ tabsRow.Size=UDim2.new(1,0,0,29)
+ for index,tab in tabs do
+  local choice=self:button(tabsRow,"GoalSection",tab,function() self.goalPage=tab;self:render(false) end)
+  choice.Position=UDim2.new((index-1)/#tabs,0,0,0);choice.Size=UDim2.new(1/#tabs,-3,1,0)
+  Skin.select(choice,page==tab)
+ end
+ if page=="Goals" then
+ local handlers=self.schema.goalHandlers or {}
+ local list=self.mode.goals
+ if list==nil and self.schema.defaultDestructionScoring then
+  list={{id="destruction_points",kind="DestructionPoints",name="Tank destruction scoring",description="",scope="EachTeam",parameters={},endsMatch=false}}
+ end
+ list=list or {}
+ local function goalText(goal)
+  return if goal.description~="" then goal.name.." — "..goal.description else goal.name
+ end
+ local function move(index,target)
+  local candidate=table.clone(list)
+  candidate[index],candidate[target]=candidate[target],candidate[index]
+  local seen={}
+  for _,item in candidate do
+   for _,id in item.dependsOn or {} do
+    if not seen[id] then self:setNotice("Keep prerequisite goals before the goals that depend on them.",true);return end
+   end
+   seen[item.id]=true
+  end
+  self.mode.goals=candidate
+  if self.selectedGoal==index then self.selectedGoal=target
+  elseif self.selectedGoal==target then self.selectedGoal=index end
+  change()
+ end
+ local summaries={}
+ local scoringIndex
+ local objectiveCount=0
+ local function neighbor(index,direction)
+  local target=index+direction
+  while list[target] and list[target].kind=="DestructionPoints" do target+=direction end
+  return if list[target] then target else nil
+ end
+ for index,goal in list do
+  if goal.kind=="DestructionPoints" then scoringIndex=index;continue end
+  objectiveCount+=1
+  local line=self:insert(frame(self.scroll,"GoalListRow"))
+  line.Size=UDim2.new(1,0,0,34)
+  local summary=label(line,goalText(goal),13)
+  summary.Name="GoalSummary"
+  summary.TextWrapped=false;summary.TextTruncate=Enum.TextTruncate.AtEnd
+  summary.Size=UDim2.new(1,-156,1,0)
+  summary.TextColor3=if self.selectedGoal==index then Skin.gold else Skin.ink
+  summaries[index]=summary
+  local edit=self:button(line,"EditGoal","Edit",function()
+   self.selectedGoal=index;self.pickingGoal=false;self:render(true)
+  end)
+  edit.Position=UDim2.new(1,-151,0,2);edit.Size=UDim2.fromOffset(49,30)
+  Skin.select(edit,self.selectedGoal==index)
+  local function icon(name,caption,image,x,enabled,callback)
+   local item=button(line,name,caption)
+   Skin.button(self.rowStyle,item,{icon=image,iconOnly=true})
+   item.Position=UDim2.new(1,x,0,2);item.Size=UDim2.fromOffset(31,30)
+   item.Interactable=enabled
+   Skin.refresh(item)
+   item.Activated:Connect(function() if item.Interactable then callback() end end)
+   return item
+  end
+  local before,after=neighbor(index,-1),neighbor(index,1)
+  local up=icon("MoveGoalUp","↑","down",-99,before~=nil,function() move(index,before) end)
+  for _,part in up:GetChildren() do if part:IsA("ImageLabel") then part.Rotation=180 end end
+  icon("MoveGoalDown","↓","down",-66,after~=nil,function() move(index,after) end)
+  icon("DeleteGoal","Delete","delete",-33,true,function()
+   for _,other in list do
+    local at=other.dependsOn and table.find(other.dependsOn,goal.id)
+    if at then table.remove(other.dependsOn,at) end
+   end
+   table.remove(list,index)
+   self.mode.goals=list
+   if self.selectedGoal==index then self.selectedGoal=nil
+   elseif self.selectedGoal and self.selectedGoal>index then self.selectedGoal-=1 end
+   change()
+  end)
+ end
+ control("AddGoal","Add a Goal",function()
+  self.pickingGoal=not self.pickingGoal
+  if self.pickingGoal then self.selectedGoal=nil end
+  self:render(true)
+ end)
+ if self.pickingGoal then
+  local kinds={}
+  for kind in handlers do if kind~="DestructionPoints" then table.insert(kinds,kind) end end
+  table.sort(kinds,function(a,b) return handlers[a].name<handlers[b].name end)
+  for _,kind in kinds do
+   local handler=handlers[kind]
+   control("ChooseGoal_"..kind,handler.name,function()
+    local parameters={}
+    for id,parameter in handler.parameters do parameters[id]=parameter.default end
+     table.insert(list,{id=self:newGoalId(list),kind=kind,name=handler.name,description="",
+     scope=handler.defaultScope or "Everyone",parameters=parameters,endsMatch=true})
+    self.mode.goals=list;self.selectedGoal=#list;self.pickingGoal=false;change()
+   end)
+  end
+ end
+ local goal=list[self.selectedGoal]
+ if goal then
+  local function input(key,caption,current,update,multiline)
+   self:help(caption)
+   local box=field(self.scroll,key,tostring(current),multiline==true,true)
+   self:insert(box);box.Size=UDim2.new(1,0,0,if multiline then 70 else 29)
+   box:GetPropertyChangedSignal("Text"):Connect(function()
+    self.mode.goals=list;update(box.Text)
+    summaries[self.selectedGoal].Text=goalText(goal)
+    self:changed("goals")
+   end)
+  end
+  input("GoalName","Goal name",goal.name,function(value) goal.name=value end)
+  input("GoalDescription","Objective description",goal.description,function(value) goal.description=value end,true)
+  local scopes={{"TeamA","Team A"},{"TeamB","Team B"},{"EachTeam","Each team"},{"EachParticipant","Each participant"},{"Everyone","All participants"}}
+  for _,scope in scopes do
+   if goal.kind=="ReachCheckpoints" and scope[1]~="EachParticipant" then continue end
+   local choice=control("GoalScope",scope[2],function() self.mode.goals=list;goal.scope=scope[1];change() end)
+   Skin.select(choice,goal.scope==scope[1])
+  end
+  local schema=handlers[goal.kind].parameters
+  local parameterIds={}
+  for id in schema do table.insert(parameterIds,id) end
+  table.sort(parameterIds)
+  local valueLabels={Forward="Forward only",Reverse="Reverse only",Both="Both directions",
+   Individual="Individual",Team="Team",IndividualAndTeam="Individual and team"}
+  for _,id in parameterIds do
+   local parameter=schema[id]
+   local value=goal.parameters[id]
+   if value==nil then value=parameter.default end
+   if parameter.kind=="boolean" then
+    control("GoalParameter_"..id,parameter.label.." • "..(if value then "Yes" else "No"),function()
+     goal.parameters[id]=not value
+     if id=="completeGoal" and value then goal.endsMatch=false end
+     change()
+    end)
+   elseif parameter.kind=="enum" then
+    control("GoalParameter_"..id,parameter.label.." • "..(valueLabels[value] or value),function()
+     local index=table.find(parameter.values,value) or 0
+     goal.parameters[id]=parameter.values[index%#parameter.values+1];change()
+    end)
+   else
+    input(id,parameter.label,value,function(text) goal.parameters[id]=tonumber(text) or text end)
+   end
+  end
+  if goal.kind~="ReachCheckpoints" or goal.parameters.completeGoal~=false then
+  control("GoalFinish",if goal.endsMatch then "Goal contributes to match completion" else "Goal tracks progress only",function()
+   self.mode.goals=list;goal.endsMatch=not goal.endsMatch;change()
+  end)
+  end
+  if #list>1 then
+   self:help("Prerequisites must be earlier in the list. Every assigned participant scope must finish a prerequisite.")
+   for index=1,self.selectedGoal-1 do
+    local previous=list[index]
+    if previous.kind=="DestructionPoints" then continue end
+    local toggle=control("GoalPrerequisite",previous.name,function()
+     local requirements=goal.dependsOn or {}
+     local at=table.find(requirements,previous.id)
+     if at then table.remove(requirements,at) else table.insert(requirements,previous.id) end
+     goal.dependsOn=requirements;change()
+    end)
+    Skin.select(toggle,table.find(goal.dependsOn or {},previous.id)~=nil)
+   end
+  end
+  local specification=handlers[goal.kind].objectives
+  for _,objective in if specification then self.mode.objectiveRequirements or {} else {} do
+   if not table.find(specification.capabilities,objective.capability)
+    or (specification.cardinalities and not specification.cardinalities[objective.cardinality]) then continue end
+   local toggle=control("GoalObjective",objective.name,function()
+    local references=goal.objectives or {}
+    local at=table.find(references,objective.id)
+    if at then table.remove(references,at) else table.insert(references,objective.id) end
+    goal.objectives=references;change()
+   end)
+   Skin.select(toggle,table.find(goal.objectives or {},objective.id)~=nil)
+  end
+  control("DuplicateGoal","Duplicate Goal",function()
+   local copy=Data.copy(goal)
+   copy.id=self:newGoalId(list);copy.name=goal.name:sub(1,95).." copy"
+   table.insert(list,copy);self.selectedGoal=#list;change()
+  end)
+ end
+ if objectiveCount>0 then
+  self:heading("Completion")
+  for _,entry in {{"ALL","All finish goals"},{"ANY","Any finish goal"},{"SEQUENTIAL","Finish goals in order"}} do
+   local choice=control("Composition",entry[2],function() self.mode.goalComposition=entry[1];change() end)
+   Skin.select(choice,(self.mode.goalComposition or "ALL")==entry[1])
+  end
+  if not self.schema.hostileTeamsOnly then
+   control("GoalOutcome",if self.mode.goalOutcome=="SharedMission" then "Shared mission outcome" else "Outcome by participant scope",function()
+    self.mode.goalOutcome=if self.mode.goalOutcome=="SharedMission" then "ByScope" else "SharedMission";change()
+   end)
+  end
+ end
+ if handlers.DestructionPoints then
+  self:heading("Scoring Rules")
+  self:help("Set how tank destructions affect the scoreboard.")
+  local toggleRow=self:insert(frame(self.scroll,"DestructionScoring"))
+  toggleRow.Size=UDim2.new(1,0,0,29)
+  local caption=label(toggleRow,"Tank destruction scoring",13)
+  caption.Size=UDim2.new(1,-54,1,0)
+  local toggle=controlMark(toggleRow,"Toggle","Toggle",scoringIndex~=nil,function(enabled)
+   if enabled then
+    table.insert(list,{id=self:newGoalId(list),kind="DestructionPoints",name="Tank destruction scoring",
+     description="",scope="EachTeam",parameters={},endsMatch=false})
+   else
+    local removed=table.remove(list,scoringIndex)
+    for _,goal in list do
+     local at=goal.dependsOn and table.find(goal.dependsOn,removed.id)
+     if at then table.remove(goal.dependsOn,at) end
+    end
+    if self.selectedGoal and self.selectedGoal>scoringIndex then self.selectedGoal-=1 end
+   end
+   self.mode.goals=list;change()
+  end,"Tank destruction scoring")
+  toggle.Position=UDim2.new(1,-50,0,0);toggle.Size=UDim2.fromOffset(48,29)
+  if scoringIndex then self:ruleGrid() end
+ end
+ return
+ end
+ if page=="World Objectives" then
+ self:heading("World objective requirements")
+ self:help("Add a requirement here. Then open World Settings → Arena Configuration → Objective Bindings to pick named assets on the saved map.")
+ local objectives=self.mode.objectiveRequirements or {}
+ for index,objective in objectives do
+  self:help(objective.name.." • "..Objectives.capabilities[objective.capability].." • "..Objectives.targetLabel(objective))
+  control("RemoveObjective","Remove "..objective.name,function() table.remove(objectives,index);change() end)
+ end
+ local pending=self.objectiveInput or {name="",minimum="",capability=1,cardinality=1}
+ self.objectiveInput=pending
+ local name=field(self.scroll,"ObjectiveName",pending.name,false,true)
+ name:GetPropertyChangedSignal("Text"):Connect(function() pending.name=name.Text end)
+ self:insert(name);name.Size=UDim2.new(1,0,0,29);name.PlaceholderText="New objective name"
+ local capabilities={"Destructible","Destination","Checkpoint","Finish"}
+ local cardinalities={"One","Many","Ordered","Group"}
+ local capabilityIndex,cardinalityIndex=pending.capability,pending.cardinality
+ local minimum=field(self.scroll,"MinimumTargets",pending.minimum,false,true)
+ minimum:GetPropertyChangedSignal("Text"):Connect(function() pending.minimum=minimum.Text end)
+ self:insert(minimum);minimum.Size=UDim2.new(1,0,0,29);minimum.PlaceholderText="Minimum targets (defaults to 1)"
+ minimum.Visible=cardinalities[cardinalityIndex]~="One"
+ local function targetKind()
+  local capability=capabilities[capabilityIndex]
+  return if capability=="Destructible" then "Many" elseif capability=="Checkpoint" then "Route" else cardinalities[cardinalityIndex]
+ end
+ local function targetLabel()
+  return Objectives.targetLabel({capability=capabilities[capabilityIndex],cardinality=targetKind()})
+ end
+ local typeButton,cardinalityButton
+ local function updateTargets()
+  cardinalityButton.Text=targetLabel()
+  cardinalityButton.Interactable=capabilities[capabilityIndex]~="Destructible" and capabilities[capabilityIndex]~="Checkpoint"
+  minimum.Visible=targetKind()~="One" and cardinalityButton.Interactable
+ end
+ typeButton=control("ObjectiveCapability",Objectives.capabilities[capabilities[capabilityIndex]],function()
+  capabilityIndex=capabilityIndex%#capabilities+1
+  pending.capability=capabilityIndex
+  typeButton.Text=Objectives.capabilities[capabilities[capabilityIndex]]
+  updateTargets()
+ end)
+ cardinalityButton=control("ObjectiveCardinality",targetLabel(),function()
+  cardinalityIndex=cardinalityIndex%#cardinalities+1
+  pending.cardinality=cardinalityIndex
+  updateTargets()
+ end)
+ updateTargets()
+ control("AddObjective","Add Objective Requirement",function()
+  if not name.Text:find("%S") or #name.Text>100 then self:setNotice("Enter an objective name of 1–100 characters.",true);return end
+  local used={}
+  for _,item in objectives do used[item.id]=true end
+  local index=1
+  while used["objective_"..index] do index+=1 end
+  local capability,cardinality=capabilities[capabilityIndex],targetKind()
+  if cardinality=="Ordered" and capability~="Checkpoint" then self:setNotice("Ordered targets require race checkpoints.",true);return end
+  local count=if minimum.Visible and minimum.Text~="" then tonumber(minimum.Text) else nil
+  if minimum.Visible and minimum.Text~="" and (not count or count%1~=0 or count<1 or count>64) then
+   self:setNotice("Enter a minimum of 1–64 targets.",true);return
+  end
+  table.insert(objectives,{id="objective_"..index,name=name.Text,capability=capability,cardinality=cardinality,minimum=count})
+  self.mode.objectiveRequirements=objectives
+  self.objectiveInput=nil
+  self:setNotice("");change()
+ end)
+ return
+ end
+ self:heading("Competitive records")
+ self:help("Official competitive matches only. Record storage is not available yet.")
+ local records=self.mode.competitiveRecords or {metric="HighestScore",personalBest=false,leaderboard=false}
+ for _,entry in {{"HighestScore","Highest score"},{"FastestCompletion","Fastest successful completion"},{"LongestSurvival","Longest survival"},{"MostObjectives","Most objectives completed"}} do
+  local choice=control("RecordMetric",entry[2],function() records.metric=entry[1];self.mode.competitiveRecords=records;change() end)
+  Skin.select(choice,records.metric==entry[1])
+ end
+ for _,entry in {{"personalBest","Personal bests"},{"leaderboard","Global leaderboard"}} do
+  local row=self:insert(frame(self.scroll,"RecordOption"))
+  row.Size=UDim2.new(1,0,0,26)
+  local mark=controlMark(row,entry[1],"Checkbox",records[entry[1]],function(on)
+   records[entry[1]]=on;self.mode.competitiveRecords=records;self:changed("goals")
+  end,entry[2],true)
+  mark.Size=UDim2.fromScale(1,1)
+  local caption=label(row,entry[2],13)
+  caption.Position=UDim2.fromOffset(29,0);caption.Size=UDim2.new(1,-29,1,0)
+ end
 end
 
 function Workspace:render(keepScroll)
@@ -507,7 +903,9 @@ function Workspace:render(keepScroll)
  elseif self.category=="World Selection" then self:worlds()
  else
   if self.category=="Teams & Players" then self:teams() end
-  self:ruleGrid()
+  if self.category=="Goals" then
+   self:goalControls()
+  else self:ruleGrid() end
  end
  if self.category=="World Selection" and self.validation then
   self:heading("World compatibility")
@@ -527,7 +925,7 @@ function Workspace:showErrors(errors)
  self.errors=errors
  for _,category in Fields.categories do
   local ordered=if category=="General" then Fields.general
-   elseif category=="World Selection" then {"selection"} elseif category=="Teams & Players" then {"formats"} else {}
+   elseif category=="World Selection" then {"selection"} elseif category=="Teams & Players" then {"formats"} elseif category=="Goals" then {"goals"} else {}
   ordered=table.clone(ordered)
   for _,id in Fields.rules(category,self.schema.rules) do table.insert(ordered,id) end
   for _,id in ordered do
@@ -584,7 +982,8 @@ function Workspace:saveDraft()
   local draft=response.draft
   self.revision=draft.revision
   self.baseline=Data.copy(draft.value)
-  if State.equal(self.mode,submitted) then self.mode=Data.copy(draft.value) end
+  if State.equal(self.mode,submitted) then self.mode=Data.copy(draft.value)
+  else self.mode.id=draft.value.id end
   self:setNotice("Draft saved.")
   self:render(true)
  end)

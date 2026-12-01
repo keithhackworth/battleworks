@@ -320,10 +320,14 @@ function Controller.new(context)
    end
    local previous=existing and gameplay.objectives[existing]
    local fields=view.objectiveFields
+   local properties=if previous and previous.properties then table.clone(previous.properties) else {}
+   local group=fields.group.field.Text
+   assert(group=="" or (#group<=40 and group:match("^[A-Za-z][A-Za-z0-9_-]*$")),"Use a group ID of up to 40 letters, numbers, hyphens or underscores")
+   properties.group=if group~="" then group else nil
    local objective={objectId=entry.id,id=fields.id.field.Text,
     team=if fields.team.field.Text~="" then fields.team.field.Text else nil,
     modeId=if fields.modeId.field.Text~="" then fields.modeId.field.Text else nil,
-    properties=previous and previous.properties or {}}
+    properties=properties}
    gameplay.objectives[existing or #gameplay.objectives+1]=objective
   end,if remove then "Asset objective removed." else "Asset objective saved.")
  end
@@ -523,6 +527,18 @@ function Controller.new(context)
    self:perform(function() entry.regenerates=entry.regenerates==false end,"Regeneration updated.")
   end
  end)
+ action(view.instanceName.FocusLost,function()
+  local entry=self:selected()
+  if not entry or not (entry.asset or entry.kind) then return end
+  local name=view.instanceName.Text:match("^%s*(.-)%s*$")
+  if #name>100 or name:find("%c") then
+   view.instanceName.Text=entry.name or ""
+   view:message("Use an instance name of up to 100 characters.",true)
+   return
+  end
+  name=if name=="" then nil else name
+  if entry.name~=name then self:perform(function() entry.name=name end,"Instance name updated.") end
+ end)
  action(view.assetTraction.FocusLost,function()
   local entry=self:selected()
   if not entry or not Document.canSetAssetTraction(self.catalog.byPath[entry.asset]) then return end
@@ -555,7 +571,19 @@ function Controller.new(context)
  action(view.import.Activated,function() self:import() end)
  action(view.worlds.Activated,function()
   self:cancel()
-  view.arenaDialog:openTest(State.copy(self.state.document),function() self.library:open(self.state.document,"test") end)
+  view.arenaDialog:openTest(State.copy(self.state.document),function() self.library:open(self.state.document,"test") end,function(dialog)
+   local document=self.state.document
+   local saved=self.library.saved[document.id]
+   local revision=self.library.revisions[document.id]
+   if not revision or not saved or not State.equal(document,saved) then
+    dialog.status.Text="Save the current world revision before inviting players."
+    return
+   end
+   dialog:send("ArenaPrivateCreate",{editor=true,world={kind="Saved",id=document.id,revision=revision}},function()
+    dialog:hide()
+    require(script.Parent.Parent.UI.WorldEditorAccess).openPrivateLobby()
+   end)
+  end)
  end)
  return self
 end
@@ -1102,7 +1130,7 @@ function Controller:refresh()
  if self.objectiveSelection~=(selected and selected.id) or self.view.assetObjective~=objective then
   self.objectiveSelection=selected and selected.id
   self.view.assetObjective=objective
-  for key,record in self.view.objectiveFields do record.field.Text=if objective then objective[key] or "" else "" end
+  for key,record in self.view.objectiveFields do record.field.Text=if objective then (if key=="group" then objective.properties and objective.properties.group else objective[key]) or "" else "" end
  end
  self.view:presentSelection(selected)
  if self.scene then self.scene:selection(selected and selected.id,self.distance) end

@@ -24,8 +24,8 @@ function Scanner.identity(record)
 	local name=record.tankName or record.state.tankType or "Tank"
 	return owner.."."..name.."#"..tostring(record.id)
 end
-function Scanner.new(world,scene)
-	return setmetatable({world=world,scene=scene,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
+function Scanner.new(world,scene,affiliation)
+	return setmetatable({world=world,scene=scene,affiliation=affiliation,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
 end
 function Scanner:execute(source,angle,time,hardware,observationTime)
  -- Range is explicit hardware data, independent of operating/acquisition performance.
@@ -115,7 +115,11 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
  local detections={}
  for _,entry in found do
   local hit=entry.hit; local record=records[hit.Instance]; local tank=record and record.state.health>0
-  local affiliation=if tank then (if source.teamId~=nil and source.teamId==record.teamId then "teammate" else "enemy") else nil
+  local affiliation
+  if tank then
+   affiliation=if self.affiliation then self.affiliation(source,record) else nil
+   affiliation=affiliation or (if source.teamId~=nil and source.teamId==record.teamId then "teammate" else "enemy")
+  end
   local kind,objectId,objectName=objectInfo(hit.Instance)
   table.insert(detections,Value.dictionary({type=if tank then "tank" else kind,distance=entry.distance,
    object_id=if not tank and objectId then objectId else Value.Null,name=if not tank and objectName then objectName else Value.Null,

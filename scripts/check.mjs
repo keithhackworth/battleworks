@@ -190,6 +190,9 @@ try {
     ['ArenaPhaseThree'],
     ['ArenaPhaseFour'],
     ['ArenaPhaseFive'],
+    ['ArenaPhaseFiveB'],
+    ['ArenaPhaseSixA'],
+    ['ArenaTransport'],
   ];
   if (groupIndex === null) {
     const worldTests = spawnSync(process.execPath, ['--test', ...(await readdir('tests')).filter(name=>name.endsWith('.test.js')).sort().map(name=>'tests/'+name)], { stdio: 'inherit' });
