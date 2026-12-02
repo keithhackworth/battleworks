@@ -131,7 +131,7 @@ local function manifold(a,b,dt,stats)
    -- for every iteration.
    shove=(b.kinematicStrength or 0)*math.min(18,math.max(0,closing)*.25+depth*12)
   end
-  table.insert(out,{a=a,b=b,nx=nx,nz=nz,x=x,z=z,normalImpulse=0,tangentImpulse=0,depth=depth,allowedSpeed=clearance-shove})
+  table.insert(out,{a=a,b=b,nx=nx,nz=nz,x=x,z=z,normalImpulse=0,tangentImpulse=0,depth=depth,gap=gap,allowedSpeed=clearance-shove})
  end
  add(low); if high-low>0.001 then add(high) end
  return out
@@ -288,6 +288,22 @@ local function resolve(bodies,statics,lists,dt,stats)
    if lists.kinematic then
     if b.kinematic or b.kinematicAffected then a.kinematicAffected=true end
     if not b.fixed and a.kinematicAffected then b.kinematicAffected=true end
+   end
+   if (b.contactAsset and a.observeContact) or (not b.fixed and (a.observeContact or b.observeContact)) then
+    for _,contact in found do
+     if contact.gap>C.Skin then continue end
+     local ax,az=velocity(a,contact.x,contact.z)
+     local bx,bz=velocity(b,contact.x,contact.z)
+     local point=Vector3.new(contact.x,math.max(a.state.position.Y+a.bottom,b.state.position.Y+b.bottom),contact.z)
+     local normal=Vector3.new(contact.nx,0,contact.nz)
+     local assetVelocity=b.effectVelocity and b.effectVelocity(point) or Vector3.new(bx,0,bz)
+     local verticalDelta=(a.state.position.Y+(a.top+a.bottom)*.5)-(b.state.position.Y+(b.top+b.bottom)*.5)
+     local closingVertical=if b.effectVelocity and math.abs(verticalDelta)>C.Skin then
+      (assetVelocity.Y-a.state.linearVelocity.Y)*math.sign(verticalDelta) else 0
+     local speed=math.max(0,(assetVelocity-Vector3.new(ax,0,az)):Dot(normal),closingVertical)
+     if a.observeContact then a.observeContact(a,b,point,normal,speed) end
+     if b.observeContact then b.observeContact(b,a,point,-normal,speed) end
+    end
    end
    table.insert(contacts,found)
    if stats then stats.contacts+=#found end

@@ -84,10 +84,10 @@ function Battle.damage(battle,victim,source,damage,weaponType,position,travelDir
  if not source or source==victim or (source.owner~=victim.owner and not battle.multiplayer) or victim.state.health<=0 or type(damage)~="number" or damage~=damage or damage<=0 or damage==math.huge then return false end
  return applyDamage(battle,victim,source,damage,weaponType or Components.get(source.state).Weapon.WeaponType,position,travelDirection)
 end
-function Battle.environmentDamage(battle,victim)
+function Battle.environmentDamage(battle,victim,damage,position)
  -- Server-only environmental death shares damage effects and dead-state cleanup.
- if victim.state.health<=0 then return false end
- return applyDamage(battle,victim,nil,victim.state.health,"Cannon",victim.state.position)
+ if victim.state.health<=0 or (damage~=nil and (type(damage)~="number" or damage<=0 or damage~=damage)) then return false end
+ return applyDamage(battle,victim,nil,damage or victim.state.health,"Cannon",position or victim.state.position)
 end
 function Battle.courseProjectileDamage(battle,victim,damage,position,direction)
  if victim.state.configurationZone or victim.state.health<=0 then return false end

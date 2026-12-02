@@ -249,3 +249,18 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
  invalid.gameplay.objectives[0].objectId='missing';
  assert.throws(()=>validate(invalid,items),/missing objective asset/);
 });
+
+test('asset Contact Effects survive offline compilation and migration with independent switches',()=>{
+ const world=fresh('contact_effects');
+ const effects={damage:'None',force:'Amplified',knockback:20,checkpointReset:true,scoreTeam:'alpha',points:2,
+  scoreFrequency:'Cooldown',scoreCooldown:2,teams:['bravo'],sound:'alarm',visual:'Flash'};
+ world.objects=[{id:'bumper',type:'builtin.crate',asset:'Builtin/BW_crate',position:[0,0,0],
+  rotation:[0,0,0],scale:1,solid:false,destructible:false,hp:100,contactEffects:effects}];
+ const {document,manifest}=compileDocument(world,items);
+ assert.deepEqual(document.objects[0].contactEffects,effects);
+ assert.deepEqual(manifest.objects[0].contactEffects,effects);
+ assert.deepEqual(migrate(manifest,items,'contact_effects_copy').objects[0].contactEffects,effects);
+ assert.equal(migrate(manifest,items,'contact_effects_copy').objects[0].solid,false);
+ effects.unit='Percent';effects.amount=120;
+ assert.throws(()=>validate(world,items),/percentage/);
+});

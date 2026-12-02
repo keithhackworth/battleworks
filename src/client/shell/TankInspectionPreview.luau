@@ -40,10 +40,10 @@ function Preview.new(parent, model, encodedAssembly, paint, thumbnail, onSelect)
  if not thumbnail then
   local drivetrain=renderer.left or renderer.model:FindFirstChild("ChunkyTire") or renderer.chassis
   local items = {
-   {"Chassis", renderer.chassis}, {"Drivetrain", drivetrain}, {"Computer", renderer.chassis, "Bus"},
+   {"Chassis", renderer.chassis}, {"Drivetrain", drivetrain}, {"Computer", renderer.chassis},
    {"Weapon", renderer.cannon, nil, function() return renderer.muzzleFrame.Position end},
-   {"Scanners", renderer.scannerSensors[1], "Bus"},
-   {"Bus", renderer.chassis, "Bus"},
+   {"Scanners", renderer.scannerSensors[1]},
+   {"Bus", renderer.chassis},
   }
   for index, item in items do
    local slot, part, action, anchor = item[1], item[2], item[3], item[4]

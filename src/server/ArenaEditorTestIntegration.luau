@@ -13,6 +13,7 @@ local Match=require(script.Parent.ArenaMatch)
 local Coordinator=require(script.Parent.ArenaDistributedHost)
 local Public=require(script.Parent.ArenaPublicMatchmaking)
 local RobloxTransport=require(script.Parent.ArenaRobloxTransport)
+local OwnedLoadout=require(script.Parent.OwnedLoadout)
 local Integration={}
 
 function Integration.install(options)
@@ -75,7 +76,9 @@ function Integration.install(options)
  local function owned(actor,tankId)
   local session=options.sessions[actor]
   local profile=session and session.appearance
-  if not profile or profile.saving or profile.stale or profile.pending then return nil,"Motor Pool data is unavailable" end
+  if not profile or session.configuring or profile.saving or profile.stale or profile.pending then return nil,"Motor Pool data is unavailable" end
+  local runtime=options.tanks["owned:"..actor..":"..tankId]
+  if runtime and runtime.occupant then return nil,"Wait until the owned tank is vacant" end
   return options.resolveOwned(profile.record,tankId)
  end
  local function stock(model,kind)
@@ -131,8 +134,7 @@ function Integration.install(options)
    if slot.kind~="Player" then return nil,"Select a stocked test tank" end
    local resolved,reason=owned(actor,slot.tankId)
    if not resolved or resolved.programError then return nil,reason or resolved.programError end
-   return {model=resolved.saved.model,autoOnly=autoOnly,assembly=Components.encodeAssembly(resolved.assembly),hardware=resolved.hardware,
-    source=resolved.program and resolved.program.source,paint=resolved.saved.appearance and resolved.saved.appearance.colorOverrides,name=resolved.saved.name}
+   return OwnedLoadout.snapshot(resolved,rules)
   end,
   newId=function() return "m_"..options.http:GenerateGUID(false) end,
   createHost=function(config) return host:create(config) end,
@@ -180,7 +182,7 @@ function Integration.install(options)
   profileRevision=function(id)
    local session=options.sessions[id]
    local profile=session and session.appearance
-   return profile and not profile.saving and not profile.pending and not profile.stale and profile.record.revision
+   return profile and not session.configuring and not profile.saving and not profile.pending and not profile.stale and profile.record.revision
   end,
   present=function(id) return options.players:GetPlayerByUserId(id)~=nil and royale.members[id]~=nil end,
   name=function(id) local player=options.players:GetPlayerByUserId(id);return player and player.DisplayName or tostring(id) end,

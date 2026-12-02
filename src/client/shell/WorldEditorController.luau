@@ -1,3 +1,4 @@
+local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Shapes=require(game.ReplicatedStorage.Shared.WorldShapes)
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 local Shared=game.ReplicatedStorage.Shared
@@ -564,6 +565,42 @@ function Controller.new(context)
   name=if name=="" then nil else name
   if entry.name~=name then self:perform(function() entry.name=name end,"Instance name updated.") end
  end)
+ action(view.contactToggle.Activated,function()
+  local entry=self:selected()
+  if entry and Document.canSetContactEffects(self.catalog.byPath[entry.asset]) then
+   self:perform(function()
+    if entry.contactEffects then entry.contactEffects=nil else entry.contactEffects={} end
+   end,"Contact Effects updated.")
+  end
+ end)
+ for key,row in view.contactButtons do
+  action(row.control.Activated,function()
+   local entry=self:selected()
+   if not entry or not entry.contactEffects then return end
+   if key=="sound" then self:openSoundPicker("contact");return end
+   local config=ContactEffects.validate(entry.contactEffects)
+   local values=ContactEffects.options[key]
+   local value=if values then values[(table.find(values,config[key]) or 0)%#values+1] else not config[key]
+   self:setContactEffect(entry,key,value)
+  end)
+ end
+ for key,row in view.contactFields do
+  action(row.field.FocusLost,function()
+   local entry=self:selected()
+   if not entry or not entry.contactEffects then return end
+   local raw=row.field.Text:match("^%s*(.-)%s*$")
+   local value
+   if key=="teams" then
+    value={}
+    for team in raw:gmatch("[^,%s]+") do table.insert(value,team) end
+   elseif key=="scoreTeam" then value=if raw=="" then nil else raw
+   else
+    value=tonumber(raw)
+    if not value then self:refresh();view:message("Enter a number for "..row.label.Text..".",true);return end
+   end
+   self:setContactEffect(entry,key,value)
+  end)
+ end
  action(view.assetTraction.FocusLost,function()
   local entry=self:selected()
   if not entry or not Document.canSetAssetTraction(self.catalog.byPath[entry.asset]) then return end
@@ -666,9 +703,20 @@ function Controller:editSound(id,edit,message)
   edit(entry.sound)
  end,message)
 end
+function Controller:setContactEffect(entry,key,value)
+ local draft=table.clone(entry.contactEffects)
+ draft[key]=value
+ local ok,reason=pcall(ContactEffects.validate,draft)
+ if not ok then
+  self:refresh()
+  self.view:message(tostring(reason):gsub("^.-:%d+:%s*",""),true)
+  return
+ end
+ self:perform(function()entry.contactEffects=draft end,"Contact Effects updated.")
+end
 function Controller:openSoundPicker(mode)
  local entry=self:selected()
- if not entry or not entry.sound then return end
+ if not entry or (if mode=="contact" then not entry.contactEffects else not entry.sound) then return end
  self:stopCamera()
  self.soundPicker={mode=mode,id=entry.id}
  self.view.sfxPicker.Visible=true
@@ -687,7 +735,7 @@ function Controller:showSoundPicker()
  local search=self.view.sfxSearch.Text:lower()
  local rows={}
  local function matches(text) return text:lower():find(search,1,true)~=nil end
- if picker.mode=="effect" then
+ if picker.mode=="effect" or picker.mode=="contact" then
   self.view.sfxTitle.Text=if #self.sfx==0 then "No sounds imported yet" else "Sound Effects"
   if matches("None") then table.insert(rows,{key="",name="None"}) end
   for _,item in self.sfx do
@@ -696,10 +744,11 @@ function Controller:showSoundPicker()
   end
   self.view:soundChoices(rows,function(item)
    self:closeSoundPicker()
-   self:editSound(picker.id,function(sound) sound.effect=item.key end,"Sound effect selected.")
+   if picker.mode=="contact" and entry.contactEffects then self:setContactEffect(entry,"sound",item.key)
+   else self:editSound(picker.id,function(sound) sound.effect=item.key end,"Sound effect selected.") end
   end,function(item)
    if self.soundPreview and self.soundPreview.SoundId=="rbxassetid://"..item.assetId then self:stopSoundPreview()
-   else self:playSoundPreview(item,entry.sound) end
+   else self:playSoundPreview(item,entry.sound or Audio.Default) end
   end)
  else
   self.view.sfxTitle.Text="Trigger Assets"

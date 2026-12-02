@@ -255,6 +255,17 @@ function Goals.event(runtime,event)
  end
 end
 
+function Goals.checkpointAttempt(runtime,participant)
+ local current
+ for _,entry in runtime.entries do
+  if entry.goal.kind~="ReachCheckpoints" or entry.subject.id~=participant or not active(runtime,entry) then continue end
+  for _,attempt in entry.state.attempts or {} do
+   if attempt.identity and (not current or attempt.identity>current) then current=attempt.identity end
+  end
+ end
+ return current
+end
+
 function Goals.tick(runtime,dt)
  for _,entry in runtime.entries do
   if entry.handler.tick and active(runtime,entry) then entry.handler.tick(runtime.ctx,entry.goal,entry.state,dt,entry.subject) end

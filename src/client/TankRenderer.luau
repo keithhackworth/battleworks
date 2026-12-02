@@ -34,11 +34,11 @@ local paintRoles={
 }
 local keepFactory={FrontLight=true,Headlight=true,RearLamp=true,RearTailLight=true}
 
-function Renderer.new(id, tankType, weaponId, inspection)
+function Renderer.new(id, tankType, weaponId, inspection, components)
 	local self = setmetatable({ recoil = 0, phase = 0, bounce = 0, bounceVelocity = 0, movement = 0, bounceClock = 0 }, Renderer)
 	self.tankType = tankType or "Boomer"
  self.inspection=inspection~=nil
- self.components=inspection and inspection.components or Components.forWeapon(self.tankType,weaponId)
+ self.components=inspection and inspection.components or components or Components.forWeapon(self.tankType,weaponId)
  self.weapon=self.components.Weapon; self.weaponId=self.components.Installed.Weapon
  self.gatling=self.weapon.Visual.Kind=="Gatling"
  self.jackhammer=self.components.Recoil.Kind=="Jackhammer"

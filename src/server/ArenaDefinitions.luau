@@ -17,6 +17,9 @@ function Definitions.new()
   editorDefault={name="Team Deathmatch",description="Destroy opposing tanks",instructions="Score by destroying opposing tanks."},
   rules={
    weapons=rule("Weapons enabled","boolean",true),
+   weaponDamage=rule("Weapon damage","boolean",true),
+   contactDamage=rule("Environmental contact damage","boolean",true),
+   collisionDamage=rule("Vehicle collision damage","boolean",false),
    respawn=rule("Respawning enabled","boolean",true),
    duration=rule("Match duration (seconds, 0 for no timer)","integer",300,0,1800),
    overtime=rule("Sudden-death overtime","boolean",true),

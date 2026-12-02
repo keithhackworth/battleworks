@@ -5,6 +5,7 @@ const {bindingsFor}=require('./catalog');
 const {resolveAsset}=require('../world/asset-path');
 const {createHash}=require('node:crypto');
 const Geometry=require('./geometry');
+const ContactEffects=require('../world/contact-effects');
 const {multiply,trs}=require('../world/transform');
 const Materials=['Grass','Concrete','Sand','Slate','Ice','Mud','Asphalt','WoodPlanks'];
 const MaxObjects=512;
@@ -159,7 +160,7 @@ function validate(input,items){
  if(!Array.isArray(input.objects)||input.objects.length>MaxObjects)fail('objects',`expected array of up to ${MaxObjects} objects`);
  const catalog=new Map(items.map(i=>[i.id,i])),ids=new Set();
  const objects=input.objects.map((o,index)=>{
-  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','name','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','regenerationDelay','traction','sound','attachment'],at);
+  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','name','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','regenerationDelay','traction','contactEffects','sound','attachment'],at);
   id(o.id,`${at}.id`);if(ids.has(o.id))fail(at,'duplicate object ID');ids.add(o.id);
   let type=catalog.get(o.type);
   if(o.asset!==undefined){
@@ -179,6 +180,10 @@ function validate(input,items){
   if(type.zone&&(o.position[1]!==0||o.rotation[0]%360!==0||o.rotation[2]%360!==0))fail(at,'water/mud regions must stay level at ground height');
   if(Math.abs(o.position[0])>width/2||Math.abs(o.position[2])>depth/2)fail(at,'object center outside world bounds');
   if(own(o,"regenerates"))bool(o.regenerates,at+".regenerates");
+  if(own(o,'contactEffects')){
+   if(type.zone||['Builtin/BW_sound_block','Builtin/BW_paint_audio'].includes(type.model))fail(at+'.contactEffects','asset cannot author Contact Effects');
+   try { ContactEffects.validate(o.contactEffects); } catch(error) { fail(at+'.contactEffects',error.message); }
+  }
   if(own(o,'traction')){
    if(!type.collider||type.zone||(!type.collider.explicitCollision&&(!type.id.startsWith('builtin.')||['builtin.decoration','builtin.sphere'].includes(type.id))))fail(at+'.traction','asset has no eligible collision surface');
    number(o.traction,0,100,at+'.traction');
@@ -262,7 +267,7 @@ function validate(input,items){
   vector(p.position,3,-2000,2000,at+'.position');number(p.heading,-360000,360000,at+'.heading');
   const margin=numbered?20:7;
   if(p.position[1]!==0||Math.abs(p.position[0])>width/2-margin||Math.abs(p.position[2])>depth/2-margin)fail(at,'starting area must fit on clear ground inside boundary');
-  for(const o of objects)if(o.solid){const type=catalog.get(o.type),f=type.collider;const box=Geometry.box(o,[f.widthFraction,f.heightFraction,f.depthFraction]);if((f.fit==='faces'?Geometry.faces(box,f.faces,f.bases,f.walls):Geometry.cells(box,f.boxes)).some(cell=>Geometry.spawnHits(p.position,cell,numbered?20:6)))fail(at,`spawn intersects solid '${o.id}'`);}
+  for(const o of objects)if(o.solid&&o.contactEffects?.force!=='None'){const type=catalog.get(o.type),f=type.collider;const box=Geometry.box(o,[f.widthFraction,f.heightFraction,f.depthFraction]);if((f.fit==='faces'?Geometry.faces(box,f.faces,f.bases,f.walls):Geometry.cells(box,f.boxes)).some(cell=>Geometry.spawnHits(p.position,cell,numbered?20:6)))fail(at,`spawn intersects solid '${o.id}'`);}
   return {...structuredClone(p),heading:((p.heading%360)+360)%360};
  });
  for(let i=0;i<spawns.length;i++)for(let j=0;j<i;j++)if(Math.hypot(spawns[i].position[0]-spawns[j].position[0],spawns[i].position[2]-spawns[j].position[2])<(numbered?40:14))fail('spawns','starting areas overlap');
@@ -275,7 +280,7 @@ function compileDocument(input,items){
  document.objects.forEach(o=>{const i=byId.get(o.type);const ref='asset_'+createHash('sha256').update(i.model).digest('hex').slice(0,16);definitions[ref]={type:'model',asset:i.model};instances.push({id:o.id,ref,position:o.position,rotation:o.rotation,scale:o.stretch?o.stretch.map(n=>n*o.scale):o.scale,influences:{physical:{movable:false,destructible:o.destructible,hp:o.hp},movement:{collision:o.solid?'solid':'none',traversable:!o.solid}}});});
  const manifest=compileWorld({version:1,id:document.id,name:document.name,seed:0,definitions,instances},{},{assetBindings:bindingsFor(items)});
  const authored=new Map(document.objects.map(o=>[o.id,o]));
- for(const object of manifest.objects)for(const key of ["motion","spin","regenerates","regenerationDelay","traction","sound","attachment"]){
+ for(const object of manifest.objects)for(const key of ["motion","spin","regenerates","regenerationDelay","traction","contactEffects","sound","attachment"]){
   const source=authored.get(object.id);
   if(source&&own(source,key))object[key]=source[key];
  }
@@ -294,7 +299,7 @@ function migrate(manifest,items,newId){
  if(!placements)fail('migration','legacy world contains unmapped assets, unsupported influences or nonuniform transforms');
  const used=new Set();doc.objects=placements.map((p,index)=>{
   const item=items.find(i=>i.model===p.model);let name=p.id.replace(/[^a-zA-Z0-9_-]/g,'_');if(!/^[a-zA-Z]/.test(name))name='object_'+name;name=name.slice(0,55);if(used.has(name))name+='_'+index;used.add(name);
-  return {id:name,type:item.id,asset:item.model,position:p.position,rotation:p.rotation,scale:p.scale,...(p.motion?{motion:p.motion}:{}),...(p.spin?{spin:p.spin}:{}),...(own(p,"traction")?{traction:p.traction}:{}),...(p.sound?{sound:p.sound}:{}),...(p.attachment?{attachment:p.attachment}:{}),...(p.stretch?{stretch:p.stretch}:{}),solid:p.interaction?.solid||false,destructible:p.interaction?.destructible||false,hp:p.interaction?.hp??100,...(p.interaction?.regenerates!==undefined?{regenerates:p.interaction.regenerates}:{}),...(p.interaction?.regenerationDelay!==undefined?{regenerationDelay:p.interaction.regenerationDelay}:{}),...(item.size?{bounds:item.size}:{})};
+  return {id:name,type:item.id,asset:item.model,position:p.position,rotation:p.rotation,scale:p.scale,...(p.motion?{motion:p.motion}:{}),...(p.spin?{spin:p.spin}:{}),...(own(p,"traction")?{traction:p.traction}:{}),...(p.sound?{sound:p.sound}:{}),...(p.contactEffects?{contactEffects:p.contactEffects}:{}),...(p.attachment?{attachment:p.attachment}:{}),...(p.stretch?{stretch:p.stretch}:{}),solid:p.interaction?.solid||false,destructible:p.interaction?.destructible||false,hp:p.interaction?.hp??100,...(p.interaction?.regenerates!==undefined?{regenerates:p.interaction.regenerates}:{}),...(p.interaction?.regenerationDelay!==undefined?{regenerationDelay:p.interaction.regenerationDelay}:{}),...(item.size?{bounds:item.size}:{})};
  });
  // Bounds for imported assets are measured when the plugin resolves templates.
  return doc;

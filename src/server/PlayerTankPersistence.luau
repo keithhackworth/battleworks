@@ -194,6 +194,27 @@ function Persistence:saveOwnedConfiguration(session, tankId, bus, paint)
 	end)
 end
 
+-- The caller validates the full draft and holds the affected equipment leases.
+function Persistence:saveLoadout(session, plan)
+ if not session or session.stale then return nil,"reload_required" end
+ if session.saving then return nil,"busy" end
+ if session.record.revision~=plan.record.revision then return nil,"reload_required" end
+ if plan.resolved.programError then return nil,"program_incompatible" end
+ local value={tanks={},programId=plan.programId}
+ for id in plan.changed do value.tanks[id]=plan.record.tanks[id] end
+ if value.programId then value.program=plan.record.programLibrary[value.programId] end
+ return commit(self,session,"loadout",value,equal,function(record,update)
+  local tanks=table.clone(record.tanks)
+  for id,tank in update.tanks do tanks[id]=tank end
+  record.tanks=tanks
+  if update.programId then
+   local library=table.clone(record.programLibrary or {})
+   library[update.programId]=update.program
+   record.programLibrary=library
+  end
+ end)
+end
+
 -- The bay must authorize the operator and source before calling this server-only grant.
 -- Every installed slot is issued a distinct physical instance, even for identical sensors.
 function Persistence:grantStarter(session, kind, weapon, draft, details)

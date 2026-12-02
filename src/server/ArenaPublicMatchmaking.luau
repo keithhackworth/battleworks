@@ -2,6 +2,7 @@ local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Queue=require(script.Parent.ArenaQueue)
 local Match=require(script.Parent.ArenaMatch)
+local OwnedLoadout=require(script.Parent.OwnedLoadout)
 local Voting=require(script.Parent.ArenaVoting)
 local Selection=require(script.Parent.ArenaSelection)
 local Public={}
@@ -149,6 +150,22 @@ function Public:owns(actor)
    assignment=nil
   end
   if not assignment then self.queue:close(entry.lobby);return false end
+ end
+ return true
+end
+
+function Public:checkPreparation(actor,id,loadout)
+ local state=self.queue:read()
+ local entry=state and state.entries[tostring(actor)]
+ local lobby=entry and state.lobbies[id]
+ assert(entry and entry.job==self.options.job and entry.lobby==id and lobby and lobby.phase=="Prepare"
+  and lobby.deadline>self.options.clock(),"Arena preparation ended. Return to Arena for the current queue status.")
+ local resolved=self:resolvePinned(lobby)
+ local rules=resolved.checked.rules
+ if resolved.runtime.validateTank then
+  local ok,reason=resolved.runtime.validateTank(OwnedLoadout.snapshot(loadout,rules),
+   resolved.mode,rules,{kind="Player",userId=actor})
+  assert(ok,reason)
  end
  return true
 end

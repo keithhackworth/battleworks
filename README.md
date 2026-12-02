@@ -26,6 +26,16 @@ Build: `node tools/build-world.js worlds/example.json --output build/worlds/exam
 Validate without writing: `node tools/build-world.js worlds/example.json --validate`.
 Test offline tools: `node --test tests/world-compiler.test.js tests/asset-persistence.test.js`.
 
+The complete regression suite uses Node 22 and a test-only copy of Luau Web 1.4.0. The package ships a fixed WebAssembly heap that aborts in larger isolated fixtures. The preparation script preserves the initial allocation and enables on-demand growth in the copy.
+
+```sh
+test_runtime=$(mktemp -d)
+npm install --ignore-scripts --prefix "$test_runtime" luau-web@1.4.0
+node scripts/prepare-luau-web.mjs "$test_runtime/node_modules/luau-web" "$test_runtime/growable"
+node scripts/check.mjs "$test_runtime/growable/src/index.js"
+rojo build default.project.json -o "$test_runtime/BattleWorks.rbxl"
+```
+
 See [world compiler documentation](docs/WORLD_COMPILER.md) for JSON definitions, SVG placement, transforms and overrides. [Studio world selection](docs/WORLD_SELECTOR.md) uses **ServerStorage → BattleWorksStudio → SelectedWorld** in Edit mode. The [single-tree asset test](docs/TREE_ASSET_TEST.md) can place a manually imported Kenney model using `tree_test`. Other symbolic worlds remain preview-only and fall back explicitly to the existing arena; no automatic importer or full world loader is implemented.
 
 **BW language reference:** [BW_LANGUAGE.md](docs/BW_LANGUAGE.md) — syntax, all commands, inputs/returns, CPU costs, buses, loops, scanners and examples.

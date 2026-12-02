@@ -7,7 +7,7 @@ end
 local function add(id,kind,name,properties,capabilities)
  C[id]={Id=id,Type=kind,DisplayName=name,Properties=properties,Capabilities=capabilities or {}}
 end
-add("chassis.standard","Chassis","Standard toy hull",{Mass=1,Health=100,Radius=5,ContactLength=5.6,ContactWidth=5,Hitbox={X=8,Y=5,Z=10},HitboxHeight=2.5,MountingSlots={Turret=1,Weapon=1,Sensor=8,Drivetrain=1,Mobility=1,Computer=1,Bus=1}})
+add("chassis.standard","Chassis","Standard toy hull",{Mass=1,Health=100,Radius=5,ContactLength=5.6,ContactWidth=5,Hitbox={X=8,Y=5,Z=10},HitboxHeight=2.5,MountingSlots={Turret=1,Weapon=1,Sensor=8,ReactiveSensor=1,Drivetrain=1,Mobility=1,Computer=1,Bus=1}})
 add("drive.classic","Drivetrain","Scamper v0.1",{Speed=24,ReverseSpeed=24,Response="Immediate",Acceleration=2880,Braking=2880,CoastDrag=1440})
 add("drive.car","Drivetrain","Stride 3.0",{Speed=30,ReverseSpeed=18,Response="Accelerated",Acceleration=22,Braking=38,CoastDrag=14})
 -- Hyper shares Stride response tuning; only its forward rating differs.

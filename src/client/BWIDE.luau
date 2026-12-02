@@ -44,7 +44,7 @@ function IDE.pages(message)
  local pages={}; for i=#reversed,1,-1 do table.insert(pages,reversed[i]) end
  return pages
 end
-function IDE.new(playerGui,onRun,onStop,onConfigure,onSource)
+function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 	local self=setmetatable({onSource=onSource,connections={},running=false,sources={},requests={},scanOutputs={},minimumScanRequests={},submittedPrograms={},serverSources={},sourceBaselines={},dirtyDrafts={},editedDrafts={}},IDE)
 	local gui=Instance.new("ScreenGui"); gui.Name="BWEditor"; gui.ResetOnSpawn=false
 	gui:SetAttribute("EditorVersion","E3.3-live")
@@ -203,6 +203,12 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource)
 		end
 	end)
 	connect(run.Activated,function()
+  if libraryMode then
+   self.editorController:release()
+   local ok,message=libraryMode(editor.Text,self.libraryName.Text)
+   if ok then self:close() else self:setOutput(message or "Could not stage the program.",true) end
+   return
+  end
 		if (self.running and not self.personalityRunning)or self.pendingRequest then return end
 		self.editorController:release();self.handbook:close();self:releaseTextFocus()
 		local source=editor.Text
@@ -243,6 +249,24 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource)
 	self:layoutSource(); self:layoutOutput(false);self:sourceStatusChanged()
 	return self
 end
+function IDE:openLibrary(source,name)
+ self.toggle.Visible=false
+ self.stop.Visible=false
+ self.hardwareButton.Visible=false
+ self.run.Text="Use in draft"
+ local nameBox=text(self.frame,"TextBox","LibraryProgramName")
+ nameBox.Position=UDim2.new(.5,6,0,64)
+ nameBox.Size=UDim2.new(.5,-18,0,22)
+ nameBox.ClearTextOnFocus=false
+ nameBox.Text=name
+ nameBox.PlaceholderText="Program name"
+ self.libraryName=nameBox
+ self:bind("motor_pool")
+ self:loadTankSource({text=source})
+ self:setOutput("Edit the source, then use it in your Motor Pool draft.",true)
+ self.frame.Visible=true
+end
+
 function IDE:fitAboveTouchDrive(touchRoot,driveStick)
  local function position()
   local bottom=if touchRoot.Visible then driveStick.Size.Y.Offset+44 else 12
@@ -256,6 +280,7 @@ function IDE:releaseTextFocus()
  self.editor:ReleaseFocus()
  self.output:ReleaseFocus()
  self.configEditor:ReleaseFocus()
+ if self.libraryName then self.libraryName:ReleaseFocus() end
 end
 function IDE:close()
  self.workbench:cancelDrag()

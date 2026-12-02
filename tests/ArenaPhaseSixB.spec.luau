@@ -305,9 +305,20 @@ assert(not q:read().entries["1"].ready)
 east:request(2,"Ready",{lobby=votingId})
 west:poll()
 assert(not transport:assigned(1),"Incomplete readiness cannot initiate allocation")
+local storedSource="print(1)"
+local originalResolveTank=setup.resolveTank
+setup.resolveTank=function(actor,slot)
+ local result,reason,assets=originalResolveTank(actor,slot)
+ if result then result.source=storedSource end
+ return result,reason,assets
+end
 west:request(1,"Ready",{lobby=votingId})
 west:poll()
 assert(blobs[votingId].modeVersion=="r1" and blobs[votingId].world.document.name=="field_3")
+storedSource="print(2)"
+assert(blobs[votingId].participants[1].tank.source=="print(1)",
+ "Changing the current source after reservation cannot change the deployed snapshot")
+setup.resolveTank=originalResolveTank
 
 local voting=require("ArenaVoting")
 assert(voting.winner({count=3,votes={["1"]=1,["2"]=3}},.99)==3,"Ties exclude choices below the highest count")
@@ -336,6 +347,18 @@ vote(west,1,ballotLobby,3);vote(east,2,ballotLobby,3)
 west:poll()
 local prepared=west:view(1).lobby
 assert(prepared.phase=="Prepare" and prepared.worldSkipped:find("requires") and prepared.selection.worldName=="field_2")
+local draftTank={assembly={Weapon="weapon.cannon"},saved={model="Boomer"}}
+assert(west:checkPreparation(1,votingId,draftTank))
+assert(not pcall(east.checkPreparation,east,1,votingId,draftTank),"A different origin cannot validate the player's Arena draft")
+local runtime=registry:runtime("team_deathmatch",1)
+local originalResolve=west.resolvePinned
+west.resolvePinned=function()
+ return {mode=mode,checked={rules={manual=true,equipment="GatlingOnly"}},runtime=runtime}
+end
+local eligibleDraft,restriction=pcall(west.checkPreparation,west,1,votingId,draftTank)
+assert(not eligibleDraft and tostring(restriction):find("requires a Gatling"))
+west.resolvePinned=originalResolve
+
 west:request(1,"Ready",{lobby=votingId})
 for _=1,3 do
  now+=30
@@ -343,6 +366,8 @@ for _=1,3 do
  q:heartbeat("east",{["2"]=true},{})
 end
 assert(not q:read().lobbies[votingId] and not q:read().entries["2"])
+assert(not pcall(west.checkPreparation,west,1,votingId,draftTank),"An expired editor cannot validate against the old lobby")
+
 assert(q:read().entries["1"].joined==priority,"Preparation timeout preserves the ready player's original queue priority")
 
 modes.automatic.versions.r3=Data.copy(automatic)

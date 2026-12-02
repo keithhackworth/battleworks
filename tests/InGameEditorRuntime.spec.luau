@@ -959,6 +959,18 @@ do
  check(selected.regenerates==false and selected.regenerationDelay==12.5 and not view.regenerationDelay.TextEditable,"checkbox preserves a custom delay when disabled")
  view.regenerates.Activated:Fire()
  check(selected.regenerates and view.regenerationDelay.Text=="12.5","re-enabling restores the custom delay")
+ check(view.contactToggle.Visible and selected.contactEffects==nil,"legacy objects show Contact Effects off by default")
+ view.contactToggle.Activated:Fire()
+ view.contactButtons.damage.control.Activated:Fire()
+ view.contactButtons.force.control.Activated:Fire()
+ view.contactFields.amount.field.Text="25";view.contactFields.amount.field.FocusLost:Fire()
+ check(selected.contactEffects.damage=="Fixed" and selected.contactEffects.force=="Amplified" and selected.contactEffects.amount==25,
+  "the inspector edits damage and force independently")
+ view.contactButtons.checkpointReset.control.Activated:Fire()
+ check(selected.contactEffects.checkpointReset and selected.contactEffects.damage=="Fixed","checkpoint consequences preserve authored damage")
+ view.contactToggle.Activated:Fire()
+ check(selected.contactEffects==nil and selected.solid,"clearing Contact Effects preserves the asset collision setting")
+
  view.spinToggle.Activated:Fire()
  check(selected.spin and selected.spin.space=="local" and view.spinFields.pause.field.Visible,"the asset inspector exposes rotation without a path")
  view.spinFields.x.field.Text="1";view.spinFields.x.field.FocusLost:Fire()

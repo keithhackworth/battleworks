@@ -430,6 +430,24 @@ do
   "Motor Pool saves bus and paint without using a configuration bay")
  check(not garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft).ok,"an outdated Motor Pool draft cannot overwrite a newer save")
  check(garage.OnServerInvoke(first,"ValidateOwnedTank",ownedId).ok,"saved owned configuration is deployment ready")
+ local saved=applied.tank
+ local fullDraft={revision=saved.revision,profileRevision=saved.profileRevision,
+  equipment=table.clone(saved.equipment),bus=Hardware.categoryDraft(saved.bus),
+  programId=saved.program.id,programEdit={name="Private fork",source=assignment.source}}
+ local forged=table.clone(fullDraft);forged.equipment=table.clone(fullDraft.equipment);forged.equipment.Weapon="not-owned"
+ check(not garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,forged).ok,"full draft rejects a forged physical instance")
+ local preview=garage.OnServerInvoke(first,"PreviewMotorPoolConfiguration",ownedId,fullDraft)
+ check(preview.ok and not preview.issue and #preview.programs==#saved.programs,
+  "server validates the complete editable draft while listing only saved programs")
+ local unchanged=garage.OnServerInvoke(first,"ReadOwnedTank",ownedId).tank
+ check(unchanged.revision==saved.revision and unchanged.program.id==saved.program.id,"preview leaves ownership and assignment unchanged")
+ local updated=garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,fullDraft)
+ check(updated.ok and updated.tank.program.name=="Private fork" and updated.tank.program.id~=saved.program.id,
+  "saved Bunny source and selected assignment commit together")
+ local ownedProgram=garage.OnServerInvoke(first,"ReadOwnedProgram",updated.tank.program.id)
+ check(ownedProgram.ok and ownedProgram.program.source==assignment.source and
+  not garage.OnServerInvoke(second,"ReadOwnedProgram",updated.tank.program.id).ok,"program source belongs to the authenticated owner")
+
  wall+=1
  check(royale:join(member,ownedId,"TrainingGrounds") and member.tank and member.tank.ownedTankId==ownedId
   and member.tank.state.paint.trim=="FF7733" and member.tank.hardware.tuning.weapon==.83 and member.tank.ownedSource==assignment.source

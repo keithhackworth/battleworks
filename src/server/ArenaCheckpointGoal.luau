@@ -91,7 +91,13 @@ function CheckpointGoal.event(ctx,goal,state,event,subject)
   if not route or #route<(if params.repetition=="Single" then 1 else 2) then continue end
   local attempt=state.attempts[id] or {progress=0}
   state.attempts[id]=attempt
-  if advance(attempt,route,contacts,params) then
+  local wasActive=attempt.progress>0
+  local completed=advance(attempt,route,contacts,params)
+  if ctx.newCheckpointAttempt then
+   if attempt.progress==0 then attempt.identity=nil
+   elseif not wasActive or completed then attempt.identity=ctx.newCheckpointAttempt() end
+  end
+  if completed then
    state.completedRoutes[id]=true
    credited=credited or id
    progress=math.max(progress,#route)

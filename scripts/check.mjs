@@ -75,7 +75,7 @@ try {
           ? await readFile('tests/fixtures/SwappedVehicleAssemblies.luau', 'utf8') : originalSource;
       const name = file.split('/').pop().replace('.luau', '');
       const parent = file.includes('/shell/') ? 'Shell' : file.includes('/shared/') ? 'Shared' : 'Client';
-      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", PlayerTankPersistence = "PlayerTankPersistence", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", ArenaEditorService = "ArenaEditorService", ArenaEditorTestIntegration = "ArenaEditorTestIntegration", ArenaSpawnSafety = "ArenaSpawnSafety", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
+      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", AssetContactRuntime = "AssetContactRuntime", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", PlayerTankPersistence = "PlayerTankPersistence", OwnedLoadout = "OwnedLoadout", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", ArenaEditorService = "ArenaEditorService", ArenaEditorTestIntegration = "ArenaEditorTestIntegration", ArenaSpawnSafety = "ArenaSpawnSafety", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
     }
     if (needed.has('EditorState')) bundle += `\nloaders.EditorState=function()\n${editorState}\nend\n`;
     bundle += '\nrequire = function(name)\nif name == "PlayerModule" then return { GetControls = function() return defaultControls end } end\nif cache[name] == nil then cache[name] = assert(loaders[name], "Unknown module " .. tostring(name))() end\nreturn cache[name]\nend\n';
@@ -198,6 +198,8 @@ try {
     ['ArenaPhaseSixA'],
     ['ArenaTransport'],
     ['ArenaPhaseSixB'],
+    ['OwnedLoadout'],
+    ['AssetContactEffects'],
   ];
   if (groupIndex === null) {
     state.destroy(); state = null;
@@ -346,7 +348,8 @@ try {
       tests='local retaliatorDemo=[====['+demo+']====]\n'+tests;
     }
     const bundle = await buildBundle(tests);
-    await state.loadstring(bundle + tests, group.join('-'), true)();
+    // Keep the combined fixtures out of the mock bootstrap's local register budget.
+    await state.loadstring(bundle + '\nlocal function runGroup()\n' + tests + '\nend\nrunGroup()\n', group.join('-'), true)();
     for (const {document,items} of editorExports) {
       const {compileDocument}=await import(pathToFileURL(resolve('tools/world-builder/document.js')).href);
       const result=compileDocument(document,items);

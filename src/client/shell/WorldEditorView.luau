@@ -1,3 +1,4 @@
+local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Editor UI only. Picking, transactions and world geometry live elsewhere.
 local Placement=require(game.ReplicatedStorage.Shared.ModelPlacement)
@@ -83,6 +84,22 @@ function View.new(context)
  self.regenerationDelay=row(make("TextBox",self.properties,{Name="RegenerationDelay",Size=UDim2.new(1,-8,0,28),Text="5",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
  self.assetTractionLabel=row(text(self.properties,"AssetTractionLabel","Traction (% of pavement)",20))
  self.assetTraction=row(make("TextBox",self.properties,{Name="AssetTraction",Size=UDim2.new(1,-8,0,28),Text="",PlaceholderText="Use material default",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
+ self.contactToggle=row(button(self.properties,"ContactEffects","Contact Effects: Off"))
+ self.contactButtons={}
+ self.contactFields={}
+ for _,item in {{"damage","Damage"},{"unit","Amount unit"},{"frequency","Damage timing"},{"force","Impact force"},
+  {"checkpointReset","Reset checkpoint attempt"},{"scoreFrequency","Score timing"},{"sound","Contact sound"},{"visual","Contact visual"}} do
+  local control=row(button(self.properties,"Contact_"..item[1],item[2]))
+  self.contactButtons[item[1]]={control=control,label=item[2]}
+ end
+ for _,item in {{"amount","Amount (per second for Continuous)"},{"interval","Damage interval (seconds)"},
+  {"impactSpeed","Minimum impact speed (studs/sec)"},{"knockback","Knockback speed (studs/sec)"},
+  {"teams","Affected team IDs (blank for all)"},{"scoreTeam","Team to award points to"},
+  {"points","Team points (zero to disable)"},{"scoreCooldown","Score cooldown (seconds)"}} do
+  self.contactFields[item[1]]={label=row(text(self.properties,"ContactLabel_"..item[1],item[2],20)),
+   field=row(make("TextBox",self.properties,{Name="Contact_"..item[1],Size=UDim2.new(1,-8,0,28),Text="",
+    ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))}
+ end
  self.soundButtons={}
  for _,spec in {{"effect","Choose Sound Effect"},{"preview","Preview Sound"},{"follow","Follow collision: Off"},{"paint","Repaint Sound Trail"},{"activation","Activation"},{"playback","Playback"},{"rollOff","RollOff"},{"filter","Trigger Filter"},{"origin","Sound Origin"},{"targets","Select Trigger Assets"},{"attach","Snap & Lock to Asset"}} do
   self.soundButtons[spec[1]]=row(button(self.properties,"Sfx_"..spec[1],spec[2]))
@@ -324,6 +341,33 @@ function View:selection(entry,item)
  self.assetTractionLabel.Visible=tractionVisible;self.assetTraction.Visible=tractionVisible
  if tractionVisible and focused~=self.assetTraction then
   self.assetTraction.Text=if entry.traction~=nil then tostring(entry.traction) else ""
+ end
+ local authored=entry and entry.contactEffects
+ self.contactToggle.Visible=entry~=nil and Document.canSetContactEffects(item)
+ self.contactToggle.Text=if authored then "Contact Effects: On" else "Contact Effects: Off"
+ local config=authored and ContactEffects.validate(authored)
+ local damage=config and config.damage~="None" and config.damage~="Destroy"
+ for key,row in self.contactButtons do
+  local visible=config~=nil and config~=false
+  if key=="unit" then visible=visible and damage==true end
+  if key=="frequency" then visible=visible and config.damage~="None" and config.damage~="Continuous" end
+  if key=="scoreFrequency" then visible=visible and config.points>0 end
+  row.control.Visible=visible
+  if visible then
+   local value=config[key]
+   row.control.Text=row.label..": "..(if key=="sound" and value=="" then "None" else tostring(value))
+  end
+ end
+ for key,row in self.contactFields do
+  local visible=config and (
+   key=="teams" or key=="scoreTeam" or key=="points" or (key=="amount" and damage)
+   or (key=="interval" and config.frequency=="Periodic" and config.damage~="None" and config.damage~="Continuous")
+   or (key=="impactSpeed" and config.damage=="Impact") or (key=="knockback" and config.force=="Amplified")
+   or (key=="scoreCooldown" and config.points>0 and config.scoreFrequency=="Cooldown"))
+  row.label.Visible=visible==true;row.field.Visible=visible==true
+  if visible and focused~=row.field then
+   row.field.Text=if key=="teams" then table.concat(config.teams or {},", ") else tostring(config[key] or "")
+  end
  end
  local destructible=entry~=nil and entry.destructible==true
  local enabled=destructible and entry.regenerates~=false

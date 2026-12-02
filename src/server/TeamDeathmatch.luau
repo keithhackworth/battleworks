@@ -5,8 +5,8 @@ local function time(ctx) return ctx.view().roundTime end
 
 function Deathmatch.validateRules(rules)
  if not rules.manual and not rules.bunny then return false,"Allow at least one control method" end
- if rules.duration==0 and rules.respawn and (rules.scoreLimit==0 or not rules.weapons) then
-  return false,"Set a time limit, enable weapons with a score limit, or disable respawns for elimination"
+ if rules.duration==0 and rules.respawn and rules.scoreLimit==0 then
+  return false,"Set a time limit, configure a score limit, or disable respawns for elimination"
  end
  return true
 end

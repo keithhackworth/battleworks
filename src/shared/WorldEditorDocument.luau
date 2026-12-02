@@ -8,6 +8,7 @@ local Snap=require(script.Parent.WorldEditorSnap)
 local Settings=require(script.Parent.WorldSettings)
 local Motion=require(script.Parent.WorldMotion)
 local Audio=require(script.Parent.WorldSound)
+local ContactEffects=require(script.Parent.AssetContactEffects)
 local Attachment=require(script.Parent.AssetAttachment)
 local Document={DefaultRegenerationDelay=5,MaxRegenerationDelay=3600}
 function Document.fresh()
@@ -34,6 +35,9 @@ function Document.canSetAssetTraction(item)
  return item~=nil and item.collider~=nil and not item.zone and
   (item.collider.explicitCollision==true or (string.sub(item.id,1,8)=="builtin." and item.id~="builtin.decoration" and item.id~="builtin.sphere"))
 end
+function Document.canSetContactEffects(item)
+ return item~=nil and not item.zone and not Audio.isAsset(item.model)
+end
 function Document.checkEntry(doc,catalog,o)
  local item=catalog.byPath[o.asset]
  assert(item and item.id==o.type and Paths.valid(o.asset),"Asset identity is missing or conflicting")
@@ -46,6 +50,10 @@ function Document.checkEntry(doc,catalog,o)
  assert(o.regenerates==nil or type(o.regenerates)=="boolean","Invalid regeneration setting")
  assert(o.regenerationDelay==nil or finite(o.regenerationDelay,0,Document.MaxRegenerationDelay),"Regeneration delay must be 0–3600 seconds")
  assert(o.traction==nil or (finite(o.traction,0,100) and Document.canSetAssetTraction(item)),"Asset traction requires an eligible collider and 0–100%")
+ if o.contactEffects~=nil then
+  assert(Document.canSetContactEffects(item),"This asset cannot author Contact Effects")
+  ContactEffects.validate(o.contactEffects)
+ end
  if Audio.isAsset(item.model) then
   assert(not o.solid and not o.destructible and o.traction==nil,"Sound Blocks cannot collide or take damage")
   Audio.validate(o.sound)
@@ -79,7 +87,7 @@ function Document.checkEntry(doc,catalog,o)
  local extents=Geometry.extents(box)
  assert(box.position.Y+extents.Y<=2000 and box.position.Y-extents.Y>=-2000,"Object height exceeds [-2000,2000]")
  assert(math.abs(box.position.X)+extents.X<=doc.settings.width/2+.001 and math.abs(box.position.Z)+extents.Z<=doc.settings.depth/2+.001,"Object footprint crosses the world boundary")
- if o.solid then
+ if ContactEffects.blocks(o) then
   local f=item.collider
   local collider=Geometry.from(o.position,o.rotation,bounds,o.scale,{f.widthFraction,f.heightFraction,f.depthFraction})
   for _,part in (if f.fit=="faces" then Geometry.faces(collider,faces or f.faces,f.bases,f.walls) else Geometry.cells(collider,f.boxes)) do for _,spawn in doc.spawns do

@@ -19,7 +19,7 @@ local function mount(context)
  local layout=Instance.new("UIListLayout")
  layout.Padding=UDim.new(0,5);layout.Parent=panel
  local state,choices,public
- local publicFormat,publicTank="one_vs_one",nil
+ local publicFormat,publicTank="one_vs_one",context.params and context.params.tankId
  local queueAgainAttempt,diagnostics,showPublicRules
  local ballotPage,displayedBallot=1,nil
  local invitationPage=false
@@ -301,7 +301,8 @@ local function mount(context)
      if not result then if status then status.Text=message end;return end
      public=result
     end
-    context.router:navigate("motor_pool")
+    context.router:navigate("motor_pool",{arenaLobby=lobby.id,tankId=publicTank or entry.tankId,
+     selection=selection,deadline=lobby.deadline})
    end)
    if not publicTank or tankName(publicTank)=="Select an owned tank" then publicTank=entry.tankId end
    for _,tank in state.tanks or {} do

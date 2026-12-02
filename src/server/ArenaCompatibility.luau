@@ -51,6 +51,12 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   or ((not private or #world.metadata.formats>0) and not table.find(world.metadata.formats,formatId)) then
   return finish("incompatible","Team format is not supported by both the game mode and world")
  end
+ for _,object in world.document.objects do
+  local contact=object.contactEffects
+  if contact and (contact.points or 0)>0 and not (format.teams and format.teams[contact.scoreTeam]) then
+   return finish("incompatible","Contact Effects on "..(object.name or object.id).." require a scoring team in this format")
+  end
+ end
  local ok,rules=pcall(Rules.resolve,impl.rules,mode.rules,world.metadata.modeRules[mode.id],registry.resolveReference,{
   worldPermissions=mode.worldOverrides,privatePermissions=mode.privateOverrides,privateRules=options.privateRules,
  })

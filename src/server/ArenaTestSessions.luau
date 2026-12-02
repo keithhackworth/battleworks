@@ -100,7 +100,7 @@ function Sessions:combat(attacker,target)
  local id=attacker and attacker.matchId
  if not target.arenaMatchId then return id==nil end
  local match=self.matches[target.arenaMatchId]
- if not match or match.state~="Active" or id~=target.arenaMatchId then return false end
+ if not match or match.state~="Active" or id~=target.arenaMatchId or match.config.rules.weaponDamage==false then return false end
  local decision=match:hook("canDamage",attacker.participant,target.arenaParticipant)
  if decision~=nil then return decision==true end
  local first,second
@@ -114,6 +114,11 @@ function Sessions:combat(attacker,target)
  local relation=match.contextValue.relationship(first.team,second.team)
  return relation=="Hostile" or (relation=="Allied" and match.config.rules.friendlyFire==true)
 
+end
+
+function Sessions:gameplayRules(matchId)
+ local match=self.matches[matchId]
+ if match and match.state=="Active" then return match.config.rules end
 end
 
 function Sessions:affiliation(source,target)

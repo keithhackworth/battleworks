@@ -23,6 +23,14 @@ Preferences and Manuals currently have separate placeholder
 modules with a return action. World Editor now hosts the [in-game builder](IN_GAME_WORLD_BUILDER.md) in its own private viewport scene. The existing Studio World Builder and the
 in-battle BW editor/handbook are still available through their original paths.
 
+## Motor Pool
+
+Open **Motor Pool**, select an owned tank, then choose an equipment callout or the **Equipment** tab. Browse component slots, compare installed and candidate catalog statistics, and choose an owned instance. Confirm a transfer to stage it. Optional scanner and Mesh slots can be emptied. Reserved items and restrictions are shown with the candidates. Use **Bus Configuration** to adjust power and tuning. A Mesh-dependent program needs an owned installed Mesh and enough bus power.
+
+Use **Bunny Code** to compare owned programs and compatibility. **Open in Bunny IDE** edits source, and **New program in Bunny IDE** starts a new owned program. **Use in draft** stages the program name and source for assignment. **Apply** validates and saves the complete loadout. **Cancel** discards the draft. **Test on the Training Grounds** uses the selected tank's saved configuration.
+
+Opening Motor Pool from Battle Arena shows the current preparation context. Use **Return to Arena** to return to the same lobby and confirm readiness separately after saving. A timed-out lobby does not take ownership of the draft or deploy the tank.
+
 ## Module boundaries
 
 | Module | Responsibility |

@@ -126,6 +126,9 @@ function Presentation.install(view, context, ui)
 	field("Physics", "hp")
 	put(groups.Physics, {view.fieldLabels.hp, view.fields.hp, view.regenerates, view.regenerationLabel,
 		view.regenerationDelay, view.assetTractionLabel, view.assetTraction, view.influences})
+ view.contactToggle.Parent=groups.Physics
+ for _,row in view.contactButtons do row.control.Parent=groups.Physics end
+ for _,row in view.contactFields do row.label.Parent=groups.Physics;row.field.Parent=groups.Physics end
 	for _, row in pairs(view.soundFields) do row.label.Parent, row.field.Parent = groups.Sound, groups.Sound end
 	for _, row in pairs(view.spinFields) do row.label.Parent, row.field.Parent = groups.Motion, groups.Motion end
 	for _, row in pairs(view.waypointFields) do row.label.Parent, row.field.Parent = groups.Motion, groups.Motion end

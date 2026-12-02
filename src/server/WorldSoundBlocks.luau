@@ -11,7 +11,7 @@ local function bounds(a,b,r)
   math.floor((math.min(a.Z,b.Z)-r)/Cell),math.floor((math.max(a.Z,b.Z)+r)/Cell)
 end
 local function key(x,z) return x*1048576+z end
-function Blocks.new(placements)
+function Blocks.soundIds()
  local storage=game.ReplicatedStorage
  local list=storage.FindFirstChild and storage:FindFirstChild("BattleWorksSfxCatalog")
  local ids={}
@@ -24,7 +24,10 @@ function Blocks.new(placements)
    end
   end
  end
- return setmetatable({placements=placements,ids=ids,entries={},dynamic={},terrain={},grid={},large={},touched={},occupied={},serial=0,clock=0,query=0,assetTargets={},subjects={},useMoving=false,useTanks=false},Blocks)
+ return ids
+end
+function Blocks.new(placements)
+ return setmetatable({placements=placements,ids=Blocks.soundIds(),entries={},dynamic={},terrain={},grid={},large={},touched={},occupied={},serial=0,clock=0,query=0,assetTargets={},subjects={},useMoving=false,useTanks=false},Blocks)
 end
 function Blocks:index(block,a,b,padding)
  local minX,maxX,minZ,maxZ=bounds(a,b,block.radius+padding)

@@ -49,11 +49,17 @@ local remote={InvokeServer=function(_,action,id,draft)
  requestCount+=1
  if action=="ReadMotorPool" then return {ok=true,tanks=roster()} end
  local tank=assert(record[id],"unknown tank")
+ if action=="PreviewMotorPoolConfiguration" then return {ok=true,programs=clone(tank.programs or {})} end
  if action=="RenameTank" then tank.revision+=1;tank.name=draft;return {ok=true,tanks=roster()} end
  if action=="ValidateOwnedTank" then return {ok=true} end
  if action=="SaveMotorPoolConfiguration" then
   assert(draft.revision==tank.revision)
   tank.bus=clone(draft.bus);tank.paint=clone(draft.paint);tank.revision+=1
+  if draft.equipment and next(draft.equipment) then
+   tank.equipment=clone(draft.equipment)
+   tank.assembly.Weapon=if tank.equipment.Weapon=="spare" then "weapon.gatling" else "weapon.cannon"
+  end
+  if draft.programId=="alternate" then tank.program={id="alternate",name="Alternate",source="print(2)",revision=1} end
   lastSaved=id
  end
  return {ok=true,tank=clone(tank)}
@@ -62,11 +68,11 @@ function network:FindFirstChild() return remote end
 game.ReplicatedStorage.FindFirstChild=function() return network end
 
 local destination
-local function enter()
+local function enter(params)
  local resources={}
  local scope={add=function(_,resource) table.insert(resources,resource) end}
  local content=Instance.new("Frame");content.Name="MotorPoolTestContent"
- Page.mount({content=content,scope=scope,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}})
+ Page.mount({content=content,scope=scope,params=params,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}})
  return function()
   for index=#resources,1,-1 do
    local resource=resources[index]
@@ -110,5 +116,48 @@ close()
 close=enter()
 assert(find("TankName").Text=="Comet II" and previewCalls[#previewCalls].paint.primary=="112233","return restores the last selection and refreshes saved data")
 close()
+local tank=record.first
+tank.assembly=clone(Assemblies.Boomer)
+tank.equipment={}
+for _,slot in {"Chassis","Drivetrain","Mobility","Turret","Weapon","Computer","Bus"} do
+ tank.equipment[slot]="owned_"..slot
+ table.insert(tank.inventory,{id=tank.equipment[slot],catalogId=tank.assembly[slot],assigned={id="first",slot=slot}})
+end
+table.insert(tank.inventory,{id="spare",catalogId="weapon.gatling"})
+tank.programs={{id="alternate",name="Alternate"}}
+close=enter({tankId="first"})
+find("OwnedTank").Activated:Fire() -- Comet or no-op if already selected.
+local firstButton
+for _,button in made do
+ if button.Name=="OwnedTank" and button.LayoutOrder==1 then firstButton=button end
+end
+firstButton.Activated:Fire()
+local scene=previewCalls[#previewCalls]
+scene.onSelect("Equipment","Weapon")
+find("Equipment_spare").Activated:Fire()
+assert(record.first.equipment.Weapon=="owned_Weapon","Equipment selection only stages a draft")
+find("CloseTankConfiguration").Activated:Fire()
+find("ApplyTankConfiguration").Activated:Fire()
+assert(record.first.equipment.Weapon=="owned_Weapon","Cancel leaves saved equipment intact")
+find("Equipment_spare").Activated:Fire()
+find("Bunny Code").Activated:Fire()
+find("Bunny_alternate").Activated:Fire()
+find("ApplyTankConfiguration").Activated:Fire()
+assert(record.first.equipment.Weapon=="spare" and record.first.program.id=="alternate","Apply sends equipment and Bunny assignment together")
+close()
+local oldService=game.GetService
+local heartbeat=signal()
+function game:GetService(service)
+ if service=="RunService" then return {Heartbeat=heartbeat} end
+ return oldService(self,service)
+end
+close=enter({arenaLobby="still-preparing",tankId="first",deadline=os.time()-1,
+ selection={modeName="Team Deathmatch",worldName="Fixture field",rules={equipment="CannonOnly",duration=300}}})
+assert(find("ArenaPreparation").Text:find("Preparation ended") and find("ArenaPreparation").Text:find("Fixture field"))
+assert(find("TestTrainingGrounds").Text=="Return to Arena" and find("TankName").Text=="Merlin")
+find("TestTrainingGrounds").Activated:Fire()
+assert(destination.route=="competitions" and destination.params.tankId=="first" and destination.params.arenaLobby=="still-preparing")
+close()
+game.GetService=oldService
 Instance.new=factory
 print("Motor Pool selection, preview paint, saved draft, and routed deployment passed")

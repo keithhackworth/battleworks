@@ -1,3 +1,4 @@
+local ContactEffects=require(script.Parent.AssetContactEffects)
 local Markers=require(script.Parent.GameplayMarkers)
 local Height=require(script.Parent.WorldHeightfield)
 local Traversal=require(script.Parent.TerrainTraversal)
@@ -52,7 +53,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
  local cell=clearance*2
  local bodies=collisionBoxes or {}
  for _,object in if collisionBoxes then {} else document.objects do
-  if object.solid then
+  if ContactEffects.blocks(object) then
    local bounds={}
    for i,size in object.bounds do bounds[i]=size*(object.stretch and object.stretch[i] or 1) end
    table.insert(bodies,{id=object.id,box=Geometry.from(object.position,object.rotation,bounds,object.scale),heading=math.rad(object.rotation[2])})

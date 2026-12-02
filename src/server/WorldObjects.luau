@@ -11,6 +11,8 @@ local VehicleMotion=require(game.ReplicatedStorage.Shared.VehicleMotion)
 local Objects={}; Objects.__index=Objects
 local Document=require(game.ReplicatedStorage.Shared.WorldEditorDocument)
 local SoundBlocks=require(script.Parent.WorldSoundBlocks)
+local ContactRuntime=require(script.Parent.AssetContactRuntime)
+local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local MaxKinematicCorrection=1.25
 -- A scripted mover can translate at up to 60 studs/sec, with bounded
 -- rotational travel. Limit solver amplification above the safety envelope.
@@ -53,6 +55,11 @@ function Objects:add(model,spec)
  assert(not spec.sound or not v,"Sound Blocks cannot participate in world collision")
  if not v then
   self:addMotion(model,spec)
+  if spec.contactEffects then
+   self.contactRuntime=self.contactRuntime or ContactRuntime.new()
+   local frame,size=Visual.measure(model)
+   self.contactRuntime:add(spec.id,model,frame,size,spec.contactEffects)
+  end
   if spec.sound then
    self.sounds=self.sounds or SoundBlocks.new(self.placements)
    self.sounds:add(model,spec)
@@ -109,10 +116,15 @@ function Objects:add(model,spec)
  end
  local material=Materials.withAssetTraction(Materials.fromMaterial((model.PrimaryPart or Visual.parts(model)[1]).Material),spec.traction)
  for _,geometry in geometries do geometry.material=material; geometry.assetId=spec.id end
- local record={id=spec.id,model=model,proxy=proxies[1],proxies=proxies,body=bodies[1],bodies=bodies,geometry=geometries[1],geometries=geometries,visuals=visuals,solid=v.solid,destructible=v.destructible,regenerates=v.regenerates~=false,regenerationDelay=v.regenerationDelay or Document.DefaultRegenerationDelay,maxHealth=v.hp,health=v.hp,destroyed=v.destructible and v.hp<=0}
+ local record={id=spec.id,model=model,proxy=proxies[1],proxies=proxies,body=bodies[1],bodies=bodies,geometry=geometries[1],geometries=geometries,visuals=visuals,solid=ContactEffects.blocks({solid=v.solid,contactEffects=spec.contactEffects}),destructible=v.destructible,regenerates=v.regenerates~=false,regenerationDelay=v.regenerationDelay or Document.DefaultRegenerationDelay,maxHealth=v.hp,health=v.hp,destroyed=v.destructible and v.hp<=0}
  for _,proxy in proxies do self.byPart[proxy]=record end
  self.records[record.id]=record;self.placements[record.id].record=record
  self:addMotion(model,spec,record)
+ if spec.contactEffects then
+  self.contactRuntime=self.contactRuntime or ContactRuntime.new()
+  self.contactRuntime:add(spec.id,model,bounds,size,spec.contactEffects,record)
+  for _,body in bodies do body.contactAsset=spec.id end
+ end
  self:sync(record); return record
 end
 function Objects:addMotion(model,spec,record)
@@ -223,6 +235,12 @@ local function setKinematic(entry,dt)
   body.kinematicMaxZ=p.Z+math.max(0,delta.Z)+radius
   body.state.linearVelocity=delta/dt
   body.state.angularVelocity=Vector3.new(0,(entry.turn+(if entry.spin then entry.spin.axis.Y*entry.spinTurn else 0))/dt,0)
+  if body.contactAsset then
+   body.effectVelocity=function(point)
+    local localPoint=entry.frame:PointToObjectSpace(point)
+    return (entry.effectEnd:PointToWorldSpace(localPoint)-entry.effectStart:PointToWorldSpace(localPoint))/dt
+   end
+  end
  end
 end
 function Objects:prepareMotion(dt)
@@ -273,6 +291,10 @@ function Objects:prepareMotion(dt)
   table.insert(self.activeMotion,entry)
   if record and record.solid then
    solid=true
+   if self.contactRuntime then
+    entry.effectStart=entry.frame
+    entry.effectEnd=Motion.frame(entry.origin,offset,entry.angle+entry.turn,entry.spin,entry.spinAngle+entry.spinTurn,entry.spinCenter)
+   end
    setKinematic(entry,dt)
   end
  end
@@ -303,6 +325,7 @@ function Objects:finishMotion(accepted)
   if solid then
    for _,body in entry.record.bodies do
     body.kinematic=nil
+    body.effectVelocity=nil
     body.state.linearVelocity=Vector3.zero
     body.state.angularVelocity=Vector3.zero
    end
@@ -369,6 +392,7 @@ function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
    local state=body.state
    local saved=self.savedMotion[state]
    for _,field in savedFields do state[field]=saved[field] end
+   body.effectHits=nil;body.collisionSpeed=nil
    body.platformLift=nil;body.carryVelocity=nil;body.carryYaw=nil;body.kinematicLimit=nil
    VehicleMotion.sync(state)
   end
@@ -477,6 +501,7 @@ end
 function Objects:trackEffect(part) table.insert(self.effects,part) end
 function Objects:reset()
  table.clear(self.regenerating)
+ if self.contactRuntime then self.contactRuntime:reset() end
  for _,entry in self.moving do entry.clock=0;entry.spinClock=0;entry.spinAngle=0 end
  for _,part in self.effects do part:Destroy() end; table.clear(self.effects)
  for _,record in self.records do

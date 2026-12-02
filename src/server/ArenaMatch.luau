@@ -1,3 +1,4 @@
+local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Records=require(script.Parent.ArenaRecords)
 local Goals=require(script.Parent.ArenaGoals)
 -- Match execution owns no Roblox players, storage, or workspace. Its host owns
@@ -17,7 +18,7 @@ local participantKinds={Player=true,Bunny=true,Stationary=true}
 local events={
  ParticipantSpawned=true,ItemCollected=true,ObjectiveCaptured=true,TankDamaged=true,TankDestroyed=true,TankRespawned=true,PlayerEliminated=true,
  AssetDamaged=true,AssetDestroyed=true,ObjectiveCompleted=true,ZoneEntered=true,ZoneExited=true,
- CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
+ AssetContacted=true,CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
 }
 Match.events=table.freeze(events)
 
@@ -135,6 +136,10 @@ function Match:context()
    local relationships=selfMatch.config.teamRelationships
    return (relationships and relationships[first] and relationships[first][second]) or selfMatch.config.mode.teamRelationship or "Hostile"
   end,
+  newCheckpointAttempt=function()
+   selfMatch.checkpointAttemptSerial=(selfMatch.checkpointAttemptSerial or 0)+1
+   return selfMatch.checkpointAttemptSerial
+  end,
   goalEvent=function(event) Goals.event(selfMatch.goals,event) end,
   note=function(kind,details) selfMatch:record(kind,details) end,
   respawn=function(id)
@@ -227,6 +232,7 @@ end
 
 function Match:beginRound()
  self.round+=1
+ self.assetContactCredits={}
  self.roundElapsed=0
  local seconds=self:hook("countdown",self.round) or 0
  assert(Data.finite(seconds) and seconds>=0,"Invalid countdown")
@@ -317,6 +323,34 @@ function Match:step(dt)
  end)
 end
 
+function Match:assetContact(event)
+ local details=event.details
+ if not details or not event.participant then return end
+ if not self.assetContacts then
+  self.assetContacts={}
+  for _,object in self.config.world.document.objects or {} do
+   if object.contactEffects then self.assetContacts[object.id]=ContactEffects.validate(object.contactEffects) end
+  end
+ end
+ local config=self.assetContacts[details.assetId]
+ if not config then return end
+ for _,slot in self.config.participants do
+  if slot.id==event.participant and not ContactEffects.accepts(config,slot.team) then return end
+ end
+ local byParticipant=self.assetContactCredits[event.participant] or {}
+ self.assetContactCredits[event.participant]=byParticipant
+ local tracker=byParticipant[details.assetId] or {}
+ byParticipant[details.assetId]=tracker
+ local attempt=Goals.checkpointAttempt(self.goals,event.participant)
+ if self.config.teams[config.scoreTeam] and ContactEffects.score(config,tracker,details.began,attempt,details.life,self.elapsed) then
+  self.contextValue.score(config.scoreTeam,config.points,"Asset contact: "..details.assetId)
+ end
+ if details.began and config.checkpointReset then
+  Goals.event(self.goals,{kind="CheckpointProgressReset",participant=event.participant})
+  self:record("CheckpointProgressReset",{participant=event.participant,assetId=details.assetId})
+ end
+end
+
 -- The host passes this scoped ingress only to trusted simulation producers.
 -- A delayed event from a prior run or round cannot score in a replacement.
 function Match:emitBatch(envelopes)
@@ -328,9 +362,17 @@ function Match:emitBatch(envelopes)
     or envelope.round~=self.round or not events[envelope.kind] then continue end
    if envelope.participant and not self.participantStatus[envelope.participant] then continue end
    local event=immutable(envelope)
-   self:record(event.kind,event)
-   self:hook("event",event)
-   Goals.event(self.goals,event)
+   if event.kind=="AssetContacted" then
+    self:assetContact(event)
+    if event.details and event.details.began then
+     self:record(event.kind,event)
+     self:hook("event",event)
+    end
+   else
+    self:record(event.kind,event)
+    self:hook("event",event)
+    Goals.event(self.goals,event)
+   end
    accepted=true
   end
   if accepted then self:evaluate() end

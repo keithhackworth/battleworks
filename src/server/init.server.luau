@@ -646,59 +646,14 @@ local function releaseOwnedRuntime(tank)
   end
  end
 end
-local function resolveOwnedConfiguration(record,id,busDraft,snapshotOnly)
- local saved=record.tanks and record.tanks[id]
- if not saved then return nil,"That tank is not in your Motor Pool." end
- local equipment=saved.hardware and saved.hardware.equipmentBySlot
- if not equipment then return nil,"Saved equipment is unavailable." end
- local assigned={}
- for otherId,other in record.tanks do
-  if otherId~=id then
-   for _,instance in (other.hardware and other.hardware.equipmentBySlot) or {} do assigned[instance]=true end
-  end
- end
- for _,instance in equipment do
-  if assigned[instance] or not (record.equipmentInventory and record.equipmentInventory[instance]) then
-   return nil,"An installed equipment instance is missing, duplicated, or assigned to another tank."
-  end
-  assigned[instance]=true
- end
- local function catalog(slot)
-  local item=record.equipmentInventory[equipment[slot]]
-  return item and item.catalogId
- end
- local assembly={Id=saved.model,Chassis=catalog("Chassis"),Drivetrain=catalog("Drivetrain"),
-  Mobility=catalog("Mobility"),Turret=catalog("Turret"),Weapon=catalog("Weapon"),
-  Computer=catalog("Computer"),Bus=catalog("Bus"),Sensor=catalog("sensor0"),Sensors={}}
- for _,angle in Hardware.Angles do assembly.Sensors[angle]=catalog("sensor"..angle) end
- local ok,vehicle=pcall(Components.resolve,assembly)
- if not ok then return nil,"The saved tank assembly is invalid." end
- local hardware=Hardware.fromCategories(busDraft or (saved.configuration and saved.configuration.bus),vehicle,vehicle.Computer.Tier)
- if not hardware then return nil,"The tank's bus configuration is invalid." end
- local programId=saved.software and saved.software.programId
- local program=programId and record.programLibrary and record.programLibrary[programId]
- local parsed,programError
- if programId and not snapshotOnly then
-  local compatibility=require(script.BWProgramCompatibility)
-  parsed=program and compatibility.parse(program.source)
-  if not parsed then
-   programError="The assigned Bunny program is missing or contains invalid syntax."
-  else
-   local validation=compatibility.validate(parsed,vehicle,hardware)
-   if not validation.ok then
-    local issues={}
-    for _,issue in validation.issues do table.insert(issues,issue.requirement.." ("..issue.code:gsub("_"," ")..")") end
-    programError="Assigned Bunny program: "..table.concat(issues,", ")
-   end
-  end
- end
- return {saved=saved,assembly=assembly,hardware=hardware,program=program,parsed=parsed,programError=programError}
-end
+local OwnedLoadout=require(script.OwnedLoadout)
+local resolveOwnedConfiguration=OwnedLoadout.resolve
 
 deployOwned=function(member,selectedId)
  local session=sessions[member.player.UserId]
  local profile=session and session.appearance
  if not profile then return nil end
+ if session.configuring or profile.saving or profile.pending or profile.stale then return nil,"Wait for the Motor Pool save to finish." end
  local owned=profile.record.tanks or {}
  local id=selectedId
  if not id then
@@ -706,6 +661,11 @@ deployOwned=function(member,selectedId)
   if id and next(owned,id) then return nil,"Choose a tank in Motor Pool before entering Training Grounds." end
  end
  if not id then return nil end
+ local transport=playerWorlds and playerWorlds.arenaCoordinator and playerWorlds.arenaCoordinator.transport
+ if transport then
+  local ok,lease=pcall(transport.read,transport,"e:"..member.player.UserId..":tank:"..id)
+  if not ok or lease then return nil,"This tank is reserved or the Arena equipment service is unavailable." end
+ end
  local resolved,why=resolveOwnedConfiguration(profile.record,id)
  if not resolved then return nil,why end
  if resolved.programError then return nil,resolved.programError end
@@ -841,89 +801,122 @@ local function inspectMotorPoolTank(player,session,action,id,draft)
  local profile=session.appearance
  local record=profile.record
  if type(id)~="string" then return {ok=false,message="Select an owned tank."} end
- local editing=action=="SaveMotorPoolConfiguration"
- if editing and (type(draft)~="table" or type(draft.bus)~="table" or type(draft.bus.allocations)~="table" or draft.bus.allocations.retaliatorMesh~=nil) then
-  return {ok=false,message="Invalid bus configuration."}
+ local actor=player.UserId
+ local public=playerWorlds and playerWorlds.arenaPublic
+ local private=playerWorlds and playerWorlds.arenaPrivate
+ local transport=playerWorlds and playerWorlds.arenaCoordinator and playerWorlds.arenaCoordinator.transport
+ local function leased(key)
+  key=tostring(actor)..":"..key
+  return (private and private.reservations[key]~=nil) or (transport and transport:read("e:"..key)~=nil)
  end
- local resolved,reason=resolveOwnedConfiguration(record,id,if editing then draft.bus else nil)
- if not resolved then return {ok=false,message=reason} end
- local saved=resolved.saved
- local paint=saved.appearance and saved.appearance.colorOverrides
- local bus=Hardware.categoryDraft(resolved.hardware)
- local runtime=tanks[ownedRuntimeId(player.UserId,id)]
- if action~="ReadOwnedTank" and (battles[player.UserId] or runtime and runtime.occupant) then
-  return {ok=false,message="Return to the menu and wait until this tank is vacant."}
- end
- if action~="ReadOwnedTank" and resolved.programError then
-  return {ok=false,message=resolved.programError}
- end
- if editing then
-  if draft.revision~=saved.revision then return {ok=false,message="This tank changed. Reload its saved configuration before applying."} end
-  if draft.paint~=nil then
-   paint=Paint.normalize(draft.paint)
-   if not paint then return {ok=false,message="Enter three six-digit hex colors."} end
+ local ok,result=pcall(function()
+  if action=="ReadOwnedProgram" then
+   local program=assert(record.programLibrary and record.programLibrary[id],"Select an owned program.")
+   return {ok=true,program=program}
   end
-  if session.configuring then return {ok=false,message="Wait for the current configuration save."} end
+  local resolved,reason=resolveOwnedConfiguration(record,id,nil,action=="SaveMotorPoolConfiguration")
+  assert(resolved,reason)
+  if action=="ReadOwnedTank" then
+   local reserved={}
+   local match=transport and transport:assigned(actor)
+   local prefix=tostring(actor)..":"
+   for _,key in match and match.keys or {} do
+    if key:sub(1,#prefix)==prefix then reserved[key:sub(#prefix+1)]=true end
+   end
+   for instance in record.equipmentInventory or {} do
+    if private and private.reservations[prefix..instance] then reserved[instance]=true end
+   end
+   return {ok=true,tank=OwnedLoadout.describe(record,resolved,reserved)}
+  end
+  if action=="ValidateOwnedTank" then
+   local runtime=tanks[ownedRuntimeId(actor,id)]
+   assert(not battles[actor] and not (runtime and runtime.occupant),"Return to the menu and wait until this tank is vacant.")
+   assert(not resolved.programError,resolved.programError)
+   assert(not leased("tank:"..id),"This tank is reserved by an Arena match.")
+   return {ok=true}
+  end
+  assert(type(draft)=="table","Invalid configuration draft.")
+  -- The original Motor Pool bus/paint client has no full-draft fields.
+  if draft.equipment==nil then
+   draft=table.clone(draft)
+   draft.equipment=resolved.saved.hardware.equipmentBySlot
+   draft.profileRevision=record.revision
+   draft.programId=resolved.saved.software and resolved.saved.software.programId
+  end
+  local plan=OwnedLoadout.plan(record,id,draft,"program-config-"..record.revision)
+  local issue=plan.resolved.programError
+  if not issue and draft.arenaLobby then
+   local eligible,arenaError=pcall(function()
+    assert(public,"Arena preparation is unavailable.")
+    public:checkPreparation(actor,draft.arenaLobby,plan.resolved)
+   end)
+   if not eligible then issue="Arena: "..tostring(arenaError):gsub("^.-:%d+:%s*","") end
+  end
+  if action=="PreviewMotorPoolConfiguration" then
+   return {ok=true,issue=issue,programs=OwnedLoadout.programChoices(record,plan.resolved)}
+  end
+  assert(not issue,issue)
+  assert(not session.configuring and not profile.saving,"Wait for the current configuration save.")
+  local function checkVacant()
+   assert(sessions[actor]==session and session.appearance==profile and profile.record==record and not battles[actor],
+    "Your session or configuration changed. Reopen Motor Pool.")
+   assert(not (playerWorlds and playerWorlds.arenaTests and playerWorlds.arenaTests:matchFor(actor)),
+    "Return from your Arena match before configuring tanks.")
+   assert(not (royale and royale.members[actor] and royale.members[actor].inBattle),"Return to the menu before configuring tanks.")
+   for affected in plan.changed do
+    local runtime=tanks[ownedRuntimeId(actor,affected)]
+    assert(not (runtime and runtime.occupant),"Wait until all affected tanks are vacant.")
+   end
+  end
+  checkVacant()
+  local keys={}
+  for key in plan.keys do
+   key=tostring(actor)..":"..key
+   assert(not (private and private.reservations[key]),"Affected equipment is reserved by an Arena match.")
+   table.insert(keys,key)
+  end
+  table.sort(keys)
+  assert(transport or RunService:IsStudio() or not (playerWorlds and playerWorlds.arenaPrivate),
+   "Arena equipment reservation service is unavailable.")
   session.configuring=true
-  local success,committed=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,id,bus,paint)
+  local finished,saved,commitResult=pcall(OwnedLoadout.withReservations,transport,keys,function()
+   checkVacant()
+   if draft.arenaLobby then
+    public:request(actor,"Unready",{lobby=draft.arenaLobby})
+   end
+   local committed,saveIssue=tankProfiles:saveLoadout(profile,plan)
+   assert(committed,if saveIssue=="reload_required" then "Your configuration changed. Reopen Motor Pool." else "Could not confirm the save. Retry Apply or reopen Motor Pool.")
+   for affected in plan.changed do
+    local runtime=tanks[ownedRuntimeId(actor,affected)]
+    if runtime and not runtime.occupant then
+     if runtime.promptConnection then runtime.promptConnection:Disconnect() end
+     removeTank(runtime.id,runtime)
+    end
+   end
+   return committed
+  end)
   session.configuring=false
-  if not success or not committed then return {ok=false,message="Could not confirm the save. Retry Apply or reopen Motor Pool."} end
-  saved=committed.tanks[id]
-  if runtime and tanks[runtime.id]==runtime and not runtime.occupant then
-   runtime.ownedHardware=resolved.hardware
-   runtime.hardware=Hardware.copy(resolved.hardware)
-   runtime.ownedPaint=paint;runtime.state.paint=paint
-   BWController.applyHardware(runtime)
-  end
- elseif action=="ValidateOwnedTank" then
-  return {ok=true}
- end
- local assigned={}
- for tankId,tank in record.tanks do
-  for slot,instance in (tank.hardware and tank.hardware.equipmentBySlot) or {} do
-   assigned[instance]={id=tankId,name=tank.name,slot=slot}
-  end
- end
- local catalog=require(Shared.ComponentCatalog)
- local inventory={}
- for instance,item in record.equipmentInventory or {} do
-  local placement=assigned[instance]
-  local entry=catalog[item.catalogId]
-  local compatible
-  if not placement or placement.id~=id then
-   local trial=Components.copy(resolved.assembly)
-   if not entry then compatible=false
-   elseif entry.Type=="Sensor" then
-    local angle=next(trial.Sensors) or 0
-    trial.Sensors[angle]=item.catalogId
-    if angle==0 then trial.Sensor=item.catalogId end
-    compatible=pcall(Components.resolve,trial)
-   elseif trial[entry.Type] then
-    trial[entry.Type]=item.catalogId
-    compatible=pcall(Components.resolve,trial)
-   else compatible=false end
-  end
-  table.insert(inventory,{id=instance,catalogId=item.catalogId,assigned=placement,compatible=compatible})
- end
- table.sort(inventory,function(a,b)return a.id<b.id end)
- local program=resolved.program
- return {ok=true,tank={
-  name=saved.name,model=saved.model,revision=saved.revision,assembly=Components.encodeAssembly(resolved.assembly),bus=bus,
-  paint=paint,inventory=inventory,programError=resolved.programError,
-  program=program and {name=program.name,source=program.source},
- }}
+  if not finished then error(saved,0) end
+  if not saved then error(commitResult,0) end
+  local committed=commitResult
+  local current,readIssue=resolveOwnedConfiguration(committed,id)
+  assert(current,readIssue)
+  return {ok=true,tank=OwnedLoadout.describe(committed,current)}
+ end)
+ if ok then return result end
+ return {ok=false,message=tostring(result):gsub("^.-:%d+:%s*","")}
 end
 
 garage.OnServerInvoke=function(player,action,key,draft,epoch)
  if isLab then return {ok=false,message="Lab equipment is set by the experiment."} end
  local session=sessions[player.UserId]
- if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank" or action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank") then
+ if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank" or action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank" or action=="ReadOwnedProgram" or action=="PreviewMotorPoolConfiguration") then
   loadAppearance(player,session)
   local profile=session.appearance
   if sessions[player.UserId]~=session or not profile or profile.stale then
    return {ok=false,message="Motor Pool records are unavailable. Reopen the page to retry."}
   end
-  if action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank" then
+  if action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank" or action=="ReadOwnedProgram" or action=="PreviewMotorPoolConfiguration" then
    return inspectMotorPoolTank(player,session,action,key,draft)
   end
   if action=="RenameTank" then
@@ -1007,7 +1000,14 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    paint=Paint.normalize(draft.paint)
    if not paint then return {ok=false,message="Enter three six-digit hex colors, such as #79968A."} end
   end
-  local configuration,reason=garageConfiguration(draft,vehicle,tier)
+  local configuration,reason
+  if tank.ownedTankId then
+   local record=session.appearance and session.appearance.record
+   local resolved
+   if record then resolved,reason=resolveOwnedConfiguration(record,tank.ownedTankId,draft) end
+   if resolved and resolved.programError then reason=resolved.programError
+   elseif resolved then configuration=resolved.hardware end
+  else configuration,reason=garageConfiguration(draft,vehicle,tier) end
   if not configuration then return {ok=false,message=reason} end
   if action=="AcceptAssignmentZone" then
    local profile=session.appearance
@@ -1051,7 +1051,23 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    if not profile then return {ok=false,message="Reopen the bay after your tank loads."} end
    local bus=Hardware.categoryDraft(configuration)
    session.configuring=true
-   local ok,saved,code=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,tank.ownedTankId,bus,paint)
+   local transport=playerWorlds and playerWorlds.arenaCoordinator and playerWorlds.arenaCoordinator.transport
+   local private=playerWorlds and playerWorlds.arenaPrivate
+   local leaseKey=player.UserId..":tank:"..tank.ownedTankId
+   local ok,saved,code
+   if private and (private.reservations[leaseKey] or (not transport and not studio)) then
+    ok,saved,code=true,false,"reserved"
+   elseif not transport then
+    ok,saved,code=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,tank.ownedTankId,bus,paint)
+   else
+    local result
+    ok,saved=OwnedLoadout.withReservations(transport,{leaseKey},function()
+     assert(royale:controlled(player,key,epoch)==tank and zoneAt(tank.state.position),"Reopen the configuration bay.")
+     result=table.pack(tankProfiles:saveOwnedConfiguration(profile,tank.ownedTankId,bus,paint))
+     return result[1]
+    end)
+    code=result and result[2] or "reserved"
+   end
    session.configuring=false
    if not ok then
     warn("[BattleWorks] Owned tank configuration save failed: "..tostring(saved))
@@ -1062,6 +1078,7 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
      reload_required="Your saved tank settings changed elsewhere. Reopen the bay before applying.",
      save_unconfirmed="Could not confirm the save. Retry Apply with the same settings.",
      retry_previous="Retry Apply with your previous settings, or reopen the bay to reload them.",
+     reserved="This tank is reserved by an Arena match.",
     }
     return {ok=false,message=failures[code] or "Owned tank settings could not be saved. Retry Apply."}
    end
@@ -1322,8 +1339,13 @@ local function updateShells(now)
    if shell.rangeShot then course:hit(hit.Instance,tanks[shell.owner],shell.courseRun) end
 			local _, before, after = PracticeTargets.impact(hit,targets,now,shell.damage)
    if worldObjects then
-    local record,oldHealth,newHealth,destroyed=worldObjects:impact(hit,shell.damage,shell)
     local source=shell.arenaSource
+    local authority=playerWorlds and playerWorlds.arenaTests
+    local rules=source and authority and authority:gameplayRules(source.matchId)
+    local record,oldHealth,newHealth,destroyed
+    if not source or (rules and rules.weaponDamage~=false) then
+     record,oldHealth,newHealth,destroyed=worldObjects:impact(hit,shell.damage,shell)
+    end
     if record and source and playerWorlds and playerWorlds.arenaTests then
      local tests=playerWorlds.arenaTests
      local details={assetId=record.id,damage=oldHealth-newHealth,health=newHealth,attackerTeam=source.team,source=source.source}
@@ -1914,6 +1936,9 @@ RunService.Heartbeat:Connect(function(dt)
         local physicsStarted=if diagnostics then os.clock() else 0
         profileBegin("BattleWorks.TankSimulation")
         local contactBodies={}
+        local effects=worldObjects and worldObjects.contactRuntime
+        local arenaTests=playerWorlds and playerWorlds.arenaTests
+        if effects then effects:begin() end
         local contactObstacles=table.clone(VehicleContacts.obstacles(environment,mapSize))
         if worldObjects then for _,body in worldObjects:obstacles() do table.insert(contactObstacles,body) end end
         for p,target in targets do
@@ -1923,9 +1948,20 @@ RunService.Heartbeat:Connect(function(dt)
 			local command=tank.tickCommand
 			tank.state.groundPlaneY=floor.Position.Y+floor.Size.Y/2
             if not tank.state.waitingForSpawn and not tank.state.publicRetired then
+                local beforeContactVelocity=effects and tank.state.linearVelocity
                 local platform=Simulation.step(tank.state, command, Config.Step, mapSize, environment,true)
                 local body=VehicleContacts.body(id,tank.state,Components.get(tank.state).Chassis)
                 body.platform=platform
+                local rules=tank.arenaMatchId and arenaTests and arenaTests:gameplayRules(tank.arenaMatchId)
+                body.arenaRules=rules
+                body.vehicleDamage=rules and rules.collisionDamage==true
+                if effects or body.vehicleDamage then
+                 body.observeContact=require(script.AssetContactRuntime).observe
+                 if effects then
+                  local current=tank.state.linearVelocity
+                  body.effectStartVelocity=Vector3.new(current.X,(beforeContactVelocity or current).Y,current.Z)
+                 end
+                end
                 if worldObjects and worldObjects.sounds then body.soundSource=tank.hitbox end
                 if studio and (tank.occupant or not tank.public) then
                  body.trackContacts=true
@@ -1951,12 +1987,48 @@ RunService.Heartbeat:Connect(function(dt)
             -- Authored worlds are walled. This catches tanks that escape the wall solver.
             local outside=tank.arenaMatchId and (math.abs(tank.state.position.X)>mapSize.X/2+1 or math.abs(tank.state.position.Z)>mapSize.Y/2+1)
             local hazard=if outside then "World boundary" elseif drowned then "Deep water" else nil
-            local tests=playerWorlds and playerWorlds.arenaTests
+            local tests=arenaTests
+            local rules=record.arenaRules
+            local checkpointReset=false
+            local function contactDamage(amount,source,point)
+             if amount<=0 or tank.state.health<=0 then return end
+             local battle=if tank.public then royale and royale.battle else battles[tank.owner]
+             local before=tank.state.health
+             if battle and Battle.environmentDamage(battle,tank,amount,point) then
+              if tank.arenaMatchId and tests then
+               tests:queueEvent(tank.arenaMatchId,"TankDamaged",tank.arenaParticipant,{
+                life=tank.arenaLife,damage=before-tank.state.health,targetTeam=tank.arenaTeam,source=source,cause="Environment",
+               })
+              end
+              if tank.state.health<=0 then
+               if tank.public then royale:destroyed(tank,if tank.arenaMatchId then {source=source} else nil,nil,"Environment")
+               elseif multiplayer then tank.respawnAt=simulationTime+3 end
+              end
+             end
+            end
+            if effects and tank.state.health>0 and (not tank.arenaMatchId or rules) then
+             effects:step(record,tank.arenaTeam,simulationTime,Config.Step,function(asset,hit,began,damage)
+              local config=asset.config
+              if began then effects:feedback(asset,hit.point,Debris) end
+              if rules and (began or (config.points>0 and (config.scoreFrequency=="Attempt" or config.scoreFrequency=="Cooldown"))) and
+               (config.points>0 or config.checkpointReset) then
+               tests:queueEvent(tank.arenaMatchId,"AssetContacted",tank.arenaParticipant,{
+                assetId=asset.id,began=began,life=tank.arenaLife,
+               })
+              end
+              if began and config.checkpointReset then checkpointReset=true end
+              contactDamage(damage,asset.id,hit.point)
+             end,not rules or rules.contactDamage~=false)
+            end
+            if record.vehicleDamage and (record.collisionSpeed or 0)>18 and simulationTime>=(tank.nextCollisionDamage or 0) then
+             tank.nextCollisionDamage=simulationTime+.4
+             contactDamage(math.min(50,(record.collisionSpeed-18)*.75),"Vehicle collision",tank.state.position)
+            end
             if tests and tank.arenaMatchId then
              tests:scoringZones(tank,tank.state.motionStepStart,tank.state.position,simulationTime)
             end
             local collapse=if tank.supportLoss and tests then tests:supportCause(tank,simulationTime,outside) else nil
-            if hazard then
+            if hazard and (outside or not tank.arenaMatchId or (rules and rules.contactDamage~=false)) then
                 local battle=if tank.public then royale.battle else battles[tank.owner]
                 local beforeHealth=tank.state.health
                 if battle and Battle.environmentDamage(battle,tank) then
@@ -1969,7 +2041,7 @@ RunService.Heartbeat:Connect(function(dt)
                     elseif multiplayer then tank.respawnAt=simulationTime+3 end
                 end
             end
-            if tests and tank.arenaMatchId then
+            if tests and tank.arenaMatchId and not checkpointReset then
              tests:checkpoints(tank,tank.state.motionStepStart,tank.state.position)
             end
             MovementTelemetry.update(tank.state,tank.state.motionStepStart,Config.Step)
@@ -2053,7 +2125,16 @@ RunService.Heartbeat:Connect(function(dt)
 		profileBegin("BattleWorks.Snapshot")
 		snapshotClock %= Config.SnapshotInterval
 		local states = {}
-		for id, tank in tanks do states[tostring(id)] = tank.state end
+		for id, tank in tanks do
+   if (tank.ownedTankId or tank.arenaMatchId) and tank.assembly then
+    if tank.renderAssemblySource~=tank.assembly then
+     tank.renderAssemblySource=tank.assembly
+     tank.renderAssembly=Components.encodeAssembly(tank.assembly)
+    end
+    tank.state.assembly=tank.renderAssembly
+   end
+   states[tostring(id)]=tank.state
+  end
 		for owner,battle in battles do
             local player=Players:GetPlayerByUserId(owner)
             if player then

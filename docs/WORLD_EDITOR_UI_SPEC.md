@@ -132,6 +132,17 @@ Motion path properties: enabled, speed (1–60 studs/sec), endpoint pause (0–1
 
 First-class tool operating on current world selection. Lower right: Collision Enabled, Destructible, Durability/HP, Regenerates, Regeneration Delay, Asset Traction, Physical Movability. Preserve conditional visibility and validation. Physical Movability remains read-only where currently fixed. Do not introduce new movability functionality.
 
+**Contact Effects.** Physics offers per-instance Contact Effects for ordinary placed assets and drawn shapes. The editor exposes damage behavior, points or maximum-health percentage, entry or periodic timing, impact speed threshold, affected team IDs, normal/no/amplified response, checkpoint reset and optional team points, score repetition, and an optional catalog sound and contact flash. A solid asset uses its fitted physical contact and can also detect tank overlap. A non-solid asset uses a trigger following its authored bounds. No response makes an authored hazard pass-through. Disabling damage leaves the other effects available. Edits use normal undo, duplication, and save/export. Omitted settings keep existing assets unchanged.
+
+| Example | Authoring settings |
+| --- | --- |
+| Flame jet, lava, saw blade | Continuous damage and Force None for pass-through. Set points or maximum-health percentage per second. |
+| Electrified floor | Fixed damage with Periodic timing. Keep normal response for a solid platform. |
+| Spiked wall | Fixed damage on contact and normal response. |
+| Wrecking ball or rolling boulder | Impact damage with a minimum speed. Add translation, spin, or swing using Motion. |
+| Hydraulic press | Instant destruction on contact. |
+| Padded hammer | Damage None and Amplified force. Set knockback independently. |
+
 ### Gameplay Markers
 
 Gameplay Markers occupies the Start Zones toolbar position. The type selector offers numbered starts, team spawns, team spawn groups, race starts, ordered checkpoints, finish lines, and objective zones. Numbered starts retain their existing count, placement, and five-start legacy play-test validation.

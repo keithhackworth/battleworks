@@ -465,6 +465,63 @@ do
   end end
   return oldIndex(frame,key)
  end
+ do
+  local collider=require(Shared.VehicleContacts)
+  local runtime=require("AssetContactRuntime")
+  local objects=Objects.new()
+  local mover=model()
+  local origin=Vector3.new(-8,0,0)
+  local pivot=CFrame.new(origin)
+  mover.Parent={};mover.mesh.Parent=mover
+  function mover.mesh:SetAttribute() end
+  function mover:GetBoundingBox() return CFrame.new(origin+Vector3.new(0,3,0)),Vector3.new(.5,6,8) end
+  function mover:GetPivot() return pivot end
+  function mover:PivotTo(value) pivot=value end
+  objects:add(mover,{id="impactWall",position=origin,rotation=Vector3.zero,
+   interaction={solid=true,destructible=false,hp=100,fractions=Vector3.new(1,1,1)},
+   motion={points={{0,0,0},{20,0,0}},speed=30,pause=0,enabled=true,face=false},
+   contactEffects={damage="Impact",impactSpeed=2,amount=10}})
+  objects:stepMotion(0)
+  local state={position=Vector3.zero,yaw=0,health=100,maxHealth=100}
+  local chassis={Radius=1,HitboxHeight=.5,Hitbox=Vector3.new(2,1,2)}
+  local maximum,entries=0,0
+  for i=1,32 do
+   objects.contactRuntime:begin()
+   local body=collider.body("stationary",state,chassis)
+   body.observeContact=runtime.observe
+   objects:solveContacts({body},objects:obstacles(),1/60,nil,function()end)
+   objects.contactRuntime:step(body,"alpha",i/60,1/60,function(_,hit,began,damage)
+    maximum=math.max(maximum,hit.speed)
+    if began and damage>0 then entries+=1 end
+   end)
+  end
+  check(maximum>20 and entries==1,"authored moving collision reports relative speed once despite solver iterations")
+  local swinging=Objects.new()
+  local blade=model()
+  local bladePivot=CFrame.new(Vector3.zero)
+  blade.Parent={};blade.mesh.Parent=blade
+  function blade:GetBoundingBox() return CFrame.new(Vector3.new(0,.5,0)),Vector3.new(20,1,.5) end
+  function blade:GetPivot() return bladePivot end
+  function blade:PivotTo(value) bladePivot=value end
+  swinging:add(blade,{id="swingBlade",position=Vector3.zero,rotation=Vector3.zero,
+   spin={axis={0,1,0},speed=90,pause=0,swing=45},
+   contactEffects={damage="Impact",impactSpeed=1,amount=10,force="None"}})
+  swinging:stepMotion(0)
+  local location=Vector3.new(8,0,-2.5)
+  local stationary={position=location,yaw=0,health=100,maxHealth=100}
+  local strikes=0
+  for i=1,90 do
+   swinging.contactRuntime:begin()
+   local body=collider.body("swingTarget",stationary,chassis)
+   swinging:solveContacts({body},swinging:obstacles(),1/60)
+   swinging.contactRuntime:step(body,"alpha",i/60,1/60,function(_,_,began,damage)
+    if began and damage>0 then strikes+=1 end
+   end)
+  end
+  check(strikes>=2 and (stationary.position-location).Magnitude<1e-6,
+   "an oscillating trigger strikes on both legs without moving a stationary tank")
+
+ end
  local function soundConfig(activation,filter)
   local config=table.clone(Audio.Default)
   config.effect="bell";config.activation=activation;config.filter=filter

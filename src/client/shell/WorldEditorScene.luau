@@ -1,3 +1,4 @@
+local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Shapes=require(game.ReplicatedStorage.Shared.WorldShapes)
 local Shared=game.ReplicatedStorage.Shared
 local Placement=require(Shared.ModelPlacement)
@@ -312,9 +313,9 @@ function Scene:sync(document,catalog,preview)
   end
   local traction=settings.terrain and settings.terrain.traction
   if entry.sound then self:syncSoundTrail(record) end
-  if self.traversability and entry.solid and (record.traversalDirty or not record.traversalChecked or record.traversalTraction~=traction or record.assetTraction~=entry.traction) then
+  if self.traversability and ContactEffects.blocks(entry) and (record.traversalDirty or not record.traversalChecked or record.traversalTraction~=traction or record.assetTraction~=entry.traction) then
    self:markStructure(record,traction)
-  elseif (not self.traversability or not entry.solid) and record.traversalChecked then
+  elseif (not self.traversability or not ContactEffects.blocks(entry)) and record.traversalChecked then
    if record.traversalMarker then record.traversalMarker:Destroy();record.traversalMarker=nil end
    record.traversalChecked=false
   end
@@ -667,7 +668,7 @@ function Scene:nearbySnap(entry,point)
 end
 local function hasSoundSurface(record)
  local profile=record.item and record.item.collider
- return record.entry.solid and profile and profile.fit=="faces"
+ return ContactEffects.blocks(record.entry) and profile and profile.fit=="faces"
 end
 function Scene:soundSurface(origin,direction)
  local nearest,limit=nil,5000

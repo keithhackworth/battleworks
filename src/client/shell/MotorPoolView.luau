@@ -1,3 +1,4 @@
+local IDE = require(script.Parent.Parent.BWIDE)
 local Preview = require(script.Parent.TankInspectionPreview)
 local Workbench = require(script.Parent.HardwareWorkbench)
 local ColorPicker = require(script.Parent.TankColorPicker)
@@ -7,6 +8,7 @@ local Allocation = require(Shared.BusAllocation)
 local Components = require(Shared.VehicleComponents)
 local Catalog = require(Shared.ComponentCatalog)
 local Paint = require(Shared.TankPaint)
+local Assembly = require(Shared.OwnedAssembly)
 
 local lastId
 local savedDraft
@@ -56,6 +58,13 @@ local function mount(context)
  local busy = false
  local selectedId, tank, profile, busDraft, paintDraft, preview, section
  local paintChanged, busChanged, confirmation
+ local equipmentDraft, programId, programEdit, transferDraft, configChanged
+ local equipmentSlot, confirmTransfer, editor, validation
+ local arena=context.params and context.params.arenaLobby and context.params
+ local lobbyEnded=false
+ local panelConnections={}
+ local showSection,checkDraft
+ local validationSerial=0
  local readSerial=0
  local rows = {}
  local root = context.content
@@ -84,11 +93,18 @@ local function mount(context)
  local contents = text(drawer,"")
  contents.Size=UDim2.new(1,-8,0,0);contents.AutomaticSize=Enum.AutomaticSize.Y;contents.LayoutOrder=-1
  contents.TextXAlignment=Enum.TextXAlignment.Left;contents.TextYAlignment=Enum.TextYAlignment.Top
+ local menu=make(drawer,"Frame","LoadoutChoices",{BackgroundTransparency=1,Size=UDim2.new(1,-4,0,0),AutomaticSize=Enum.AutomaticSize.Y})
+ stack(menu)
  local source = control(drawer,"TextBox","BunnySource","")
  source.TextEditable=false;source.MultiLine=true;source.ClearTextOnFocus=false;source.Font=Enum.Font.Code
  source.TextXAlignment=Enum.TextXAlignment.Left;source.TextYAlignment=Enum.TextYAlignment.Top
- source.Size=UDim2.new(1,-8,0,0);source.AutomaticSize=Enum.AutomaticSize.Y
+ source.Size=UDim2.new(1,-8,0,0);source.AutomaticSize=Enum.AutomaticSize.Y;source.LayoutOrder=2
  local paintCard = make(drawer,"Frame","PaintSettings",{BackgroundColor3=olive,Size=UDim2.new(1,-4,0,158),LayoutOrder=3})
+ local arenaStatus=text(right,"",12)
+ arenaStatus.Name="ArenaPreparation"
+ arenaStatus.Size=UDim2.new(1,0,0,54)
+ arenaStatus.Position=UDim2.fromOffset(0,69)
+ arenaStatus.Visible=arena~=nil
  local feedback = text(right, "Loading Motor Pool…", 12)
  feedback.Position=UDim2.new(0,0,1,-71);feedback.Size=UDim2.new(1,0,0,26)
  local footer = make(right,"Frame","MotorPoolActions",{BackgroundTransparency=1,Position=UDim2.new(0,0,1,-42),Size=UDim2.new(1,0,0,40)})
@@ -144,6 +160,15 @@ local function mount(context)
   if not next(profile.Sensors) then devices.scanners=nil end
   workbench:update(devices,1,config,profile,false)
  end
+ local function busEdited()
+  busChanged=true;validation=nil;validationSerial+=1
+  local serial=validationSerial
+  feedback.Text="Checking unsaved bus changes…"
+  updateBus()
+  task.delay(.65,function()
+   if live and serial==validationSerial and not busy then checkDraft() end
+  end)
+ end
  workbench=Workbench.new(busPanel,connect,{
   scroll=drawer,
   active=function() return live and section=="Bus" and tank~=nil and not busy and not confirmation end,
@@ -151,12 +176,14 @@ local function mount(context)
    local devices=Allocation.categoryDevices(busDraft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
    Allocation.adjust(devices,id,math.floor(amount*10+.5)/10)
    for device,state in devices do busDraft.allocations[device]=state.allocation end
-   busChanged=true;updateBus()
+   busEdited()
   end,
-  tune=function(id,value) busDraft.tuning[id]=math.floor(value*100+.5)/100;busChanged=true;updateBus() end,
+  tune=function(id,value) busDraft.tuning[id]=math.floor(value*100+.5)/100;busEdited() end,
  })
  context.scope:add(function()
   live=false;picker:close();workbench:destroy()
+  if editor then editor:destroy() end
+  for _,connection in panelConnections do connection:Disconnect() end
   if preview then preview:destroy() end
   for _,row in rows do if row.thumbnail then row.thumbnail:destroy() end end
  end)
@@ -166,14 +193,20 @@ local function mount(context)
   for role,field in fields do if field.Text~=fieldBaseline[role] then return true end end
   return false
  end
- local function dirty() return tank and (busChanged or hasPaintEdits() or name.Text~=tank.name) end
+ local function dirty() return tank and (configChanged or busChanged or hasPaintEdits() or name.Text~=tank.name) end
  local function layout()
   local width=root.AbsoluteSize.X
   local rail=math.clamp(math.floor(width*.24),72,198)
   inventory.Position=UDim2.fromOffset(3,3);inventory.Size=UDim2.new(0,rail,1,-6)
   right.Position=UDim2.fromOffset(rail+10,3);right.Size=UDim2.new(1,-rail-14,1,-6)
-  local drawerHeight=if section and not confirmation then math.clamp(math.floor((root.AbsoluteSize.Y-145)*.46),0,290) else 0
-  stage.Size=UDim2.new(1,0,1,-145-drawerHeight)
+  local banner=if arena then 56 else 0
+  local body=math.max(0,root.AbsoluteSize.Y-145-banner)
+  local hasDrawer=section~=nil and not confirmation
+  local compact=arena~=nil and hasDrawer and body<130
+  local drawerHeight=if not hasDrawer then 0 elseif compact then body else math.clamp(math.floor(body*.46),0,290)
+  stage.Visible=not compact
+  stage.Position=UDim2.fromOffset(0,72+banner)
+  stage.Size=UDim2.new(1,0,1,-145-drawerHeight-banner)
   drawer.Position=UDim2.new(0,0,1,-73-drawerHeight);drawer.Size=UDim2.new(1,0,0,drawerHeight)
  end
  local function updateFooter()
@@ -182,56 +215,183 @@ local function mount(context)
   name.Visible=ready;rename.Visible=ready;actions.Visible=ready
   drawer.Visible=ready and section~=nil and not confirmation
   primary.Visible=ready
-  apply.Visible=ready and (confirmation~=nil or section=="Bus" or section=="Appearance")
-  cancel.Visible=ready and (confirmation~=nil or section~=nil)
-  primary.Text=if confirmation then confirmation.label else "Test on the Training Grounds"
+  apply.Visible=ready and (confirmation~=nil or section~=nil or dirty()==true)
+  cancel.Visible=ready and (confirmation~=nil or section~=nil or dirty()==true)
+  primary.Text=if confirmation then confirmation.label elseif arena then "Return to Arena" else "Test on the Training Grounds"
   apply.Text=if confirmation then "Save first" else "Apply"
-  cancel.Text=if confirmation then "Cancel" else "Close"
+  cancel.Text=if confirmation or dirty() then "Cancel" else "Close"
   primary.Size=UDim2.new(if apply.Visible then .61 elseif cancel.Visible then .82 else 1,-3,1,0)
   apply.Position=UDim2.new(.61,0,0,0);apply.Size=UDim2.new(.21,-3,1,0)
   cancel.Position=UDim2.new(.82,0,0,0);cancel.Size=UDim2.new(.18,0,1,0)
  end
- local function showSection(nextSection, slot)
+ local function choice(id,label,handler)
+  local button=control(menu,"TextButton",id,label)
+  button.Size=UDim2.new(1,-4,0,36)
+  button.AutomaticSize=Enum.AutomaticSize.Y
+  table.insert(panelConnections,button.Activated:Connect(function() if not busy then handler() end end))
+  return button
+ end
+ local function catalogItem(id)
+  for _,item in tank.inventory or {} do if item.id==id then return item end end
+ end
+ local function trial(slot,instance)
+  local desired=table.clone(equipmentDraft)
+  if instance then
+   for other,value in desired do if other~=slot and value==instance then desired[other]=nil end end
+  end
+  if slot then desired[slot]=instance end
+  local indexed={}
+  for _,item in tank.inventory or {} do indexed[item.id]=item end
+  local ok,assembly,vehicle=pcall(Assembly.resolve,tank.model,desired,indexed)
+  if ok then return desired,assembly,vehicle end
+ end
+ local function nameOf(slot)
+  if slot=="retaliatorMesh" then return "Retaliator Mesh" end
+  return if Assembly.slotType(slot)=="Sensor" then "Scanner "..slot:sub(7).."°" else slot
+ end
+ local function specs(item)
+  local entry=item and Catalog[item.catalogId]
+  if not entry then return "Empty" end
+  local parts={entry.DisplayName}
+  for _,key in {"Damage","Range","ConeWidth","Speed","ReverseSpeed","Health","threads","Capacity","MinimumAllocation"} do
+   local number=entry.Properties[key]
+   if type(number)=="number" then table.insert(parts,key.." "..math.round(number*10)/10) end
+  end
+  return table.concat(parts," · ")
+ end
+ local function buildPreview(assembly)
+  if preview then preview:destroy() end
+  preview=Preview.new(stage,tank.model,Components.encodeAssembly(assembly),paintDraft,false,function(nextSection,slot)showSection(nextSection,slot)end)
+ end
+ local function changeEquipment(slot,instance,item)
+  local desired,assembly,vehicle=trial(slot,instance)
+  if not desired then return end
+  equipmentDraft=desired
+  if item and item.assigned and item.assigned.id~=selectedId then transferDraft[instance]=item.assigned.id end
+  configChanged=true
+  profile=vehicle
+  if desired.retaliatorMesh then busDraft.allocations.retaliatorMesh=busDraft.allocations.retaliatorMesh or 0
+  else busDraft.allocations.retaliatorMesh=nil end
+  if not next(vehicle.Sensors) then busDraft.allocations.scanners=0 end
+  confirmTransfer=nil
+  buildPreview(assembly)
+  checkDraft()
+  showSection("Equipment",slot)
+ end
+ local function editProgram(id)
+  local info
+  if programEdit and programEdit.id==id then info=programEdit
+  elseif id then
+   local result=request("ReadOwnedProgram",id)
+   if not live then return end
+   if not result.ok then feedback.Text=result.message;return end
+   info=result.program
+  else info={name="New Bunny program",source="print(1)"} end
+  if editor then editor:destroy() end
+  local player=game:GetService("Players").LocalPlayer
+  local gui=player and player:FindFirstChild("PlayerGui")
+  if not gui then feedback.Text="Bunny IDE is unavailable.";return end
+  editor=IDE.new(gui,nil,nil,nil,nil,function(newSource,newName)
+   if not live or #newSource==0 or not newName:find("%S") or #newName>128 then return false,"Enter source and a program name of up to 128 bytes." end
+   programEdit={id=id,name=newName,source=newSource,revision=info.revision}
+   programId=id or false
+   configChanged=true
+   task.defer(function() if live then checkDraft();showSection("Bunny Code") end end)
+   return true
+  end)
+  editor:openLibrary(info.source,info.name)
+ end
+ showSection=function(nextSection, slot)
   if busy or not tank or confirmation then return end
   section=nextSection
   drawer.CanvasPosition=Vector2.zero
   workbench:cancelDrag();picker:close()
+  for _,connection in panelConnections do connection:Disconnect() end
+  table.clear(panelConnections)
+  for _,child in menu:GetChildren() do if child:IsA("TextButton") then child:Destroy() end end
   busPanel.Visible=section=="Bus"
   paintCard.Visible=section=="Appearance"
-  source.Visible=section=="Bunny Code" and tank.program~=nil
-  contents.Visible=section=="Equipment" or section=="Bunny Code" or section=="Bus"
+  menu.Visible=section=="Equipment" or section=="Bunny Code" or section=="Bus"
+  source.Visible=section=="Bunny Code" and (programEdit~=nil or (tank.program~=nil and programId==tank.program.id))
+  contents.Visible=menu.Visible
   if section=="Equipment" then
-   local lines={}
-   local matching={}
-   local function line(item)
-    local installed=item.assigned
-    local entry=Catalog[item.catalogId]
-    local title=entry and entry.DisplayName or "Unknown equipment"
-    local state=if not installed then "Available in inventory" elseif installed.id~=selectedId then "Assigned to "..installed.name else "Installed · "..installed.slot
-    if item.compatible==false then state..=" · Incompatible with this assembly" end
-    return title.."  /  "..state
+   equipmentSlot=if slot=="Scanners" then "sensor0" else slot or equipmentSlot or "Weapon"
+   local selected=equipmentSlot
+   local index=table.find(Assembly.slots,selected) or 1
+   contents.Text=nameOf(selected).."\nInstalled  /  "..specs(catalogItem(equipmentDraft[selected]))
+   choice("PreviousComponent","‹ Previous slot",function()showSection("Equipment",Assembly.slots[(index-2)%#Assembly.slots+1])end)
+   choice("NextComponent","Next slot ›",function()showSection("Equipment",Assembly.slots[index%#Assembly.slots+1])end)
+   if (Assembly.slotType(selected)=="Sensor" or selected=="retaliatorMesh") and equipmentDraft[selected] then
+    choice("RemoveEquipment","Remove "..nameOf(selected),function()changeEquipment(selected,nil)end)
    end
-   if slot then
-    for _,item in tank.inventory do
-     if item.assigned and item.assigned.id==selectedId and (item.assigned.slot==slot or (slot=="Scanners" and item.assigned.slot:match("^sensor"))) then
-      matching[item.id]=true
-      table.insert(lines,line(item))
-     end
+   for _,item in tank.inventory or {} do
+    local entry=Catalog[item.catalogId]
+    if not entry or entry.Type~=Assembly.slotType(selected) then continue end
+    local assigned=item.assigned
+    local foreign=assigned and assigned.id~=selectedId
+    local compatible=trial(selected,item.id)~=nil
+    local rule=arena and not lobbyEnded and arena.selection.rules.equipment
+    local prohibited=selected=="Weapon" and ((rule=="CannonOnly" and item.catalogId~="weapon.cannon")
+     or (rule=="GatlingOnly" and item.catalogId~="weapon.gatling"))
+    local installed=equipmentDraft[selected]==item.id
+    local state=if item.reserved then "Reserved by match" elseif installed then "Installed in draft"
+     elseif foreign then "Installed on "..assigned.name elseif assigned then "Saved on this tank · "..assigned.slot else "Available"
+    if not compatible then state..=" · Incompatible with tank" end
+    if prohibited then state..=" · Prohibited by Arena rules" end
+    if confirmTransfer==item.id then
+     state=if table.find(Assembly.required,selected) then "Confirm swap with "..assigned.name else "Confirm transfer from "..assigned.name
+    end
+    choice("Equipment_"..item.id,specs(item).."\n"..state,function()
+     if installed or item.reserved or prohibited or not compatible then return end
+     if foreign and confirmTransfer~=item.id then confirmTransfer=item.id;showSection("Equipment",selected);return end
+     changeEquipment(selected,item.id,item)
+    end)
+   end
+   choice("CheckDraft","Check draft",function()checkDraft();showSection(section,equipmentSlot)end)
+  elseif section=="Bunny Code" then
+   local current=programEdit or (tank.program and programId==tank.program.id and tank.program)
+   local title=current and current.name or "Choose an owned Bunny program"
+   contents.Text=title
+   source.Text=current and current.source or ""
+   choice("NewBunnyProgram","New program in Bunny IDE",function()editProgram(nil)end)
+   if current then choice("EditBunnyProgram","Open program in Bunny IDE",function()editProgram(current.id)end) end
+   choice("ClearBunnyProgram","Unassign Bunny program",function()
+    programId=false;programEdit=nil;configChanged=true;checkDraft();showSection(section)
+   end)
+   for _,program in (validation and validation.programs) or tank.programs or {} do
+    local caption=program.name..(if program.issue then "\n"..program.issue else "")
+    choice("Bunny_"..program.id,caption,function()
+     programId=program.id;programEdit=nil;configChanged=true;checkDraft();showSection(section)
+    end)
+    if not current or current.id~=program.id then
+     choice("Edit_"..program.id,"Open "..program.name.." in Bunny IDE",function()editProgram(program.id)end)
     end
    end
-   if #lines>0 then table.insert(lines,"") end
-   for _,item in tank.inventory do if not matching[item.id] then table.insert(lines,line(item)) end end
-   table.insert(lines,"\nEquipment changes require an authorized upgrade or installation workflow.")
-   contents.Text=table.concat(lines,"\n")
-  elseif section=="Bunny Code" then
-   local title=tank.program and tank.program.name or "No assigned Bunny program."
-   contents.Text=if tank.programError then title.."\n"..tank.programError else title
-   source.Text=tank.program and tank.program.source or ""
+   choice("CheckDraft","Check draft",function()checkDraft();showSection(section)end)
   elseif section=="Bus" then
    contents.Text=string.format("%s · %d threads · %d ticks/cycle",profile.Computer.Tier,profile.Computer.threads,profile.Computer.ticks)
+   choice("CheckDraft","Check draft",function()checkDraft();showSection(section)end)
    updateBus()
   end
   updateFooter()
+ end
+ local function draftPayload(repaint)
+  return {bus=busDraft,paint=if repaint then paintDraft else nil,revision=tank.revision,profileRevision=tank.profileRevision,
+   equipment=equipmentDraft,programId=programId,programEdit=programEdit,transfers=transferDraft,
+   arenaLobby=if arena and not lobbyEnded then arena.arenaLobby else nil}
+ end
+ checkDraft=function()
+  if not tank then return end
+  validationSerial+=1
+  local serial=validationSerial
+  local repaint=hasPaintEdits()
+  if repaint and not paintPreview() then
+   validation=nil;feedback.Text="Enter three six-digit hex colors.";return
+  end
+  local result=request("PreviewMotorPoolConfiguration",selectedId,draftPayload(repaint))
+  if not live or validationSerial~=serial then return end
+  validation=if result.ok then result else nil
+  feedback.Text=if result.ok then result.issue or "Draft is valid. Apply to save changes." else result.message
  end
  for index,id in ipairs({"Equipment","Bus","Appearance","Bunny Code"}) do
   local button=control(actions,"TextButton",id,if id=="Bus" then "Bus Configuration" else id)
@@ -262,7 +422,7 @@ local function mount(context)
  connect(inventory:GetPropertyChangedSignal("AbsoluteSize"),refreshThumbnails)
 
  local function readTank(id)
-  busy=true;readSerial+=1
+  busy=true;readSerial+=1;validationSerial+=1
   local serial=readSerial
   local result=request("ReadOwnedTank",id)
   if not live or serial~=readSerial then return end
@@ -273,13 +433,18 @@ local function mount(context)
   profile=Components.resolve(Components.decodeAssembly(tank.assembly))
   busDraft=Hardware.categoryDraft(tank.bus)
   paintDraft=tank.paint;busChanged=false;paintChanged=false;name.Text=tank.name
-  if savedDraft and savedDraft.id==id and savedDraft.revision==tank.revision then
+  equipmentDraft=table.clone(tank.equipment or {})
+  programId=tank.program and tank.program.id or false
+  programEdit=nil;transferDraft={};configChanged=false;validation=nil;confirmTransfer=nil
+  if savedDraft and savedDraft.id==id and savedDraft.revision==tank.revision and savedDraft.profileRevision==tank.profileRevision then
    busDraft=savedDraft.bus;paintDraft=savedDraft.paint;paintChanged=savedDraft.paintChanged;busChanged=savedDraft.busChanged
    name.Text=savedDraft.name
+   equipmentDraft=savedDraft.equipment;programId=savedDraft.programId;programEdit=savedDraft.programEdit
+   transferDraft=savedDraft.transfers;configChanged=savedDraft.configChanged
   end
   renderPaintFields()
   if savedDraft and savedDraft.id==id then
-   if savedDraft.revision==tank.revision then
+   if savedDraft.revision==tank.revision and savedDraft.profileRevision==tank.profileRevision then
     for role,value in savedDraft.fields do
      fieldBaseline[role]=value
      fields[role].Text=value
@@ -287,17 +452,19 @@ local function mount(context)
    end
    savedDraft=nil
   end
-  if preview then preview:destroy() end
-  preview=Preview.new(stage,tank.model,tank.assembly,paintDraft,false,showSection)
+  local _,assembly,vehicle=trial()
+  if not assembly then assembly=Components.decodeAssembly(tank.assembly) else profile=vehicle end
+  buildPreview(assembly)
   for _,row in rows do row.button.BackgroundColor3=if row.entry.id==id then olive else recess end
   feedback.Text=tank.programError or ""
   showSection(nil)
+  if arena and not lobbyEnded then checkDraft() end
  end
  context.scope:add(function()
   if dirty() then
    local values={}
    for role,field in fields do values[role]=field.Text end
-   savedDraft={id=selectedId,revision=tank.revision,bus=busDraft,paint=paintDraft,paintChanged=hasPaintEdits(),busChanged=busChanged,name=name.Text,fields=values}
+   savedDraft={id=selectedId,revision=tank.revision,profileRevision=tank.profileRevision,equipment=equipmentDraft,programId=programId,programEdit=programEdit,transfers=transferDraft,configChanged=configChanged,bus=busDraft,paint=paintDraft,paintChanged=hasPaintEdits(),busChanged=busChanged,name=name.Text,fields=values}
   end
  end)
 
@@ -316,33 +483,42 @@ local function mount(context)
   end
   local latest=request("ReadOwnedTank",selectedId)
   if not live then return false end
-  if latest.ok then tank.revision=latest.tank.revision end
+  if latest.ok then tank.revision=latest.tank.revision;tank.profileRevision=latest.tank.profileRevision end
   feedback.Text="Tank name saved."
   return true
  end
  local function saveConfiguration()
+  validationSerial+=1
   local repaint=hasPaintEdits()
-  if not busChanged and not repaint then return true end
+  if not configChanged and not busChanged and not repaint then return true end
   if repaint and not paintPreview() then feedback.Text="Enter three six-digit hex colors.";return false end
-  local result=request("SaveMotorPoolConfiguration",selectedId,{bus=busDraft,paint=if repaint then paintDraft else nil,revision=tank.revision})
+  local result=request("SaveMotorPoolConfiguration",selectedId,draftPayload(repaint))
   if not live then return false end
   if not result.ok then feedback.Text=result.message;return false end
   tank=result.tank
   busDraft=Hardware.categoryDraft(tank.bus);paintDraft=tank.paint
-  busChanged=false;paintChanged=false
+  busChanged=false;paintChanged=false;configChanged=false;validation=nil
+  equipmentDraft=table.clone(tank.equipment or {});transferDraft={};programEdit=nil
+  programId=tank.program and tank.program.id or false
+  profile=Components.resolve(Components.decodeAssembly(tank.assembly))
   renderPaintFields()
   if preview then preview:setPaint(paintDraft) end
   if savedDraft and savedDraft.id==selectedId then savedDraft=nil end
   for _,row in rows do
    if row.entry.id==selectedId then
-    row.entry.paint=paintDraft
-    if row.thumbnail then row.thumbnail:setPaint(paintDraft) end
+    row.entry.paint=paintDraft;row.entry.assembly=tank.assembly
+    if row.thumbnail then row.thumbnail:destroy();row.thumbnail=nil end
    end
   end
-  feedback.Text="Tank configuration saved."
+  refreshThumbnails()
+  feedback.Text=if arena and not lobbyEnded then "Saved and compatible. Return to Arena to confirm readiness." else "Tank configuration saved."
   return true
  end
  local function deploy()
+  if arena then
+   context.router:navigate("competitions",{arenaLobby=arena.arenaLobby,tankId=selectedId})
+   return
+  end
   local result=request("ValidateOwnedTank",selectedId)
   if not live then return end
   if not result.ok then feedback.Text=result.message;return end
@@ -355,9 +531,14 @@ local function mount(context)
   updateFooter()
  end
  local function discard()
+  validationSerial+=1
   busDraft=Hardware.categoryDraft(tank.bus);paintDraft=tank.paint;name.Text=tank.name
-  busChanged=false;paintChanged=false
-  renderPaintFields();preview:setPaint(paintDraft)
+  busChanged=false;paintChanged=false;configChanged=false;validation=nil
+  equipmentDraft=table.clone(tank.equipment or {});transferDraft={};programEdit=nil
+  programId=tank.program and tank.program.id or false
+  profile=Components.resolve(Components.decodeAssembly(tank.assembly))
+  renderPaintFields();buildPreview(Components.decodeAssembly(tank.assembly))
+  feedback.Text="Draft discarded."
  end
  local function finish(save)
   local pending=confirmation
@@ -378,20 +559,58 @@ local function mount(context)
   busy=true
   if confirmation then finish(true) else saveConfiguration() end
   busy=false
+  if live and not confirmation then showSection(section,equipmentSlot) end
  end)
  connect(cancel.Activated,function()
   if busy then return end
   if confirmation then confirmation=nil;feedback.Text="";updateFooter()
+  elseif dirty() then discard();showSection(section,equipmentSlot)
   elseif section then showSection(nil) end
  end)
  connect(primary.Activated,function()
   if busy or not tank then return end
-  if not confirmation and dirty() then ask("Discard & Test",deploy);return end
+  if not confirmation and dirty() then ask(if arena then "Discard & Return" else "Discard & Test",deploy);return end
   busy=true
   if confirmation then finish(false) else deploy() end
   busy=false
  end)
 
+ if arena then
+  local nextPoll,lastSecond=0,nil
+  local checking=false
+  local public=network and network:FindFirstChild("PlayerWorlds")
+  local function updateArena()
+   local now=os.time()
+   local remaining=math.max(0,arena.deadline-now)
+   lobbyEnded=lobbyEnded or remaining==0
+   local selection=arena.selection
+   local rule=selection.rules
+   if lastSecond~=remaining then
+    lastSecond=remaining
+    local weaponRule={Any="any type",CannonOnly="cannon only",GatlingOnly="Gatling only"}
+    local gameplay=if rule.weapons==false then "Weapons disabled" else "Weapons "..(weaponRule[rule.equipment] or tostring(rule.equipment or "per mode"))
+    if rule.duration then gameplay..=" · "..rule.duration.."s match" end
+    if rule.manual==false then gameplay..=" · Bunny required"
+    elseif rule.bunny==false then gameplay..=" · Manual only" end
+    arenaStatus.Text=selection.modeName.." / "..selection.worldName.."\n"..gameplay..
+     (if lobbyEnded then "\nPreparation ended · return to Arena" else "\n"..remaining.."s to prepare")
+   end
+   if not lobbyEnded and not checking and public and now>=nextPoll then
+    checking=true;nextPoll=now+4
+    task.spawn(function()
+     local ok,result=pcall(public.InvokeServer,public,"ArenaPublicState")
+     checking=false
+     if live and ok and result and result.ok and
+      (not result.lobby or result.lobby.id~=arena.arenaLobby or result.lobby.phase~="Prepare") then
+      lobbyEnded=true;lastSecond=nil
+      updateArena()
+     end
+    end)
+   end
+  end
+  updateArena()
+  connect(game:GetService("RunService").Heartbeat,updateArena)
+ end
  updateFooter()
  task.defer(function()
   if not live then return end
@@ -402,8 +621,9 @@ local function mount(context)
    return
   end
   local initial=roster.tanks[1].id
+  local preferred=arena and arena.tankId or lastId
   for index,entry in ipairs(roster.tanks) do
-   if entry.id==lastId then initial=entry.id end
+   if entry.id==preferred then initial=entry.id end
    local button=control(inventory,"TextButton","OwnedTank","")
    button.BackgroundColor3=recess;button.Size=UDim2.new(1,-4,0,64);button.LayoutOrder=index
    local image=make(button,"Frame","Thumbnail",{BackgroundTransparency=1,Size=UDim2.fromScale(.40,1)})

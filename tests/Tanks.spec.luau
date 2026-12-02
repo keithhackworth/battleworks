@@ -154,6 +154,18 @@ do
  local states={one=Simulation.new(Vector3.zero)}
  Registry.sync(live,states,create); Registry.sync(live,states,create)
  check(created==1 and destroyed==0,"unchanged snapshots reuse existing renderer")
+ local registryComponents=require("VehicleComponents")
+ local assembly=registryComponents.copy(require("VehicleAssemblies").Boomer)
+ assembly.Mobility="mobility.wheels"
+ local customized
+ states.one.assembly=registryComponents.encodeAssembly(assembly)
+ Registry.sync(live,states,function(id,kind,_,_,profile)
+  customized=profile
+  return create(id,kind)
+ end)
+ check(customized and customized.Mobility.Kind=="Wheeled" and created==2 and destroyed==1,
+  "configured tank snapshots select the installed mobility visuals")
+
  for i=1,20 do
   states.one.tankType=if i%2==0 then "Boomer" else "Rattler"; states.one.generation=i
   Registry.sync(live,states,create)

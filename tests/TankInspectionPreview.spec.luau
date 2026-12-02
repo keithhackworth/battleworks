@@ -41,8 +41,8 @@ local sensor=assembly.Sensor or assembly.Sensors[0]
 assembly.Sensor=sensor
 assembly.Sensors={[0]=sensor}
 local paint={primary="405070",secondary="508044",trim="FFD050"}
-local section
-local view=Preview.new(parent,"Rattler",Components.encodeAssembly(assembly),paint,false,function(action) section=action end)
+local section,slot
+local view=Preview.new(parent,"Rattler",Components.encodeAssembly(assembly),paint,false,function(action,component) section=action;slot=component end)
 check(view.renderer.model.Parent.Name=="InspectionWorld" and view.renderer.weaponId=="weapon.gatling",
  "the inspection mounts the actual equipped renderer inside a private WorldModel")
 check(#view.renderer.scannerSensors==1 and view.renderer.wheels and not view.renderer.healthLabel,
@@ -62,7 +62,7 @@ UIS.InputChanged:Fire(touch)
 UIS.InputEnded:Fire(touch)
 check((old-view.camera.CFrame.Position).Magnitude>1 and not view.drag,"touch drag orbits the vehicle and releases on touch end")
 view.viewport:FindFirstChild("ComputerCallout").Activated:Fire()
-check(section=="Bus","processor callout opens bus configuration")
+check(section=="Equipment" and slot=="Computer","processor callout opens its equipment configuration")
 view:destroy()
 check(view.viewport.destroyed,"closing inspection removes the private viewport")
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt

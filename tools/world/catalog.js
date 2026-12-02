@@ -35,6 +35,7 @@ async function discoverWorlds(directory, bindings = {}) {
       { Name: 'Scale', ClassName: 'NumberValue', Properties: { Value: placement.scale } },
       ];
       if(placement.spin)fields.push(value('Spin',JSON.stringify(placement.spin)));
+      if(placement.contactEffects)fields.push(value('ContactEffects',JSON.stringify(placement.contactEffects)));
       if(placement.sound)fields.push(value('SoundBlock',JSON.stringify(placement.sound)));
       if(placement.attachment)fields.push(value('Attachment',JSON.stringify(placement.attachment)));
       if(placement.traction!==undefined)fields.push({Name:'Traction',ClassName:'NumberValue',Properties:{Value:placement.traction}});
