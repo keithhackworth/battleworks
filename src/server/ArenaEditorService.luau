@@ -9,7 +9,7 @@ Editor.__index=Editor
 
 local admin={ArenaGames=true,ArenaSaveMode=true,ArenaValidateMode=true,ArenaPublishMode=true,ArenaDisableMode=true,ArenaArchiveMode=true,ArenaPublishWorld=true,ArenaWithdrawWorld=true}
 
-local tests={ArenaTestOptions=true,ArenaTestStart=true,ArenaTestState=true,ArenaTestDiagnostics=true,ArenaTestRestart=true,ArenaTestReturn=true}
+local tests={ArenaTestOptions=true,ArenaTestPossess=true,ArenaTestStart=true,ArenaTestState=true,ArenaTestDiagnostics=true,ArenaTestRestart=true,ArenaTestReturn=true}
 
 function Editor.new(options)
  return setmetatable(options,Editor)
@@ -94,7 +94,19 @@ function Editor:inspect(service,actor,source,modes,official,editing,includeTarge
  for _,mode in modes do
   local implementation=service.registry:get(mode.implementation,mode.implementationVersion)
   local entry={id=mode.id,name=mode.name,policy=mode.selection.policy,formats={},rules={},defaults=mode.rules,objectives=mode.objectiveRequirements,draft=editing and editing[mode.id]}
-  if includeTargets and entry.objectives and #entry.objectives>0 then entry.targets=Objectives.candidates(document,mode.id) end
+  if includeTargets and entry.objectives and #entry.objectives>0 then
+   entry.targets=Objectives.candidates(document,mode.id)
+   for _,requirement in entry.objectives do
+    if requirement.capability=="Destructible" then
+     entry.unavailableTargets={}
+     for _,object in document.objects do
+      local issue=Objectives.destructibleIssue(object)
+      if issue then table.insert(entry.unavailableTargets,{id=object.id,name=object.name or object.asset or object.type,issue=issue}) end
+     end
+     break
+    end
+   end
+  end
   entry.assigned=mode.selection.worldId==id or (mode.selection.worldIds and table.find(mode.selection.worldIds,id)~=nil) or false
   for ruleId,rule in (implementation and implementation.rules or {}) do
    if mode.enabled and rule.worldOverride and (not mode.worldOverrides or table.find(mode.worldOverrides,ruleId)) then entry.rules[ruleId]=rule end
@@ -140,6 +152,12 @@ function Editor:request(player,action,payload)
    local verb=action:sub(13)
    return lobby:request(if verb=="State" or verb=="Join" or verb=="Leave" or verb=="Resume" or verb=="Return" then nil else self.service(),actor,verb,payload or {})
   end
+  if action=="ArenaGameAuthoringSchema" then
+   return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
+  end
+  if action=="ArenaGamePublication" or action=="ArenaPublishGame" then
+   return {publication=self.service():gamePublication(actor,payload,action=="ArenaPublishGame")}
+  end
   if tests[action] then
    local sessions=self.testSessions and self.testSessions()
    if action=="ArenaTestOptions" and not sessions then return {modes={},participants={},developer=developer} end
@@ -161,7 +179,7 @@ function Editor:request(player,action,payload)
    for _,entry in service:listPublished("world") do
     if not known[entry.id] then table.insert(worlds,{arenaId=entry.id,name=entry.summary.name,publication=entry}) end
    end
-   return {drafts=service:listDrafts(actor,"mode"),worlds=worlds,publications=pointers(service,"mode"),implementations=service:describeImplementations()}
+   return {templates=Data.copy(service.registry.editorExamples or {}),drafts=service:listDrafts(actor,"mode"),worlds=worlds,publications=pointers(service,"mode"),implementations=service:describeImplementations()}
   end
   if action=="ArenaValidateMode" or action=="ArenaSaveMode" then
    local candidate=input.mode
@@ -314,6 +332,10 @@ function Editor.connect(worlds,configuration,studio)
   service=function()
    service=service or Service.roblox(if studio then "Studio" else "Live",{
     authorize=authorize,loadWorld=loadWorld,registry=Definitions.new(),
+    loadGameSource=function(...) return worlds:loadArenaGameSource(...) end,
+    validateWorld=function(document) return worlds:validate(document) end,
+    checkDeployment=require(script.Parent.ArenaEditorHost).checkDeployment,
+    authoredRotation=not (configuration and configuration:GetAttribute("DisableWorldGameRotation")==true),
     authorizePrivate=function(actor,action,reference)
      local lobby=worlds.arenaPrivate
      return lobby and lobby:authorizeSnapshot(actor,action,reference)==true

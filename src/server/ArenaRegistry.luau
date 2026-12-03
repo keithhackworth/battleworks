@@ -5,6 +5,7 @@ local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Rules=require(Shared.ArenaRules)
 local Objectives=require(Shared.ArenaObjectives)
+local Race=require(script.Parent.ArenaRace)
 local Registry={}
 Registry.__index=Registry
 
@@ -79,7 +80,7 @@ function Registry:register(key,version,implementation)
  for id,shape in shapes do self.formatShapes[id]=shape end
 end
 
-local runtimeHooks={participantDisconnected=true,participantConnectionChanged=true,validateParticipants=true,validateRules=true,canDamage=true,canFire=true,fired=true,canControl=true,validateTank=true,initialize=true,deploy=true,countdown=true,start=true,startRound=true,step=true,event=true,
+local runtimeHooks={participantDisconnected=true,participantConnectionChanged=true,raceRespawned=true,validateParticipants=true,validateRules=true,canDamage=true,canFire=true,fired=true,canControl=true,validateTank=true,initialize=true,deploy=true,countdown=true,start=true,startRound=true,step=true,event=true,
  evaluate=true,measurements=true,roundComplete=true,resetRound=true,results=true,cleanup=true}
 
 function Registry:registerRuntime(key,version,runtime)
@@ -136,10 +137,13 @@ function Registry:editorModes()
   })
   table.insert(modes,{mode=mode,version="builtin:"..entry.version,builtin=true})
  end
+ for _,example in self.editorExamples or {} do
+  table.insert(modes,{mode=self:normalize(example),version="builtin:1",builtin=true})
+ end
  return modes
 end
 
-function Registry:normalize(input)
+function Registry:normalize(input,authored)
  Data.keys(input,{schemaVersion=true,id=true,name=true,archived=true,description=true,instructions=true,thumbnail=true,enabled=true,implementation=true,implementationVersion=true,formats=true,selection=true,rules=true,worldOverrides=true,privateOverrides=true,goals=true,goalComposition=true,competitiveRecords=true,teamRelationship=true,goalOutcome=true,objectiveRequirements=true})
  assert(input.schemaVersion==1 and Data.id(input.id) and type(input.enabled)=="boolean","Invalid Arena game mode")
  assert(input.archived==nil or (type(input.archived)=="boolean" and (not input.archived or not input.enabled)),"Invalid archived mode state")
@@ -183,14 +187,25 @@ function Registry:normalize(input)
  assert(not implementation.hostileTeamsOnly or mode.teamRelationship==nil or mode.teamRelationship=="Hostile","This runtime requires hostile teams")
  Records.normalize(mode.competitiveRecords)
  Objectives.requirements(mode.objectiveRequirements or {})
- Goals.normalize(mode,implementation)
+ Goals.normalize(mode,implementation,authored)
  if individual then
   for _,goal in mode.goals or {} do
-   assert(goal.kind~="ZoneEntryScoring","Zone entry points require a team format: "..goal.name)
+   assert(goal.kind~="ZoneEntryScoring" or (authored and goal.parameters.recipient=="Individual" and goal.parameters.enteringTeam=="AnyTeam"),
+    "Zone entry points require an eligible team or individual recipient: "..goal.name)
    assert(goal.scope=="Everyone" or goal.scope=="EachParticipant","A No Teams format requires individual or collective goal scopes: "..goal.name)
   end
  end
  mode.rules=Rules.resolve(implementation.rules,input.rules,nil,self.resolveReference)
+ for id,value in mode.rules do
+  if not id:find("ObjectiveGroup",1,true) or value=="" then continue end
+  local found=false
+  for _,requirement in mode.objectiveRequirements or {} do
+   if requirement.id==value and requirement.capability=="Destructible" then found=true;break end
+  end
+  assert(found,"Invalid value for "..id..": use a declared destructible objective requirement ID")
+ end
+ if mode.implementation=="team_deathmatch" and individual then assert(mode.rules.raceEnabled,"No Teams requires racing in this runtime") end
+ Race.validate(mode)
  local runtime=self:runtime(mode.implementation,mode.implementationVersion)
  if runtime and runtime.validateRules then
   local valid,reason=runtime.validateRules(mode.rules)

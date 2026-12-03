@@ -7,7 +7,6 @@ local DamageConfig=require(script.Parent.DamageEffectsConfig)
 local Limits=require(script.Parent.BWConfig)
 local Adapter=require(script.Parent.BWTankAdapter)
 local Command=require(script.Parent.InputCommand)
-local Components=require(script.Parent.VehicleComponents)
 local Aim=require(script.Parent.TurretAim)
 local Runtime={}
 Runtime.__index=Runtime
@@ -93,8 +92,8 @@ local function begin(instruction,state)
    c.lastAngle=state.turretPitch
    local sign=if op=="turret_up"then 1 else -1
    local desired=if instruction.absolute then math.rad(instruction.value)else c.lastAngle+sign*math.rad(instruction.value)
-   local mount=Components.get(state).Turret
-   local goal=math.clamp(desired,mount.MinPitch,mount.MaxPitch)
+   local minimum,maximum=Aim.pitchLimits(state)
+   local goal=math.clamp(desired,minimum,maximum)
    c.sign=if goal>=c.lastAngle then 1 else -1;c.target=math.abs(goal-c.lastAngle)
   else
    c.lastAngle=Adapter.angle(state,c.turret)
@@ -168,8 +167,8 @@ function Runtime:_step(state,dt)
   local pitchError=math.abs(state.turretPitch-pitch)
   if math.max(yawError,pitchError)<=Limits.AngleTolerance then
    local delta=Aim.toMount(state,c.point-Aim.pivot(state));local desired=math.atan2(delta.Y,math.sqrt(delta.X^2+delta.Z^2))
-   local mount=Components.get(state).Turret
-   self.completionReason=if desired<mount.MinPitch-1e-7 or desired>mount.MaxPitch+1e-7 then "mountLimited"else nil
+   local minimum,maximum=Aim.pitchLimits(state)
+   self.completionReason=if desired<minimum-1e-7 or desired>maximum+1e-7 then "mountLimited"else nil
    return self:finish()
   end
   local error=yawError+pitchError

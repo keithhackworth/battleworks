@@ -24,8 +24,8 @@ local function placement(source)
  local faces=text(source,"ColliderFaces")
  if faces then profile=game:GetService("HttpService"):JSONDecode(faces)end
  return {id=text(source,"InstanceId"),asset=text(source,"AssetId"),source=text(source,"Source"),template=text(source,"Template"),
-  position=typed(source,"Position","Vector3Value"),rotation=typed(source,"Rotation","Vector3Value"),scale=typed(source,"Scale","NumberValue"),motion=optionalJSON("Motion"),spin=optionalJSON("Spin"),sound=optionalJSON("SoundBlock"),contactEffects=optionalJSON("ContactEffects"),attachment=optionalJSON("Attachment"),traction=typed(source,"Traction","NumberValue"),stretch=optionalJSON("Stretch"),resizeAxes=optionalJSON("ResizeAxes"),
-  interaction=if child(source,"Solid") then {solid=typed(source,"Solid","BoolValue"),destructible=typed(source,"Destructible","BoolValue"),hp=typed(source,"Health","NumberValue"),regenerates=typed(source,"Regenerates","BoolValue"),regenerationDelay=typed(source,"RegenerationDelay","NumberValue"),fractions=typed(source,"ColliderFractions","Vector3Value"),fit=text(source,"ColliderFit"),faces=profile and profile.faces,bases=profile and profile.bases,walls=profile and profile.walls,sourceSize=profile and profile.sourceSize} else nil}
+  position=typed(source,"Position","Vector3Value"),rotation=typed(source,"Rotation","Vector3Value"),scale=typed(source,"Scale","NumberValue"),motion=optionalJSON("Motion"),spin=optionalJSON("Spin"),sound=optionalJSON("SoundBlock"),transparent=typed(source,"Transparent","BoolValue"),contactEffects=optionalJSON("ContactEffects"),attachment=optionalJSON("Attachment"),traction=typed(source,"Traction","NumberValue"),stretch=optionalJSON("Stretch"),resizeAxes=optionalJSON("ResizeAxes"),
+  interaction=if child(source,"Solid") then {solid=typed(source,"Solid","BoolValue"),destructible=typed(source,"Destructible","BoolValue"),hp=typed(source,"Health","NumberValue"),durability=optionalJSON("AssetDurability"),regenerates=typed(source,"Regenerates","BoolValue"),regenerationDelay=typed(source,"RegenerationDelay","NumberValue"),fractions=typed(source,"ColliderFractions","Vector3Value"),fit=text(source,"ColliderFit"),faces=profile and profile.faces,bases=profile and profile.bases,walls=profile and profile.walls,sourceSize=profile and profile.sourceSize} else nil}
 end
 function Selector.catalog(configuration)
  local records={table.clone(DEFAULT)}
@@ -89,7 +89,7 @@ function Selector.start(runService,storage,arena,log,productionId)
  local objects=WorldObjects.new()
  local selected=child(configuration,"SelectedWorld")
  local result=Selector.resolve(productionId or text(configuration,"SelectedWorld"),records,true,function(spec,settings)
-  local candidate=WorldObjects.new()
+  local candidate=WorldObjects.new(child(storage,"BattleWorksAssets"),child(storage,"BattleWorksBuiltinAssets"))
   local specs=if spec.id then {spec} else spec
   -- Fit source templates once, not every rotated/scaled placement of a rock.
   for _,p in specs do

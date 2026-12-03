@@ -1,8 +1,10 @@
 local ArenaFormats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 -- Private saved-world UI. All network waits are cancellable from this screen.
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
+local Http=game:GetService("HttpService")
 local Filter=require(game.ReplicatedStorage.Shared.ArenaWorldFilter)
 local Skin=require(script.Parent.WorldEditorSkin)
+local Rows=require(script.Parent.WorldPickerRows)
 local Library={};Library.__index=Library
 local function make(class,parent,props)
  local node=Instance.new(class);for k,v in props do node[k]=v end;node.Parent=parent;return node
@@ -11,8 +13,11 @@ local function button(parent,text,x,y,width)
  return make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(width,32),BackgroundColor3=Color3.fromRGB(61,71,45),TextColor3=Color3.fromRGB(241,222,174),TextSize=14,Font=Enum.Font.GothamMedium,Selectable=false,BorderSizePixel=0})
 end
 function Library.new(parent,request,onLoad,onPlay)
- local self=setmetatable({request=request,onLoad=onLoad,onPlay=onPlay,revisions={},saved={},epoch=0},Library)
+ local self=setmetatable({request=request,onLoad=onLoad,onPlay=onPlay,revisions={},saved={},authoringSaved={},authoringPending={},globalPending={},autosaveWorlds={},authoringUnavailable={},epoch=0},Library)
  self.frame=make("Frame",parent,{Name="MyWorlds",Position=UDim2.fromScale(.1,.12),Size=UDim2.fromScale(.8,.76),BackgroundColor3=Color3.fromRGB(33,39,25),Visible=false,Active=true,ZIndex=20})
+ self.backdrop=make("TextButton",parent,{Name="WorldLibraryBackdrop",Visible=false,Text="",BackgroundTransparency=1,
+  Size=UDim2.fromScale(1,1),ZIndex=19})
+ self.backdrop.Activated:Connect(function() self:hide() end)
  local title=make("TextLabel",self.frame,{Text="MY WORLDS  /  private saves",Position=UDim2.fromOffset(20,12),Size=UDim2.new(1,-40,0,32),BackgroundTransparency=1,TextColor3=Color3.fromRGB(244,178,78),TextSize=20,Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left})
  local function field(name,y)
   return make("TextBox",self.frame,{Name=name,PlaceholderText=name,Text="",ClearTextOnFocus=false,Position=UDim2.fromOffset(20,y),Size=UDim2.new(1,-40,0,32),TextColor3=Color3.fromRGB(241,222,174),BackgroundColor3=Color3.fromRGB(61,71,45),Font=Enum.Font.Gotham,TextSize=14})
@@ -89,7 +94,7 @@ function Library:buildPicker()
    self:renderPicker()
   end)
  end
- column("World name",0,.48,"name");column("World ID",.48,.34,"id");column("Revision",.82,.18,"revision")
+ for _,spec in Rows.columns do column(table.unpack(spec)) end
  self.pickerList=make("ScrollingFrame",picker,{Name="WorldResults",Position=UDim2.fromOffset(12,112),Size=UDim2.new(1,-24,1,-202),
   BackgroundColor3=Skin.recess,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
   ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4})
@@ -116,6 +121,7 @@ function Library:buildPicker()
    self:call("Delete",{id=world.id,revision=self.revisions[world.id] or world.revision})
    if not self:current(epoch) then return end
    self.revisions[world.id]=nil;self.saved[world.id]=nil
+   self.authoringSaved[world.id]=nil;self.authoringPending[world.id]=nil
    self.selectedWorld=nil
    self:fetch(epoch)
   end)
@@ -258,18 +264,8 @@ function Library:renderPicker()
  self.pickerRows={}
  self.lastClick=nil
  local query=self.search.Text:lower()
- local worlds={}
- for _,world in ipairs(self.worlds or {}) do
-  if (world.name:lower():find(query,1,true) or world.id:lower():find(query,1,true))
-   and Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {}) then table.insert(worlds,world) end
- end
- local key=self.sortKey or "name"
- table.sort(worlds,function(a,b)
-  local x,y=a[key],b[key]
-  if type(x)=="string" then x,y=x:lower(),y:lower() end
-  if x==y then return a.id<b.id end
-  if self.ascending==false then return x>y end
-  return x<y
+ local worlds=Rows.search(self.worlds or {},query,self.sortKey or "name",self.ascending,function(world)
+  return Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {})
  end)
  local selected
  local id=self.selectedWorld and self.selectedWorld.id
@@ -278,11 +274,7 @@ function Library:renderPicker()
   row.Name="SavedWorldRow";row.Size=UDim2.new(1,-5,0,30);row.LayoutOrder=index
   self.pickerRows[world]=row
   if world.id==id then selected=world end
-  for _,field in {{world.name,0,.48},{world.id,.48,.34},{tostring(world.revision),.82,.18}} do
-   make("TextLabel",row,{Text=field[1],Position=UDim2.new(field[2],5,0,0),Size=UDim2.new(field[3],-10,1,0),
-    BackgroundTransparency=1,TextColor3=Skin.ink,Font=Skin.font,TextSize=13,
-    TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
-  end
+  Rows.fill(row,world)
   row.Activated:Connect(function()
    if self.busy then return end
    local now=os.clock()
@@ -299,14 +291,25 @@ function Library:renderPicker()
   self.pickerStatus.Text=(self.pickerStorage or "")..prompt..(if self.arenaError then " "..self.arenaError else "")
  end
 end
-function Library:loadWorld(world,epoch)
- local saved=self:call("Load",world.id)
- if not self:current(epoch) then return end
- self.document=self.onLoad(saved.document)
- self.revisions[world.id]=saved.revision
- self.saved[world.id]=State.copy(self.document)
+function Library:applyLoad(saved)
+ local id=saved.document.id
+ self.document=self.onLoad(saved.document,saved.authoring and saved.authoring.document)
+ self.authoringSaved[id]=saved.authoring
+ self.authoringUnavailable[id]=if saved.authoringUnavailable then true else nil
+ self.authoringPending[id]=nil
+ self.globalPending[id]=nil
+ self.revisions[id]=saved.revision
+ self.saved[id]=State.copy(self.document)
  self.copyMode=false
- self.name.Text=saved.document.name;self.id.Text=saved.document.id
+ self.name.Text=saved.document.name;self.id.Text=id
+ if saved.authoringUnavailable and self.onStatus then
+  self.onStatus("Global opened. Game configurations are unavailable. Reopen this world to retry.")
+ end
+end
+
+function Library:loadWorld(world,epoch)
+ local saved=self:call(if self.editingAuthoring then "LoadEditing" else "Load",world.id)
+ if self:current(epoch) then self:applyLoad(saved) end
 end
 function Library:openSelected()
  local world=self.selectedWorld
@@ -334,6 +337,7 @@ function Library:fetch(epoch, retryBusy)
   result=self:call("List")
  end
  if not self:current(epoch) then return end
+ self.editingAuthoring=result.editingAuthoring==true
  if self.picker.Visible then
   local listed={}
   for _,world in ipairs(result.worlds) do listed[world.id]=world.revision end
@@ -375,6 +379,7 @@ function Library:fetch(epoch, retryBusy)
    self:run(function(token)
     self:call("Delete",{id=world.id,revision=self.revisions[world.id] or world.revision})
     self.revisions[world.id]=nil;self.saved[world.id]=nil
+   self.authoringSaved[world.id]=nil;self.authoringPending[world.id]=nil
     if not self:current(token) then return end
     row:Destroy()
     self.status.Text="Deleted the save for “"..world.name.."”. The current editor draft is still open."
@@ -394,6 +399,7 @@ function Library:open(document,mode)
  self:cancelDelete()
  self.epoch+=1;self.busy=false;self.document=document
  self.name.Text=document.name;self.id.Text=if mode=="copy" then "" else document.id;self.frame.Visible=true
+ self.backdrop.Visible=true
  self.copyMode=mode=="copy"
  self.picker.Visible=mode=="open"
  for _,control in ipairs(self.legacy) do if control:IsA("GuiObject") then control.Visible=mode~="open" end end
@@ -412,12 +418,9 @@ function Library:open(document,mode)
  end
  if mode=="playground" then
   self:run(function(epoch)
-   local saved=self:call("Playground")
+   local saved=self:call("Playground",{authoring=true})
    if not self:current(epoch) then return end
-   self.document=self.onLoad(saved.document)
-   self.revisions[saved.document.id]=saved.revision
-   self.saved[saved.document.id]=State.copy(self.document)
-   self.name.Text=saved.document.name;self.id.Text=saved.document.id
+   self:applyLoad(saved)
    self:hide()
   end)
  elseif mode=="save" then self:saveWorld(false)
@@ -425,41 +428,160 @@ function Library:open(document,mode)
  elseif self.copyMode then self.status.Text="Enter a new World ID and select Save."
  else self:run(function(epoch) self:fetch(epoch) end) end
 end
-function Library:saveWorld(play)
- self:run(function(epoch)
-  -- Serialize a copy before yielding; edits made later cannot alter this save.
-  local copy=State.copy(self.document)
-  if play then require(game.ReplicatedStorage.Shared.WorldSettings).ready(copy) end
-  copy.id=self.id.Text;copy.name=self.name.Text
-  if self.copyMode then assert(copy.id~="" and copy.id~=self.document.id,"Enter a different World ID to save a copy.") end
-  local revision=if self.copyMode then 0 else self.revisions[copy.id] or 0
-  local unchanged=revision>0 and State.equal(copy,self.saved[copy.id])
-  if unchanged then
-   self.status.Text="No changes • revision "..revision
-  else
-   local saved=self:call("Save",{document=copy,revision=revision})
-   if not self:current(epoch) then return end
-   revision=saved.revision
-   if saved.document and saved.document.gameplay then
-    copy.gameplay.sourceIdentity=saved.document.gameplay.sourceIdentity
-    self.document.gameplay.sourceIdentity=copy.gameplay.sourceIdentity
-   end
-   self.revisions[copy.id]=revision
-   self.saved[copy.id]=copy
-   self.status.Text=(if saved.temporary then "STUDIO SESSION ONLY • " elseif saved.storage=="Http" then "Saved to world service • " else "Saved to your account • ").."revision "..revision
-  end
-  if self.onStatus then self.onStatus(self.status.Text) end
-  self.copyMode=false
-  self.document.id=copy.id;self.document.name=copy.name
-  if play then
-   self.status.Text..=" • launching your world…"
-   local result=self:call("Play",{id=copy.id,revision=revision})
-   if not self:current(epoch) then return end
-   if result.launch then self:hide();self.onPlay()
-   elseif result.teleporting then self.status.Text="Traveling to your private battlefield… If travel fails, your draft and save remain available here." end
-  end
+function Library:hasUnsavedGames()
+ local envelope=self.gameContexts:envelope()
+ local saved=self.authoringSaved[envelope.global.id]
+ return not State.equal(envelope.games,saved and saved.document.games or {})
+  or not State.equal(envelope.defaults,saved and saved.document.defaults)
+end
+
+function Library:saveNotice(message,failed)
+ self.saveMessage=message
+ if self.onSaveStatus then self.onSaveStatus(message,failed) end
+end
+
+function Library:write(action,payload,pending,id)
+ assert(self.request,"Saved worlds are unavailable in this build")
+ local result=self.request(action,payload)
+ if type(result)=="table" and not result.ok and result.writeAttempted==false then pending[id]=nil end
+ assert(type(result)=="table" and result.ok,result and result.message or "World service did not confirm the save")
+ return result
+end
+
+function Library:persist(envelope)
+ local copy=envelope.global
+ local id=copy.id
+ local revision=self.revisions[id] or 0
+ local pending=self.globalPending[id]
+ if self.saved[id] then copy.gameplay.sourceIdentity=self.saved[id].gameplay.sourceIdentity end
+ if pending or revision==0 or not State.equal(copy,self.saved[id]) then
+  local intent=pending or {document=State.copy(copy),revision=revision,requestId=Http:GenerateGUID(false)}
+  self.globalPending[id]=intent
+  local result=self:write("Save",intent,self.globalPending,id)
+  assert(result.revision==intent.revision+1,"Could not confirm the Global revision.")
+  self.globalPending[id]=nil
+  local saved=State.copy(intent.document)
+  saved.gameplay.sourceIdentity=result.document and result.document.gameplay.sourceIdentity
+  revision=result.revision
+  self.revisions[id],self.saved[id]=revision,saved
+  copy.gameplay.sourceIdentity=saved.gameplay.sourceIdentity
+  -- An acknowledged older intent must finish before sending the newer draft.
+  if not State.equal(copy,saved) then return self:persist(envelope) end
+ end
+ local saved=self.authoringSaved[id]
+ local previous=self.authoringPending[id]
+ if not previous and State.equal(envelope.games,saved and saved.document.games or {})
+  and State.equal(envelope.defaults,saved and saved.document.defaults) then return revision end
+ assert(not self.authoringUnavailable[id],"Game configurations are unavailable. Reopen this world before editing games.")
+ local expected=saved and saved.revision or 0
+ local payload=previous or {id=id,worldRevision=revision,revision=expected,requestId=Http:GenerateGUID(false),document=envelope}
+ self.authoringPending[id]=payload
+ local result=self:write("SaveAuthoring",payload,self.authoringPending,id)
+ assert(result.revision==payload.revision+1 and result.document and result.document.global.id==id,
+  "Could not confirm the game configuration revision.")
+ self.authoringSaved[id]=result
+ self.authoringPending[id]=nil
+ if previous then return self:persist(envelope) end
+ return revision
+end
+
+function Library:isAutosaved(id)
+ return self.revisions[id]~=nil or self.autosaveWorlds[id]==true
+end
+
+function Library:autosave()
+ if not self.gameContexts or self.destroyed then return end
+ local id=self.gameContexts:global().id
+ self.saveGeneration=(self.saveGeneration or 0)+1
+ if not self:isAutosaved(id) then return end
+ local ticket=self.saveGeneration
+ task.delay(.5,function()
+  if not self.destroyed and ticket==self.saveGeneration and self.gameContexts:global().id==id then self:flush() end
  end)
 end
-function Library:hide() self:cancelDelete();if self.picker.Visible then self.search:ReleaseFocus() end;self.picker.Visible=false;self.frame.Visible=false;self.epoch+=1;self.busy=false end
-function Library:destroy() self:hide();Skin.release(self.pickerStyle);self.frame:Destroy() end
+
+function Library:flush(callback,explicit)
+ if self.destroyed then return end
+ if callback and self.flushAction then return end
+ if callback then self.flushAction={callback=callback,explicit=explicit} end
+ if self.writing then
+  if not callback then self.rerun=true end
+  return
+ end
+ local current=self.gameContexts and self.gameContexts:global()
+ if not explicit and not (current and self:isAutosaved(current.id)) then
+  self.flushAction=nil
+  if callback then callback(true) end
+  return
+ end
+ self.writing=true
+ task.spawn(function()
+  local ok,result=pcall(function()
+   local revision,generation,startedAction
+   repeat
+    self.rerun=false
+    local action=self.flushAction
+    startedAction=action
+    local override=action and action.explicit
+    if override and not self:current(override.epoch) then return self.revisions[current.id] or 0 end
+    local envelope=self.gameContexts:envelope()
+    if override then envelope.global.id,envelope.global.name=override.id,override.name end
+    local source=self.gameContexts:global()
+    generation=self.saveGeneration
+    local saved=self.saved[envelope.global.id]
+    if not State.equal(saved,envelope.global) or self:hasUnsavedGames() or self.globalPending[envelope.global.id]
+     or self.authoringPending[envelope.global.id] then self:saveNotice("Saving…") end
+    -- Recover an older game write against its original Global revision before advancing Global.
+    local pending=self.authoringPending[envelope.global.id]
+    if pending then self:persist(State.copy(pending.document)) end
+    revision=self:persist(envelope)
+    if self.gameContexts:global()==source and (not override or self:current(override.epoch)) then
+     self.gameContexts:commitIdentity(envelope.global)
+    end
+   until not self.rerun and startedAction==self.flushAction and (generation==self.saveGeneration or not self.flushAction)
+   return revision
+  end)
+  self.writing=false
+  local action=self.flushAction
+  self.flushAction=nil
+  if self.destroyed then return end
+  if ok then self:saveNotice("Saved — Revision "..result)
+  else
+   result=tostring(result):gsub("^.-:%d+:%s*","")
+   self:saveNotice("Save failed · "..result,true)
+  end
+  if action then action.callback(ok,result) end
+ end)
+end
+
+function Library:saveWorld(play)
+ if self.busy or not self.frame.Visible or self.flushAction then return end
+ self.id:ReleaseFocus();self.name:ReleaseFocus()
+ local id,name=self.id.Text,self.name.Text
+ local gameId=self.gameContexts and self.gameContexts.active
+ if self.copyMode and (id=="" or id==self.document.id or (self.revisions[id] or 0)>0) then
+  self.status.Text="Enter an unused World ID to save a copy."
+  return
+ end
+ local epoch=self.epoch
+ self.busy=true
+ self.status.Text="Saving…"
+ self:flush(function(ok,result)
+  if not self:current(epoch) then return end
+  self.busy=false
+  if not ok then self.status.Text="Save failed · "..result;return end
+  self.copyMode=false
+  self.status.Text="Saved — Revision "..result
+  if not play then return end
+  self:run(function(token)
+   local sidecar=self.authoringSaved[id]
+   local response=self:call("SandboxPlay",{id=id,revision=result,gameId=gameId,gameRevision=if gameId and sidecar then sidecar.revision else nil})
+   if not self:current(token) then return end
+   if response.launch then self:hide();self.onPlay()
+   elseif response.teleporting then self.status.Text="Traveling to your private battlefield…" end
+  end)
+ end,{id=id,name=name,epoch=epoch})
+end
+function Library:hide() self:cancelDelete();if self.picker.Visible then self.search:ReleaseFocus() end;self.picker.Visible=false;self.frame.Visible=false;self.backdrop.Visible=false;self.epoch+=1;self.busy=false end
+function Library:destroy() self.destroyed=true;self:hide();Skin.release(self.pickerStyle);self.backdrop:Destroy();self.frame:Destroy() end
 return Library

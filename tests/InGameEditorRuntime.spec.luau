@@ -474,7 +474,7 @@ controller.library.request=function(action,payload)
  end
  if action=="Load" then return {ok=true,document=State.copy(savedEntry.document),revision=savedEntry.revision} end
  if action=="Delete" then assert(payload.revision==savedEntry.revision);savedEntry=nil;return {ok=true,deleted=true} end
- if action=="Play" then return {ok=true,launch=true} end
+ if action=="SandboxPlay" then return {ok=true,launch=true} end
  error("Unexpected world action")
 end
 controller.view.openWorld.Activated:Fire()
@@ -512,23 +512,34 @@ check(#calls==beforeSelect and picker.pickerOpen.Interactable,"single click sele
 picker.pickerOpen.Activated:Fire()
 check(#controller.state.document.objects==countBefore and picker.document==controller.state.document and not picker.frame.Visible,
  "Open restores the saved world and closes the picker")
-controller.library:open(controller.state.document)
-local beforeBlocked=#calls
-controller.library.play.Activated:Fire()
-check(joinCount==0 and #calls==beforeBlocked and controller.library.frame.Visible,"incomplete world is blocked before saving or requesting Play")
-check(controller.library.status.Text:find("not playable",1,true) and controller.library.status.Text:find("0/5",1,true) and controller.library.status.Text:find("Gameplay Markers",1,true),"Play explains the five-zone requirement, current count and tool location")
-controller.state.document.spawns={}
-for i,p in {{-60,0,-60},{0,0,-60},{60,0,-60},{-60,0,60},{60,0,60}} do table.insert(controller.state.document.spawns,{id="start_"..i,slot=i,position=p,heading=0})end
+check(#controller.state.document.spawns==0,"sandbox fixture has no authored starts")
+local beforeSandbox=#calls
 controller.view.worlds.Activated:Fire()
-check(controller.view.arenaDialog.frame.Visible and joinCount==0,"Test opens the legacy or Arena choice without launching")
+check(controller.view.arenaDialog.frame.Visible and joinCount==0 and #calls==beforeSandbox,
+ "opening Test does not require an Arena options request")
+local sandboxControl
 for _,control in controller.view.arenaDialog.list:GetChildren() do
- if control.Text=="Legacy Save & Play" then control.Activated:Fire();break end
+ if control.Text=="Save & Play Sandbox" then sandboxControl=control;break end
 end
-check(joinCount==1 and not controller.library.frame.Visible and calls[#calls].action=="Play","Save & Play requests admission only after server launch acknowledgment")
+local normalSaveRequest=controller.library.request
+controller.state.document.name="Pending sandbox edit"
+controller.library.request=function(action,payload)
+ if action=="Save" then return {ok=false,message="Save unavailable"} end
+ return normalSaveRequest(action,payload)
+end
+sandboxControl.Activated:Fire()
+check(joinCount==0 and #calls==beforeSandbox and controller.library.frame.Visible
+ and controller.library.status.Text=="Save failed · Save unavailable","failed save prevents sandbox launch and retains pending edits")
+controller.library.request=normalSaveRequest
+controller.library.play.Activated:Fire()
+check(joinCount==1 and not controller.library.frame.Visible and calls[#calls-1].action=="Save"
+ and calls[#calls].action=="SandboxPlay" and calls[#calls].payload.revision==savedEntry.revision
+ and savedEntry.document.name=="Pending sandbox edit" and #savedEntry.document.spawns==0,
+ "sandbox saves pending edits and requests the exact acknowledged revision without starts")
 controller.library:open(controller.state.document)
 local playCalls=#calls
 controller.library.play.Activated:Fire()
-check(joinCount==2 and #calls==playCalls+1 and calls[#calls].action=="Play" and calls[#calls].payload.revision==savedEntry.revision,"unchanged Save & Play launches the existing revision without saving")
+check(joinCount==2 and #calls==playCalls+1 and calls[#calls].action=="SandboxPlay" and calls[#calls].payload.revision==savedEntry.revision,"unchanged Save & Play launches the existing revision without saving")
 controller.library:open(controller.state.document)
 local deleteButton
 for _,node in controller.library.list:GetChildren() do
@@ -545,7 +556,7 @@ controller.library:open(controller.state.document);table.remove(tasks,1)()
 controller.library.id.Text="cancelled_world"
 controller.library.play.Activated:Fire();controller:exit();local beforeCalls=#calls
 table.remove(tasks,1)()
-check(joinCount==2 and #calls==beforeCalls+1 and calls[#calls].action=="Save" and controller.state.document.id=="my_oaks","leaving while a save waits never launches a battle or applies a stale UI result")
+check(joinCount==2 and #calls==beforeCalls and controller.state.document.id=="my_oaks","leaving while a save waits never launches a battle or applies a stale UI result")
 task.spawn=savedSpawn;controller:enter()
 controller.library.request=function()return {ok=false,message="Storage unavailable"}end
 controller.library:open(controller.state.document)
@@ -1088,7 +1099,7 @@ do
  dialog.request=function(action,payload)
   table.insert(requests,{action=action,payload=payload})
   if action=="ArenaGames" then
-   return {ok=true,drafts={},worlds={{arenaId="test_world",name="Training Map"}},publications={},implementations={{
+   return {ok=true,drafts={},worlds={{arenaId="test_world",name="Training Map"},{id="unlinked",name="Saved Draft",revision=2}},publications={},implementations={{
     key="fixture",version=1,executable=false,formatLimits={perTeam=6,total=12},formats={one_vs_one={teams={first=1,second=1}},two_vs_two={teams={first=2,second=2}},three_vs_three={teams={first=3,second=3}}},
     goalHandlers={DestructionPoints={name="Tank destruction scoring",parameters={}},
      ReachScore={name="Reach a score",parameters={target={label="Target score",default=10}}}},
@@ -1195,10 +1206,33 @@ do
  manager.rows.respawn.frame:FindFirstChild("HostOverride").Activated:Fire()
  check(manager.rows.respawnDelay and manager.mode.rules.respawn==false,"override permission exposes the dependent rule without changing its default")
  category("World Selection")
- check(not manager.scroll:FindFirstChild("WorldSearch"),"automatic policy hides assignment controls")
+ check(not manager.scroll:FindFirstChild("ChooseAssignedWorlds"),"automatic policy hides assignment controls")
  manager.rows.selection.frame.Parent:FindFirstChild("PolicyRow"):FindFirstChild("AssignedWorldsOnly").Activated:Fire()
- check(manager.scroll:FindFirstChild("WorldSearch"),"explicit policy exposes search")
- manager.scroll:FindFirstChild("WorldChoice"):FindFirstChild("WorldChoice").Activated:Fire()
+ local choose=manager.scroll:FindFirstChild("ChooseAssignedWorlds")
+ choose.Activated:Fire()
+ local picker=manager.worldPicker
+ local results=picker:FindFirstChild("WorldResults")
+ typeInto(picker:FindFirstChild("SearchWorlds"),"unlinked")
+ local unlinked=results:FindFirstChild("AssignedWorldRow")
+ check(unlinked and unlinked:GetAttribute("NeedsArenaSetup"),"saved worlds without Arena configuration remain visible")
+ unlinked.Activated:Fire()
+ check(#manager.mode.selection.worldIds==0 and picker:FindFirstChild("PickerStatus").Text:find("Save Arena configuration",1,true),"unconfigured worlds show the exact setup action")
+ typeInto(picker:FindFirstChild("SearchWorlds"),"test_world")
+ local row=results:FindFirstChild("AssignedWorldRow")
+ check(row~=nil,"assigned picker searches by world ID")
+ row.Activated:Fire()
+ check(row:GetAttribute("Assigned") and #manager.mode.selection.worldIds==0,"assignment is staged until confirmed")
+ picker:FindFirstChild("Cancel").Activated:Fire()
+ check(not manager.worldPicker and #manager.mode.selection.worldIds==0,"cancel preserves the draft")
+ choose.Activated:Fire()
+ picker=manager.worldPicker
+ typeInto(picker:FindFirstChild("SearchWorlds"),"test_world")
+ picker:FindFirstChild("WorldResults"):FindFirstChild("AssignedWorldRow").Activated:Fire()
+ picker:FindFirstChild("UseSelectedWorlds").Activated:Fire()
+ check(manager.mode.selection.worldIds[1]=="test_world","picker applies the stable Arena world ID")
+ local summary=manager.scroll:FindFirstChild("AssignedWorldSummary")
+ check(summary and summary.Text=="Training Map" and summary.LayoutOrder>manager.scroll:FindFirstChild("ChooseAssignedWorlds").LayoutOrder,
+  "selected worlds are listed below the picker button")
  for _,size in {Vector2.new(1000,670),Vector2.new(640,380),Vector2.new(390,600)} do
   manager.root.AbsoluteSize=size;manager:layout()
   for name in manager.railButtons do
@@ -1249,8 +1283,8 @@ end
 do
  controller:setMode("StartZones")
  local view=controller.view
- view.markerType.Activated:Fire()
- check(view.markerType.Text=="Team spawn","the marker tool exposes Team Spawn after numbered starts")
+ view.markerTypes.TeamSpawn.Activated:Fire()
+ check(view.startPlacement.Text=="Place Team spawn" and view.markerTypes.RaceStart.Text=="Race start","marker types are directly selectable")
  view.startPlacement.Activated:Fire()
  controller:place(Vector3.new(0,0,0))
  local marker=controller:selected()
@@ -1266,6 +1300,59 @@ do
  check(not controller.scene.spawnModels[id] and not controller.scene.markerBadges[id],"hiding markers clears their scene and label")
  view.markerVisibility.Activated:Fire()
  check(controller.scene.spawnModels[id]~=nil,"showing markers restores the saved placement")
+ local scene=controller.scene
+ local record={entry={position={0,0,0},rotation={0,0,0},bounds={30,8,30},scale=1,solid=true},
+  item={collider={widthFraction=1,heightFraction=1,depthFraction=1}}}
+ local fitted=scene.markerSupport({document=controller.state.document,models={record}},Vector3.new(0,40,0),
+  Vector3.new(0,-1,0),Vector3.zero,function(x)return x end)
+ check(fitted and fitted.Y==8,"the placement ray picks the fitted asset top")
+ local model={}
+ record.model=model
+ local world={Raycast=function()return {Instance={Parent=model},Position=Vector3.new(2,20,0)} end}
+ local sceneData={document=controller.state.document,models={record},world=world}
+ local visible,onAsset=scene.markerSupport(sceneData,Vector3.new(0,40,0),Vector3.new(0,-1,0),
+  Vector3.zero,function(x)return x end)
+ check(onAsset and visible.X==2 and visible.Y==8,"a click on tall visual geometry resolves the fitted top at the clicked coordinates")
+ local absent,blocked=scene.markerSupport(sceneData,Vector3.new(0,40,0),Vector3.new(0,-1,0),
+  Vector3.zero,function()return 20 end)
+ check(not absent and blocked,"a click without support at the snapped point blocks terrain fallback")
+ view.markerTypes.RaceStart.Activated:Fire()
+ view.startPlacement.Activated:Fire()
+ controller.placementElevation=fitted.Y
+ controller:place(fitted)
+ check(controller:selected().kind=="RaceStart" and controller:selected().properties.elevation==8,"the start marker saves the picked elevation")
+ local savedSupport=scene.markerSupport
+ local State=require("WorldEditorState")
+ local groundMarker=controller.state:find(id)
+ local gesture={kind="StartMove",id=id,base=State.copy(groundMarker),before=controller.state:snapshot(),start=Vector3.zero,surface=true}
+ scene.markerSupport=function(_,...) return savedSupport(sceneData,...) end
+ controller:moveSurfaceMarker(groundMarker,gesture,Vector3.zero,Vector3.new(0,40,0),Vector3.new(0,-1,0))
+ check(groundMarker.properties.elevation==8,"dragging a team spawn onto an asset saves its fitted height")
+ scene.markerSupport=function()return nil,true end
+ controller:moveSurfaceMarker(groundMarker,gesture,Vector3.zero,Vector3.new(0,40,0),Vector3.new(0,-1,0))
+ check(groundMarker.properties.elevation==8,"unsupported drag keeps the last valid elevation")
+ scene.markerSupport=savedSupport
+ controller.gesture=gesture;controller:finishGesture(true)
+ check(controller.state:find(id).properties.elevation==nil,"cancel restores the original terrain placement")
+ controller.rotationAxis="Pitch"
+ controller:setMode("Rotate")
+ local raceStart=controller:selected()
+ check(scene.rotationAxis=="Yaw" and scene.anchors.Rotate1.CanQuery,"selected marker uses the heading ring even after asset pitch mode")
+ local pivot=Vector3.new(0,8,0)
+ local turn={kind="MarkerRotate",id=raceStart.id,before=controller.state:snapshot(),base=State.copy(raceStart),
+  start=pivot+Vector3.new(10,0,0),pivot=pivot}
+ controller:rotateMarker(raceStart,turn,pivot+Vector3.new(0,10,10),Vector3.new(0,-1,0))
+ check(math.abs(raceStart.heading-90)<.01 and raceStart.properties.elevation==8,"dragging the ring changes heading and preserves elevation")
+ for _,degrees in {120,150,180,210,240,270,300,330,360,390} do
+  local angle=math.rad(degrees)
+  local pointer=pivot+Vector3.new(math.cos(angle)*10,10,math.sin(angle)*10)
+  controller:rotateMarker(raceStart,turn,pointer,Vector3.new(0,-1,0))
+  check(math.abs((raceStart.heading-degrees+180)%360-180)<.01,"continuous marker rotation passes "..degrees.." degrees without reversing")
+ end
+ controller.gesture=turn;controller:finishGesture(false)
+ controller:history(false)
+ check(controller:selected().heading==0,"marker rotation can be undone")
+ controller.rotationAxis="Yaw"
 end
 
 (function()
@@ -1294,9 +1381,341 @@ end
  check(controller.state:find(shapeId).shape.color[2]==51,"picker recolors the selected drawn asset")
  controller:history(false)
  check(controller.state:find(shapeId).shape.color[2]==231,"shape recoloring is undoable")
+ controller:setMode("Resize")
+ check(view.fields.sizeX.TextEditable and view.fields.sizeY.TextEditable and view.fields.sizeZ.TextEditable,"drawn rectangle exposes the three local dimensions")
+ view.fields.sizeX.Text="42"
+ view.fields.sizeX.FocusLost:Fire()
+ view.fields.sizeY.Text="2"
+ view.fields.sizeY.FocusLost:Fire()
+ local resized=controller.state:find(shapeId)
+ local visual=controller.scene.models[shapeId].model:FindFirstChild("ShapeFace")
+ check(math.abs(resized.stretch[1]*30-42)<.001 and (visual.Size-Vector3.new(42,2,30)).Magnitude<.001,"rectangle redraws at the edited width and thickness")
+ controller:history(false)
+ check(controller.state:find(shapeId).stretch[2]==1,"rectangle resize is undoable")
  controller:setMode("Select")
  check(not view.shapeTools.Visible,"shape controls are hidden outside Assets")
 end)()
+do
+ local view=controller.view
+ local document=Document.editorFresh()
+ document.id="layered_bridges"
+ controller:replaceDocument(document)
+ controller:setMode("Assets")
+ local function rectangle(name,x0,x1)
+  view.shapeButtons.Rectangle.Activated:Fire()
+  controller:place(Vector3.new(x0,12,-20))
+  controller:place(Vector3.new(x1,12,20))
+  local entry=controller:selected()
+  controller:perform(function() entry.name=name end,"Named platform.")
+  return entry.id
+ end
+ rectangle("Left platform",-45,-15)
+ local bridge=rectangle("Bridge",-15,15)
+ rectangle("Right platform",15,45)
+ controller.state:select(bridge)
+ local baseColor=State.copy(controller:selected().shape.color)
+ local function dialogButton(text)
+  for _,panel in {view.authoringDropdown,view.arenaDialog.list} do
+   for _,node in panel:GetChildren() do
+    if node:IsA("TextButton") and node.Text==text then return node end
+   end
+  end
+  error("Missing context action "..text)
+ end
+ local function game(name,category)
+  view.authoringContext.Activated:Fire()
+  dialogButton("New game").Activated:Fire()
+  for _,node in view.arenaDialog.list:GetChildren() do
+   if node:IsA("TextBox") then node.Text=if node.PlaceholderText=="Game name" then name else category end
+  end
+  dialogButton("Create game").Activated:Fire()
+  return controller.gameContexts.active
+ end
+ local function context(caption)
+  view.authoringContext.Activated:Fire()
+  dialogButton(caption).Activated:Fire()
+ end
+ local focus,distance=controller.focus,controller.distance
+ local a=game("Game A","Bridges")
+ check(view.authoringContext.Text=="Game A" and controller:selected().id==bridge and controller.focus==focus and controller.distance==distance,
+  "switching contexts preserves the selection and camera")
+ view.applyShapeColor("1248A0")
+ local colorA=State.copy(controller:selected().shape.color)
+ check(view.objectActions.Text:find("Overridden",1,true),"inspector identifies game overrides")
+ local b=game("Game B","Racing")
+ check(controller:selected().id==bridge and State.equal(controller:selected().shape.color,baseColor),"new sibling inherits Global")
+ view.deleteCommand.Activated:Fire()
+ check(not controller.state:find(bridge),"game deletion excludes the inherited bridge locally")
+ context("Global")
+ check(controller.state:find(bridge) and State.equal(controller.state:find(bridge).shape.color,baseColor),"Global retains the bridge and its color")
+ controller.state:select(bridge)
+ controller:setMode("Resize")
+ view.fields.sizeX.Text="38"
+ view.fields.sizeX.FocusLost:Fire()
+ context("Game A · Bridges")
+ local resized=controller.state:find(bridge)
+ check(resized and math.abs(resized.bounds[1]*resized.stretch[1]-38)<.001 and State.equal(resized.shape.color,colorA),
+  "the game inherits Global dimensions and keeps its color")
+ controller:history(false)
+ check(State.equal(controller.state:find(bridge).shape.color,baseColor) and controller.state:find(bridge).stretch[1]>1,
+  "game undo after changing Global undoes only game color")
+ controller:history(true)
+ check(State.equal(controller.state:find(bridge).shape.color,colorA),"game redo restores only the game override")
+ view.restoreInheritance.Activated:Fire()
+ dialogButton("Color").Activated:Fire()
+ check(State.equal(controller.state:find(bridge).shape.color,baseColor),"restore individual Color returns to Global")
+ controller:history(false)
+ check(State.equal(controller.state:find(bridge).shape.color,colorA),"undo restores the override")
+ context("Game B · Racing")
+ check(not controller.state:find(bridge),"sibling excluded bridge stays absent after Global changes")
+ view.authoringContext.Activated:Fire()
+ dialogButton("Excluded objects").Activated:Fire()
+ dialogButton("Restore Bridge").Activated:Fire()
+ view.arenaDialog:hide()
+ check(State.equal(controller.state:find(bridge),controller.gameContexts.globalState:find(bridge)),"restored bridge has current inherited properties")
+ controller:setMode("Assets")
+ local localRamp=rectangle("Game B ramp",55,75)
+ check(view.objectActions.Text:find("Game only",1,true) and not controller.gameContexts.globalState:find(localRamp),
+  "a game-local addition never enters Global")
+ view.authoringContext.Activated:Fire()
+ dialogButton("Manage this game").Activated:Fire()
+ dialogButton("Duplicate game").Activated:Fire()
+ check(view.authoringContext.Text=="Game B copy" and not controller.state:find(localRamp)
+  and #controller.state.document.objects==4,"duplicate allocates distinct IDs for game-local additions")
+ view.authoringContext.Activated:Fire()
+ dialogButton("Manage this game").Activated:Fire()
+ for _,node in view.arenaDialog.list:GetChildren() do
+  if node:IsA("TextBox") and node.PlaceholderText=="Game name" then node.Text="Spare Course" end
+ end
+ dialogButton("Apply").Activated:Fire()
+ check(view.authoringContext.Text=="Spare Course","rename updates the context label")
+ view.authoringContext.Activated:Fire()
+ dialogButton("Manage this game").Activated:Fire()
+ dialogButton("Delete game…").Activated:Fire()
+ for _,node in view.frame:GetDescendants() do
+  if node.Name=="Leave" and node.Text=="Delete Game" then node.Activated:Fire();break end
+ end
+ check(not controller.gameContexts.active and #controller.gameContexts.games==2,"confirmed game deletion returns to Global without affecting siblings")
+ controller.state:select(bridge)
+ view.deleteCommand.Activated:Fire()
+ check(controller.state:find(bridge)~=nil,"Global deletion waits for confirmation with games present")
+ view:dismissPresentation()
+ local library=controller.library
+ local previous=library.request
+ local savedGlobal,savedGames
+ library.request=function(action,payload)
+  if action=="Save" then
+   savedGlobal=State.copy(payload.document);return {ok=true,revision=1,document=savedGlobal}
+  elseif action=="SaveAuthoring" then
+   check(payload.worldRevision==1 and payload.revision==0,"game save follows acknowledged Global revision")
+   savedGames=State.copy(payload.document);return {ok=true,revision=1,document=savedGames}
+  elseif action=="LoadEditing" then
+   return {ok=true,document=savedGlobal,revision=1,authoring={revision=1,document=savedGames}}
+  end
+  return previous(action,payload)
+ end
+ library:open(controller.gameContexts:global(),"save")
+ check(savedGames and #savedGames.games==2 and savedGames.games[1].id==a and savedGames.games[2].id==b
+   and #savedGames.games[1].overrides==1 and #savedGames.games[1].overrides[1].properties==1
+   and savedGames.games[1].overrides[1].properties[1].path=="shape.color",
+  "save writes only the bridge color override alongside the Global world")
+ library:hide()
+ controller:replaceDocument(Document.editorFresh())
+ library:open(controller.gameContexts:global())
+ library.editingAuthoring=true
+ library:run(function(epoch) library:loadWorld({id=document.id},epoch) end)
+ library:hide()
+ library.request=previous
+ context("Game A · Bridges")
+ check(State.equal(controller.state:find(bridge).shape.color,colorA) and controller.state:find(bridge).stretch[1]>1,
+  "reopen restores the saved override and inherited dimensions")
+ context("Game B · Racing")
+ check(State.equal(controller.state:find(bridge),controller.gameContexts.globalState:find(bridge)),
+  "reopen restores the sibling bridge and its inheritance")
+ local timers={}
+ local originalDelay=task.delay
+ task.delay=function(seconds,callback)
+  if seconds==.5 then table.insert(timers,callback) else originalDelay(seconds,callback) end
+ end
+ local function drain()
+  local batch=timers;timers={}
+  for _,callback in batch do callback() end
+ end
+ local edits={}
+ local gameRevision=1
+ local globalRevision=1
+ local loseGame,loseGlobal=false,false
+ local gameReceipt,globalReceipt
+ library.request=function(action,payload)
+  table.insert(edits,{action=action,payload=State.copy(payload)})
+  if action=="Save" then
+   if globalReceipt and globalReceipt.revision==payload.revision then
+    check(globalReceipt.requestId==payload.requestId,"Global retries the original write intent")
+    return {ok=true,revision=globalRevision,document=savedGlobal}
+   end
+   check(payload.revision==globalRevision,"Global writes are serialized at the acknowledged revision")
+   globalRevision+=1;savedGlobal=State.copy(payload.document)
+   if loseGlobal then loseGlobal=false;globalReceipt=State.copy(payload);error("Global acknowledgement lost",0) end
+   return {ok=true,revision=globalRevision,document=savedGlobal}
+  elseif action=="SaveAuthoring" then
+   if gameReceipt and gameReceipt.revision==payload.revision then
+    check(gameReceipt.requestId==payload.requestId,"the game retry retains its receipt")
+    return {ok=true,revision=gameRevision,document=savedGames}
+   end
+   check(payload.worldRevision==globalRevision and payload.revision==gameRevision,"games save against independently acknowledged revisions")
+   gameRevision+=1;savedGames=State.copy(payload.document)
+   if loseGame then loseGame=false;gameReceipt=State.copy(payload);error("Game acknowledgement lost",0) end
+   return {ok=true,revision=gameRevision,document=savedGames}
+  end
+  error("Unexpected autosave action: "..action)
+ end
+ controller.state:select(bridge)
+ controller:perform(function() controller:selected().name="Bridge edit one" end,"Renamed")
+ controller:perform(function() controller:selected().name="Bridge edit two" end,"Renamed")
+ check(#edits==0,"rapid authoring changes wait for the debounce")
+ drain()
+ check(#edits==1 and edits[1].action=="SaveAuthoring"
+  and edits[1].payload.document.games[2].overrides[1].properties[1].value=="Bridge edit two","one game write contains the last debounced edit")
+ controller:history(false)
+ drain()
+ check(savedGames.games[2].overrides[1].properties[1].value=="Bridge edit one","undo remains scoped after autosave")
+ controller:history(true)
+ drain()
+ check(savedGames.games[2].overrides[1].properties[1].value=="Bridge edit two","redo persists the latest scoped values")
+ controller:perform(function() controller:selected().name="Flush before switching" end,"Renamed")
+ local beforeSwitch=#edits
+ controller.gameContexts:requestSwitch(a)
+ check(controller.gameContexts.active==a and #edits==beforeSwitch+1
+  and savedGames.games[2].overrides[1].properties[1].value=="Flush before switching",
+  "switch waits for the prior game's pending changes")
+ drain()
+ controller.gameContexts:switch(nil)
+ controller.state:select(bridge)
+ controller:perform(function() controller:selected().name="New Global bridge name" end,"Renamed")
+ loseGlobal=true
+ drain()
+ check(view.saveStatus.Text:find("Save failed",1,true) and library.revisions[document.id]==1,"unconfirmed Global write does not advance client revision")
+ library:flush()
+ check(library.revisions[document.id]==2 and view.saveStatus.Text=="Saved — Revision 2","retry confirms a committed Global without a duplicate revision")
+ -- Make both scopes dirty in one queued snapshot, as can happen when reopening a
+ -- legacy draft or after a prior failed flush.
+ controller:perform(function() controller:selected().hp=225 end,"Global max HP")
+ controller.gameContexts:switch(a)
+ controller.state:select(bridge)
+ controller:perform(function() controller:selected().name="Game A pending" end,"Renamed")
+ loseGame=true
+ local beforeFailure=#edits
+ drain()
+ check(#edits==beforeFailure+2 and edits[beforeFailure+1].action=="Save"
+  and edits[#edits].action=="SaveAuthoring" and view.saveStatus.Text:find("Save failed",1,true),
+  "partial save confirms Global while retaining the unacknowledged game write")
+ local beforeRetry=#edits
+ library:flush()
+ check(#edits==beforeRetry+1 and edits[#edits].action=="SaveAuthoring"
+  and not library:hasUnsavedGames(),"retry sends only the unacknowledged game configuration")
+ local beforeExplicit=#edits
+ library:open(controller.gameContexts:global(),"save")
+ check(#edits==beforeExplicit and library.status.Text=="Saved — Revision 3","explicit Save acknowledges even an unchanged revision")
+ library.backdrop.Activated:Fire()
+ check(not library.frame.Visible and controller.state:find(bridge)~=nil,"outside click cancels the dismissible save dialog without editing the scene")
+ controller.state:select(bridge)
+ controller:perform(function() controller:selected().name="First in-flight edit" end,"Renamed")
+ local normal=library.request
+ local stopOnce=true
+ library.request=function(action,payload)
+  if action=="SaveAuthoring" and stopOnce then stopOnce=false;coroutine.yield() end
+  return normal(action,payload)
+ end
+ local worker=coroutine.create(function() library:flush() end)
+ check(coroutine.resume(worker) and library.writing,"test pauses the transport during an actual write")
+ controller:perform(function() controller:selected().name="Newest in-flight edit" end,"Renamed")
+ controller.gameContexts:requestSwitch(b)
+ check(controller.gameContexts.active==a,"context stays put while a write is in flight")
+ local completed,detail=coroutine.resume(worker)
+ check(completed and controller.gameContexts.active==b and not library.writing
+  and savedGames.games[1].overrides[1].properties[1].value=="Newest in-flight edit",
+  "queued switch drains the newest edit to the original game before switching: "..tostring(detail))
+ controller.state:select(bridge)
+ controller:setMode("Physics")
+ controller:refresh()
+ check(view.instanceNameLabel.Text=="Name" and view.fieldLabels.hp.Text=="Max HP","inspector uses plain Name and Max HP labels")
+ if not controller:selected().destructible then view.destructible.Activated:Fire() end
+ if not view.durabilityExpanded then view.durabilityToggle.Activated:Fire() end
+ check(not view.durabilityFields.initialHealth.field.Visible,"starting health is hidden by default")
+ view.startingHealthToggle.Activated:Fire()
+ view.durabilityFields.initialHealth.field.Text="40"
+ view.durabilityFields.initialHealth.field.FocusLost:Fire(false)
+ check(controller:selected().durability.initialHealth==40,"focus loss commits the optional starting health")
+ view.destructionBehavior.Activated:Fire()
+ view.behaviorChoices.DisableSupport.Activated:Fire()
+ check(controller:selected().durability.behavior=="DisableSupport" and not view.durabilityFields.replacement.field.Visible,
+  "descriptive behavior dropdown commits the choice and hides irrelevant settings")
+ view.damageSources.Activated:Fire()
+ check(view.damageSourceChoices.Projectile.Text:find("Weapon projectiles",1,true)~=nil,"damage source dropdown uses descriptive names")
+ local corrected=library.request
+ library.request=function(action,payload)
+  if action=="SaveAuthoring" then return {ok=false,message="Invalid game edit",writeAttempted=false} end
+  return corrected(action,payload)
+ end
+ drain()
+ check(not library.authoringPending[document.id] and library:hasUnsavedGames(),"definitive validation failure leaves edits pending without locking an invalid request")
+ library.request=corrected
+ library:flush()
+ check(not library:hasUnsavedGames(),"retry saves the editable draft after a rejected request")
+ local gameplay=controller.gameEditor
+ gameplay.schema=require("ArenaDefinitions").new():describe()[1]
+ local platform=controller.state.document.objects[1]
+ local platformId=platform.id
+ controller:perform(function() platform.destructible=false end,"Unprotected platform")
+ drain()
+ controller.state:select(platformId)
+ controller:refresh()
+ check(view.gameObjectRules.Visible and view.gameReadiness.Visible,"active game exposes contextual gameplay and setup controls")
+ view.gameObjectRules.Activated:Fire()
+ dialogButton("Add Asset condition").Activated:Fire()
+ check(controller.state:find(platformId).destructible and not controller.gameContexts.globalState:find(platformId).destructible,
+  "adding an asset objective enables destructibility in the game scope")
+ local goal=controller.gameContexts:current().definition.goals[2]
+ check(goal and controller.gameContexts:current().bindings[goal.objectives[1]][1]==platformId,"contextual creation binds the selected asset")
+ view.arenaDialog:hide()
+ controller:history(false)
+ check(not controller.state:find(platformId).destructible and #((controller.gameContexts:current().definition or {}).goals or {})==0,
+  "one undo restores both the asset and the rule")
+ controller:history(true)
+ check(controller.state:find(platformId).destructible and #controller.gameContexts:current().definition.goals==2,
+  "one redo reapplies the binding and the asset change")
+ drain()
+ check(savedGames.games[2].bindings[goal.objectives[1]][1]==platformId and #savedGames.games[2].overrides>0,
+  "autosave sends the rule binding and game-local asset properties together")
+ gameplay:open("Scoring & objectives")
+ dialogButton("Add objective").Activated:Fire()
+ dialogButton("Zone entry scoring").Activated:Fire()
+ local scoring=controller.gameContexts:current().definition.goals[3]
+ local missing=#gameplay.readiness.missing
+ check(missing>0 and #gameplay.readiness.invalid==0,"readiness reports an unbound scoring zone without a modal error")
+ view.arenaDialog:hide()
+ local zone
+ controller:perform(function()
+  zone=controller.state:addMarker("ScoringZone",Vector3.new(80,0,0))
+ end,"Created zone")
+ controller.state:select(zone)
+ controller:refresh()
+ view.gameObjectRules.Activated:Fire()
+ dialogButton("Use in an existing rule").Activated:Fire()
+ dialogButton("Zone entry scoring").Activated:Fire()
+ check(controller.gameContexts:current().bindings[scoring.objectives[1]][1]==zone and #gameplay.readiness.missing<missing,
+  "marker panel binds the existing scoring rule and updates readiness before saving")
+ view.arenaDialog:hide()
+ controller:history(false)
+ check(#gameplay.readiness.missing==missing,"undo restores the missing requirement immediately")
+ controller:history(true)
+ check(#gameplay.readiness.missing<missing,"redo clears the missing requirement immediately")
+ drain()
+
+ library.request=previous
+ task.delay=originalDelay
+
+end
 controller:destroy()
 check(cameraBindings.BattleWorksEditorCamera==nil,"destroy removes camera binding")
 do
@@ -1404,6 +1823,15 @@ end
  input.objects[1].solid=false
  local _,ghost=Adapter.validate(input,{},nil)
  check(not ghost[1].interaction.solid,"shape can be saved without tank collision")
+ local rectangle=Shapes.draft("Rectangle",{{-20,-10},{20,10}},rgb,.25)
+ input.objects[1].shape=rectangle
+ input.objects[1].stretch={1.5,8,.5}
+ local resizedWorld,resizedSpecs=Adapter.validate(input,{},nil)
+ check(resizedWorld.objects[1].stretch[1]==1.5 and resizedSpecs[1].stretch[2]*resizedSpecs[1].bounds[2]==2,
+  "world validation preserves rectangle stretch for runtime placement")
+ input.objects[1].shape=shape
+ check(not pcall(Adapter.validate,input,{},nil),"nonrectangular polygons cannot use rectangle resizing")
+
 end)()
 Instance.new=baseFactory;game.GetService=oldService
 print(string.format("In-game editor production catalog/scene/controller passed: %d assertions",count))

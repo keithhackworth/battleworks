@@ -3,7 +3,7 @@ local Catalog={}
 Catalog.__index=Catalog
 
 local function identity(kind,id)
- assert((kind=="world" or kind=="mode") and Data.id(id),"Invalid catalog identity")
+ assert((kind=="world" or kind=="mode" or kind=="game") and Data.id(id),"Invalid catalog identity")
 end
 
 local function checked(value)
@@ -91,8 +91,25 @@ function Catalog:saveDraft(kind,id,expected,value)
  end)
 end
 
+function Catalog:gameIdentity(owner,sourceIdentity,gameId,allocate)
+ assert(Data.id(sourceIdentity) and Data.id(gameId),"Invalid authored game identity")
+ local key="g:"..sourceIdentity
+ local entryKey=tostring(owner)..":"..gameId
+ local directory=read(self.store,key)
+ local existing=directory and directory.entries[entryKey]
+ if existing or not allocate then return existing end
+ local id="g_"..self.newVersion()
+ identity("game",id)
+ directory=update(self.store,key,function(current)
+  current=current or {schemaVersion=1,entries={}}
+  current.entries[entryKey]=current.entries[entryKey] or id
+  return current
+ end)
+ return directory.entries[entryKey]
+end
+
 function Catalog:list(kind)
- assert(kind=="world" or kind=="mode","Invalid catalog type")
+ assert(kind=="world" or kind=="mode" or kind=="game","Invalid catalog type")
  local index=read(self.store,"index:"..kind)
  local result={}
  for id,entry in (index and index.entries or {}) do

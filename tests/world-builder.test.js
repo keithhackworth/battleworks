@@ -241,6 +241,7 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
    {id:'spawn_alpha',kind:'TeamSpawnGroup',team:'alpha',capacity:3,position:[-30,0,0],heading:90,properties:{spacing:16,elevation:8}},
    {id:'west_entry',kind:'RaceCheckpoint',group:'main',position:[0,0,0],heading:90,properties:{width:16,sequence:1,checkpointGroup:'west'}},
    {id:'ravine',kind:'ScoringZone',position:[0,0,10],heading:30,properties:{width:30,depth:24,height:12,bottomOffset:-12}},
+   {id:'hold_pad',kind:'OccupancyZone',modeId:'fixture_mode',position:[0,0,35],heading:45,properties:{width:9,depth:12,height:6,bottomOffset:2}},
   ],
   objectives:[{id:'capture_crate',objectId:'objective_crate',team:'alpha',modeId:'fixture_mode',properties:{reset:true}}],
  };
@@ -248,6 +249,21 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
  const invalid=structuredClone(document);
  invalid.gameplay.objectives[0].objectId='missing';
  assert.throws(()=>validate(invalid,items),/missing objective asset/);
+});
+
+test('transparent blocks preserve their color and independent collision and damage settings through export',()=>{
+ const world=fresh('transparent_block');
+ world.objects=[object({transparent:true,solid:false,contactEffects:{damage:'Destroy',force:'None'}})];
+ const {document,manifest}=compileDocument(world,items);
+ assert.equal(document.objects[0].transparent,true);
+ assert.equal(manifest.objects[0].transparent,true);
+ const copy=migrate(manifest,items,'transparent_copy').objects[0];
+ assert.equal(copy.transparent,true);
+ assert.equal(copy.solid,false);
+ assert.equal(copy.destructible,false);
+ assert.equal(copy.contactEffects.damage,'Destroy');
+ world.objects[0].transparent='true';
+ assert.throws(()=>validate(world,items),/boolean/);
 });
 
 test('asset Contact Effects survive offline compilation and migration with independent switches',()=>{
@@ -263,4 +279,35 @@ test('asset Contact Effects survive offline compilation and migration with indep
  assert.equal(migrate(manifest,items,'contact_effects_copy').objects[0].solid,false);
  effects.unit='Percent';effects.amount=120;
  assert.throws(()=>validate(world,items),/percentage/);
+});
+
+test('Phase 7B example worlds compile and preserve per-section durability',async()=>{
+ for(const id of ['falling_bridges','ravine_top_bottom']){
+  const world=JSON.parse(await fs.readFile(path.join(__dirname,'../worlds/arena-examples',id+'.json'),'utf8'));
+  const {manifest}=compileDocument(world,items);
+  const sections=manifest.objects.filter(asset=>asset.durability?.objective);
+  assert.equal(sections.length,6);
+  assert.ok(sections.every(asset=>asset.regenerationDelay===25&&asset.durability.sources[0]==='Projectile'));
+  const a=world.objects.find(asset=>asset.id==='north_west');
+  const b=world.objects.find(asset=>asset.id==='north_center');
+  a.durability.linked=[b.id];b.durability.linked=[a.id];
+  assert.throws(()=>validate(world,items),/circular destruction link/);
+  delete b.durability.linked;
+  assert.doesNotThrow(()=>validate(world,items));
+ }
+});
+
+test('Phase 7C race courses preserve start, finish and recovery markers with their terrain',async()=>{
+ for(const id of ['tank_circuit_race','downhill_time_trial']){
+  const world=JSON.parse(await fs.readFile(path.join(__dirname,'../worlds/arena-examples',id+'.json'),'utf8'));
+  const {document,manifest}=compileDocument(world,items);
+  assert.deepEqual(document.gameplay.markers,world.gameplay.markers);
+  assert.deepEqual(manifest.builderSettings.terrain,world.settings.terrain);
+  assert.equal(document.gameplay.markers.filter(marker=>marker.kind==='RaceStart').length,2);
+  assert.equal(document.gameplay.markers.filter(marker=>marker.kind==='RaceFinish').length,1);
+  if(id==='downhill_time_trial'){
+   assert.ok(manifest.builderSettings.terrain.paint.includes(3));
+   assert.ok(document.gameplay.markers.some(marker=>marker.kind==='RaceRecovery'&&marker.properties.checkpointId==='gate_1'));
+  }
+ }
 });

@@ -4,6 +4,9 @@ local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local Rules=require(Shared.ArenaRules)
 local Objectives=require(Shared.ArenaObjectives)
+local Authoring=require(Shared.WorldAuthoring)
+local WorldGame=require(Shared.WorldGameConfig)
+local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Catalog=require(script.Parent.ArenaCatalog)
 local Compatibility=require(script.Parent.ArenaCompatibility)
 
@@ -13,7 +16,8 @@ Service.__index=Service
 function Service.new(options)
  return setmetatable({catalog=assert(options.catalog),registry=assert(options.registry),
   authorize=assert(options.authorize),loadWorld=assert(options.loadWorld),
-  authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
+  loadGameSource=options.loadGameSource,validateWorld=options.validateWorld,checkDeployment=options.checkDeployment,
+  authoredRotation=options.authoredRotation~=false,authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
 end
 
 -- A server-only factory. The caller supplies the developer permission policy
@@ -125,13 +129,13 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
   for modeId,bindings in metadata.objectiveBindings or {} do
    local definition=self.catalog:getVersion("mode",modeId) or self.catalog:getDraft("mode",modeId)
    if not definition then continue end
-   local scoring={}
+   local boundRequirements={}
    for _,requirement in definition.value.objectiveRequirements or {} do
-    if requirement.capability=="ScoringZone" and bindings[requirement.id] then table.insert(scoring,requirement) end
+    if bindings[requirement.id] then table.insert(boundRequirements,requirement) end
    end
-   if #scoring>0 then
+   if #boundRequirements>0 then
     local issues={}
-    Objectives.validate(scoring,bindings,Objectives.candidates(document,modeId),issues)
+    Objectives.validate(boundRequirements,bindings,Objectives.candidates(document,modeId),issues)
     assert(#issues==0,table.concat(issues,"; "))
    end
   end
@@ -174,6 +178,63 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
  return self.catalog:publish(kind,id,publicationRevision,draftRevision,actor,value,summary)
 end
 
+function Service:gamePublication(actor,request,publish)
+ Data.keys(request,{worldId=true,worldRevision=true,gameRevision=true,gameId=true,publicationRevision=true})
+ assert(Authoring.validWorldId(request.worldId) and Data.id(request.gameId),"Select a saved game")
+ for _,revision in {request.worldRevision or 0,request.gameRevision or 0} do
+  assert(Data.finite(revision) and revision%1==0 and revision>0,"Save Global and the game before publishing")
+ end
+ if publish then
+  local expected=request.publicationRevision
+  assert(Data.finite(expected) and expected%1==0 and expected>=0,"Refresh the publication before publishing")
+ end
+ local source={owner=actor,id=request.worldId,revision=request.worldRevision,gameRevision=request.gameRevision,gameId=request.gameId}
+ self:check(actor,"publishGame",{source=source})
+ local envelope,identity=self.loadGameSource(actor,source.id,source.revision,source.gameRevision)
+ source.identity=identity
+ local id=self.catalog:gameIdentity(actor,identity,request.gameId,false)
+ if not publish then return id and self.catalog:getPointer("game",id) end
+ local document,draft=Authoring.playable(envelope,request.gameId,function(world) return world end)
+ assert(draft,"Game configuration unavailable")
+ local specs
+ document,specs=self.validateWorld(document)
+ local mode=self.registry:normalize(WorldGame.prepare(draft),true)
+ local implementation=self.registry:get(mode.implementation,mode.implementationVersion)
+ local formats=Formats.ids(mode.formats)
+ local metadata=Metadata.normalize({schemaVersion=1,enabled=true,usages={"Arena"},formats=formats,
+  capabilities={},markers={},modeRules={},objectiveBindings={[mode.id]=draft.bindings or {}}},document)
+ local bodies=specs and MarkerValidation.collisionBoxes(document,specs)
+ local world={document=document,metadata=metadata,bodies=bodies}
+ local restrictions={}
+ for _,formatId in formats do
+  local result=Compatibility.evaluate(self.registry,mode,document.id,world,formatId)
+  assert(result.eligible and result.playable,Formats.label(formatId)..": "..table.concat(result.issues,"; "))
+  local shape=Formats.find(mode,formatId,implementation)
+  if self.checkDeployment then
+   local ok,problem=self.checkDeployment(world,mode.id,shape.teams,nil,shape.maxPlayers,result.rules)
+   assert(ok,problem)
+  end
+  restrictions[formatId]={equipment=result.rules.equipment,weapons=result.rules.weapons,weaponDamage=result.rules.weaponDamage}
+ end
+ document.name=publicText(self,actor,document.name,120)
+ mode.name=publicText(self,actor,mode.name,100)
+ mode.description=publicText(self,actor,mode.description,1000)
+ mode.instructions=publicText(self,actor,mode.instructions,5000)
+ for _,goal in mode.goals or {} do
+  goal.name=publicText(self,actor,goal.name,100)
+  goal.description=publicText(self,actor,goal.description,1000)
+ end
+ for _,requirement in mode.objectiveRequirements or {} do requirement.name=publicText(self,actor,requirement.name,100) end
+ local teamNames=Data.copy(draft.teamNames)
+ for team,name in teamNames or {} do teamNames[team]=publicText(self,actor,name,40) end
+ local category=publicText(self,actor,draft.category,64)
+ id=id or self.catalog:gameIdentity(actor,identity,request.gameId,true)
+ return self.catalog:publish("game",id,request.publicationRevision,source.gameRevision,actor,
+  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames},
+  {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail,
+   restrictions=restrictions,worldRevision=source.revision,gameRevision=source.gameRevision})
+end
+
 function Service:setActive(actor,kind,id,expected,active)
  local snapshot=assert(self.catalog:getVersion(kind,id),"Arena publication not found")
  self:check(actor,if kind=="world" then "publishWorld" else "publishMode",snapshot.value)
@@ -195,7 +256,7 @@ end
 -- Supports drafts for the authoring UI. Public rotation uses published versions only.
 function Service:evaluate(mode,worldId,world,format,options)
  local normalized={document=world.document,metadata=Metadata.normalize(world.metadata,world.document),bodies=world.bodies}
- return Compatibility.evaluate(self.registry,self.registry:normalize(mode),worldId,normalized,format,options)
+ return Compatibility.evaluate(self.registry,self.registry:normalize(mode,options and options.authored),worldId,normalized,format,options)
 end
 
 local function userId(value)

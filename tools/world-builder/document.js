@@ -40,14 +40,17 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   TeamSpawn:{team:true,group:false,properties:{elevation:[-2000,2000,false,true]}},
   TeamSpawnGroup:{team:true,group:false,capacity:true,properties:{spacing:[1,100],elevation:[-2000,2000,false,true]}},
   IndividualSpawn:{group:false,properties:{elevation:[-2000,2000,false,true]}},
-  RaceStart:{group:true,properties:{width:[1,200]}},
-  RaceCheckpoint:{group:true,properties:{checkpointGroup:null,width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
-  RaceFinish:{group:true,properties:{width:[1,200]}},
+  RaceStart:{group:true,team:false,properties:{width:[1,200],elevation:[-2000,2000,false,true]}},
+  RaceCheckpoint:{group:true,properties:{checkpointGroup:null,elevation:[-2000,2000,false,true],width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
+  RaceFinish:{group:true,properties:{width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],elevation:[-2000,2000,false,true]}},
+  RaceRecovery:{properties:{checkpointId:null,elevation:[-2000,2000,false,true]}},
   GroundLabel:{properties:{text:"text",labelWidth:[1,200],labelDepth:[1,200]}},
   ConfigurationZone:{properties:{zoneWidth:[4,200],zoneDepth:[4,200]}},
   ScoringZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
+  OccupancyZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
   ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
  };
+ for(const definition of Object.values(markerTypes))definition.properties.elevation=[-2000,2000,false,true];
  const unique=(entry,at)=>{
   arenaId(entry.id,at+'.id');
   if(ids.has(entry.id))fail(at,'duplicate gameplay ID');
@@ -160,7 +163,7 @@ function validate(input,items){
  if(!Array.isArray(input.objects)||input.objects.length>MaxObjects)fail('objects',`expected array of up to ${MaxObjects} objects`);
  const catalog=new Map(items.map(i=>[i.id,i])),ids=new Set();
  const objects=input.objects.map((o,index)=>{
-  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','name','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','regenerationDelay','traction','contactEffects','sound','attachment'],at);
+  const at=`objects[${index}] (${o?.id||'?'})`;keys(o,['id','name','type','asset','position','rotation','scale','stretch','solid','destructible','hp','bounds','motion','spin','regenerates','durability','regenerationDelay','traction','transparent','contactEffects','sound','attachment'],at);
   id(o.id,`${at}.id`);if(ids.has(o.id))fail(at,'duplicate object ID');ids.add(o.id);
   let type=catalog.get(o.type);
   if(o.asset!==undefined){
@@ -180,6 +183,10 @@ function validate(input,items){
   if(type.zone&&(o.position[1]!==0||o.rotation[0]%360!==0||o.rotation[2]%360!==0))fail(at,'water/mud regions must stay level at ground height');
   if(Math.abs(o.position[0])>width/2||Math.abs(o.position[2])>depth/2)fail(at,'object center outside world bounds');
   if(own(o,"regenerates"))bool(o.regenerates,at+".regenerates");
+  if(own(o,'transparent')){
+   bool(o.transparent,at+'.transparent');
+   if(type.model!=='Builtin/BW_block')fail(at+'.transparent','Transparent color requires a Block / obstacle');
+  }
   if(own(o,'contactEffects')){
    if(type.zone||['Builtin/BW_sound_block','Builtin/BW_paint_audio'].includes(type.model))fail(at+'.contactEffects','asset cannot author Contact Effects');
    try { ContactEffects.validate(o.contactEffects); } catch(error) { fail(at+'.contactEffects',error.message); }
@@ -189,6 +196,22 @@ function validate(input,items){
    number(o.traction,0,100,at+'.traction');
   }
   if(own(o,"regenerationDelay"))number(o.regenerationDelay,0,3600,at+".regenerationDelay");
+  if(o.destructible&&own(o,'durability')){
+   const d=o.durability;
+   keys(d,['initialHealth','resistance','sources','behavior','replacement','linked','visibility','visibilityRange','bunnyHealth','objective','restoreHealth'],at+'.durability');
+   for(const key of ['initialHealth','restoreHealth'])if(own(d,key))number(d[key],Number.MIN_VALUE,o.hp,at+'.durability.'+key);
+   if(own(d,'resistance'))number(d.resistance,0,100,at+'.durability.resistance');
+   if(own(d,'visibilityRange'))number(d.visibilityRange,1,1000,at+'.durability.visibilityRange');
+   for(const key of ['bunnyHealth','objective'])if(own(d,key))bool(d[key],at+'.durability.'+key);
+   if(own(d,'behavior')&&!['Remove','DisableSupport','Replace','ReleaseSections'].includes(d.behavior))fail(at,'invalid destruction behavior');
+   if(own(d,'visibility')&&!['Hidden','All','TeamA','TeamB','Nearby','Detected'].includes(d.visibility))fail(at,'invalid health visibility');
+   if((d.behavior==='Replace')!==own(d,'replacement')||(d.replacement&&!items.some(item=>item.model===d.replacement&&!item.zone&&!item.soundBlock)))fail(at,'invalid destroyed-state model');
+   for(const [key,limit] of [['sources',4],['linked',32]])if(own(d,key)){
+    if(!Array.isArray(d[key])||d[key].length>limit||new Set(d[key]).size!==d[key].length)fail(at,'invalid '+key+' list');
+    for(const value of d[key])id(value,at+'.durability.'+key);
+   }
+   if(d.sources?.some(source=>!['Projectile','Collision','Environment','Explosion'].includes(source)))fail(at,'invalid damage source');
+  }
   if(own(o,"name"))instanceName(o.name,at);
   bool(o.solid,`${at}.solid`);bool(o.destructible,`${at}.destructible`);number(o.hp,1,100000,`${at}.hp`);
   if((o.solid||o.destructible)&&!type.collider)fail(at,'asset has no collider; configure its registry entry before enabling gameplay collision');
@@ -261,17 +284,32 @@ function validate(input,items){
  const numbered=input.spawns.length===0||input.spawns[0].slot!==undefined;
  if(!numbered&&input.spawns.length!==2)fail('spawns','legacy worlds require two tank spawns');
  const seen=new Set();const spawns=input.spawns.map((p,index)=>{
-  const at=`spawns[${index}]`;keys(p,['id','tank','slot','position','heading'],at);id(p.id,at+'.id');if(ids.has(p.id))fail(at,'duplicate object/spawn ID');ids.add(p.id);
+  const at=`spawns[${index}]`;keys(p,['id','tank','slot','position','heading','elevation'],at);id(p.id,at+'.id');if(ids.has(p.id))fail(at,'duplicate object/spawn ID');ids.add(p.id);
   const key=numbered?p.slot:p.tank;
   if((numbered?(!Number.isInteger(key)||key<1||key>5):!['Boomer','Rattler'].includes(key))||seen.has(key))fail(at,'duplicate or invalid starting position');seen.add(key);
   vector(p.position,3,-2000,2000,at+'.position');number(p.heading,-360000,360000,at+'.heading');
+  if(own(p,"elevation"))number(p.elevation,-2000,2000,at+".elevation");
   const margin=numbered?20:7;
   if(p.position[1]!==0||Math.abs(p.position[0])>width/2-margin||Math.abs(p.position[2])>depth/2-margin)fail(at,'starting area must fit on clear ground inside boundary');
-  for(const o of objects)if(o.solid&&o.contactEffects?.force!=='None'){const type=catalog.get(o.type),f=type.collider;const box=Geometry.box(o,[f.widthFraction,f.heightFraction,f.depthFraction]);if((f.fit==='faces'?Geometry.faces(box,f.faces,f.bases,f.walls):Geometry.cells(box,f.boxes)).some(cell=>Geometry.spawnHits(p.position,cell,numbered?20:6)))fail(at,`spawn intersects solid '${o.id}'`);}
+  for(const o of objects)if(o.solid&&o.contactEffects?.force!=='None'){const type=catalog.get(o.type),f=type.collider;const box=Geometry.box(o,[f.widthFraction,f.heightFraction,f.depthFraction]);if((f.fit==='faces'?Geometry.faces(box,f.faces,f.bases,f.walls):Geometry.cells(box,f.boxes)).some(cell=>Geometry.spawnHits([p.position[0],p.elevation??p.position[1],p.position[2]],cell,numbered?20:6)))fail(at,`spawn intersects solid '${o.id}'`);}
   return {...structuredClone(p),heading:((p.heading%360)+360)%360};
  });
  for(let i=0;i<spawns.length;i++)for(let j=0;j<i;j++)if(Math.hypot(spawns[i].position[0]-spawns[j].position[0],spawns[i].position[2]-spawns[j].position[2])<(numbered?40:14))fail('spawns','starting areas overlap');
  validateGameplay(input.gameplay,ids,objects,width,depth);
+ const destructibles=new Map(objects.filter(object=>object.destructible).map(object=>[object.id,object]));
+ const visiting=new Set(),visited=new Set();
+ function visit(object){
+  if(visiting.has(object.id))fail(object.id,'circular destruction link');
+  if(visited.has(object.id))return;
+  visiting.add(object.id);
+  for(const link of object.durability?.linked||[]){
+   const target=destructibles.get(link);
+   if(!target)fail(object.id,'missing or indestructible linked section '+link);
+   visit(target);
+  }
+  visiting.delete(object.id);visited.add(object.id);
+ }
+ for(const object of destructibles.values())visit(object);
  return {...structuredClone(input),objects:objects.sort((a,b)=>a.id.localeCompare(b.id)),spawns:spawns.sort((a,b)=>numbered?a.slot-b.slot:a.tank.localeCompare(b.tank))};
 }
 function compileDocument(input,items){
@@ -280,7 +318,7 @@ function compileDocument(input,items){
  document.objects.forEach(o=>{const i=byId.get(o.type);const ref='asset_'+createHash('sha256').update(i.model).digest('hex').slice(0,16);definitions[ref]={type:'model',asset:i.model};instances.push({id:o.id,ref,position:o.position,rotation:o.rotation,scale:o.stretch?o.stretch.map(n=>n*o.scale):o.scale,influences:{physical:{movable:false,destructible:o.destructible,hp:o.hp},movement:{collision:o.solid?'solid':'none',traversable:!o.solid}}});});
  const manifest=compileWorld({version:1,id:document.id,name:document.name,seed:0,definitions,instances},{},{assetBindings:bindingsFor(items)});
  const authored=new Map(document.objects.map(o=>[o.id,o]));
- for(const object of manifest.objects)for(const key of ["motion","spin","regenerates","regenerationDelay","traction","contactEffects","sound","attachment"]){
+ for(const object of manifest.objects)for(const key of ["motion","spin","regenerates","durability","regenerationDelay","traction","transparent","contactEffects","sound","attachment"]){
   const source=authored.get(object.id);
   if(source&&own(source,key))object[key]=source[key];
  }
@@ -299,7 +337,7 @@ function migrate(manifest,items,newId){
  if(!placements)fail('migration','legacy world contains unmapped assets, unsupported influences or nonuniform transforms');
  const used=new Set();doc.objects=placements.map((p,index)=>{
   const item=items.find(i=>i.model===p.model);let name=p.id.replace(/[^a-zA-Z0-9_-]/g,'_');if(!/^[a-zA-Z]/.test(name))name='object_'+name;name=name.slice(0,55);if(used.has(name))name+='_'+index;used.add(name);
-  return {id:name,type:item.id,asset:item.model,position:p.position,rotation:p.rotation,scale:p.scale,...(p.motion?{motion:p.motion}:{}),...(p.spin?{spin:p.spin}:{}),...(own(p,"traction")?{traction:p.traction}:{}),...(p.sound?{sound:p.sound}:{}),...(p.contactEffects?{contactEffects:p.contactEffects}:{}),...(p.attachment?{attachment:p.attachment}:{}),...(p.stretch?{stretch:p.stretch}:{}),solid:p.interaction?.solid||false,destructible:p.interaction?.destructible||false,hp:p.interaction?.hp??100,...(p.interaction?.regenerates!==undefined?{regenerates:p.interaction.regenerates}:{}),...(p.interaction?.regenerationDelay!==undefined?{regenerationDelay:p.interaction.regenerationDelay}:{}),...(item.size?{bounds:item.size}:{})};
+  return {id:name,type:item.id,asset:item.model,position:p.position,rotation:p.rotation,scale:p.scale,...(p.motion?{motion:p.motion}:{}),...(p.spin?{spin:p.spin}:{}),...(own(p,"traction")?{traction:p.traction}:{}),...(p.sound?{sound:p.sound}:{}),...(own(p,"transparent")?{transparent:p.transparent}:{}),...(p.contactEffects?{contactEffects:p.contactEffects}:{}),...(p.durability?{durability:p.durability}:{}),...(p.attachment?{attachment:p.attachment}:{}),...(p.stretch?{stretch:p.stretch}:{}),solid:p.interaction?.solid||false,destructible:p.interaction?.destructible||false,hp:p.interaction?.hp??100,...(p.interaction?.regenerates!==undefined?{regenerates:p.interaction.regenerates}:{}),...(p.interaction?.regenerationDelay!==undefined?{regenerationDelay:p.interaction.regenerationDelay}:{}),...(item.size?{bounds:item.size}:{})};
  });
  // Bounds for imported assets are measured when the plugin resolves templates.
  return doc;

@@ -1,0 +1,151 @@
+local Data=require("ArenaData")
+local Definitions=require("ArenaDefinitions")
+local Examples=require("ArenaExamples")
+local Compatibility=require("ArenaCompatibility")
+local Document=require("WorldEditorDocument")
+local Setup=require("ArenaMatchSetup")
+local Match=require("ArenaMatch")
+local Sessions=require("ArenaTestSessions")
+local Checkpoints=require("ArenaCheckpoints")
+local Read=require("BWSelfState")
+local Value=require("BWValue")
+local registry=Definitions.new()
+local runtime=registry:runtime("team_deathmatch",1)
+local function fixture(index,options,team)
+ local catalog=Document.catalog({{id="builtin.block",model="Builtin/BW_block",stretchable=true,
+  collider={widthFraction=1,heightFraction=1,depthFraction=1}}})
+ local worldDocument=Document.export(Data.copy(examples[index]),catalog)
+ local mode=Data.copy(Examples.modes[index+2])
+ for key,value in options or {} do mode.rules[key]=value end
+ if team then
+  mode.formats={"one_vs_one"}
+  worldDocument.gameplay.markers[1].team="alpha"
+  worldDocument.gameplay.markers[2].team="bravo"
+ end
+ mode=registry:normalize(mode)
+ local world=Setup.world({}, {validateWorld=function()return worldDocument end},1,{document=worldDocument})
+ local checked=Compatibility.evaluate(registry,mode,worldDocument.id,world,if team then "one_vs_one" else "individual_1_2",{editorTest=true})
+ assert(checked.eligible,table.concat(checked.issues,"; "))
+ local respawns={}
+ local match=Match.new({id=mode.id,classification="EditorTest",mode=mode,rules=checked.rules,objectives=checked.objectives,
+  world={version="pinned",document=worldDocument},teams=if team then {alpha=1,bravo=1} else {},
+  minPlayers=1,maxPlayers=2,participants={
+   {id="first",kind="Player",userId=1,team=if team then "alpha" else nil,tank={}},
+   {id="second",kind="Player",userId=2,team=if team then "bravo" else nil,tank={}},
+  }},runtime,{cleanup=function() end,raceRespawn=function(_,id,checkpoint)
+   table.insert(respawns,{id=id,checkpoint=checkpoint})
+   return true
+  end})
+ assert(match:start())
+ local serial=0
+ local function event(kind,id,details)
+  serial+=1
+  details.contact=serial
+  local envelope={matchId=match.config.id,run=match.run,round=match.round,kind=kind,participant=id,details=details}
+  match:emit(envelope)
+  return envelope
+ end
+ local function gate(id,name)
+  return event("CheckpointCrossed",id,{checkpoints={name}})
+ end
+ local function lap(id)
+  for _,name in match.race.route do gate(id,name) end
+ end
+ local sessions=Sessions.new({})
+ sessions.matches[match.config.id]=match
+ return match,gate,lap,sessions,event,respawns,worldDocument
+end
+
+do
+ local match,gate,lap,sessions,_,_,original=fixture(1,{raceOnEarly="Penalty"})
+ local tank={arenaMatchId=match.config.id,arenaParticipant="first"}
+ assert(match.state=="Countdown" and not sessions:raceInput(tank,{throttle=1}))
+ assert(not sessions:raceInput(tank,{throttle=1}))
+ assert(not sessions:raceInfo(tank).authorized)
+ assert(match:step(3) and sessions:raceInfo(tank).authorized)
+ gate("first","finish_line");gate("first","gate_2")
+ assert(match.race.byId.first.progress==0)
+ match:step(8);lap("first")
+ assert(#match.race.byId.first.laps==1)
+ gate("first","finish_line");assert(#match.race.byId.first.laps==1)
+ match:step(7);lap("first")
+ assert(match.state=="Active" and match.race.byId.first.best==20)
+ match:step(20)
+ assert(match.results.winnerParticipant=="first" and match.results.race.rows[2].status=="DNF" and match.race==nil)
+ local a=match.results.race.rows[1].attempts[1]
+ assert(a.raw==15 and a.penalty==5 and a.adjusted==20 and #a.laps==2 and #a.splits==10)
+ original.gameplay.markers[3].position[1]=500
+ assert(match.config.world.document.gameplay.markers[3].position[1]~=500)
+ assert(match:restart() and match:step(3) and match.race.byId.first.progress==0)
+end
+
+for _,outcome in {"Best","Combined"} do
+ local match,gate,lap,sessions,event,respawns=fixture(2,{raceAttempts=2,raceOutcome=outcome,raceDuration=60,
+  raceAttemptDuration=14,raceOnFailure="Recover"})
+ match:step(3)
+ assert(sessions:raceInfo({arenaMatchId=match.config.id,arenaParticipant="first"}).authorized)
+ assert(not sessions:raceInfo({arenaMatchId=match.config.id,arenaParticipant="second"}).authorized)
+ match:step(3)
+ assert(match.race.byId.first.started==0 and match.race.byId.second.started==3)
+ match:connectionChanged("second",false)
+ assert(not match.race:authorized("second"))
+ match:connectionChanged("second",true)
+ assert(match.race:authorized("second") and match.race.byId.second.started==3)
+ gate("first","gate_1")
+ event("ZoneEntered","first",{goal="race_failure"})
+ match:step(.5)
+ assert(respawns[1].checkpoint=="gate_1" and match.race.byId.first.progress==1)
+ for _,name in {"gate_2","gate_3","finish_line"} do gate("first",name) end
+ match:step(1);lap("second")
+ assert(match.state=="Active")
+ match:step(.5);match:step(3);match:step(2)
+ lap("first");match:step(1);lap("second")
+ assert(match.state=="Results" and match.results.winnerParticipant=="second")
+ local first,second=match.results.race.rows[1],match.results.race.rows[2]
+ assert(#first.attempts==2 and #second.attempts==2 and first.adjusted<second.adjusted)
+end
+
+do
+ local match,_,lap=fixture(1,{raceLaps=1,raceOutcome="FirstTeam",raceFinishPolicy="Immediate"},true)
+ match:step(3);match:step(5)
+ local events={}
+ for index,gate in match.race.route do
+  for _,id in {"first","second"} do table.insert(events,{matchId=match.config.id,run=1,round=1,kind="CheckpointCrossed",participant=id,
+   details={checkpoints={gate},contact=index}}) end
+ end
+ match:emitBatch(events)
+ assert(match.results.draw and match.results.race.rows[1].place==1 and match.results.race.rows[2].place==1)
+end
+
+do
+ local match,_,_,sessions,event=fixture(2,{raceCourseInfo="None",raceOnOutside="Disqualify"})
+ match:step(3)
+ local tank={arenaMatchId=match.config.id,arenaParticipant="first",arenaLife=1,state={health=100}}
+ local volume=Checkpoints.compile(match.config)[1]
+ local offset=Vector3.new(0,.5,0)
+ sessions:checkpoints(tank,volume.center-offset-Vector3.new(0,0,30),volume.center-offset+Vector3.new(0,0,30))
+ sessions:flushEvents()
+ assert(match.race.byId.first.progress==0,"reverse crossing is rejected")
+ tank.arenaCheckpointPosition=nil
+ sessions:checkpoints(tank,volume.center-offset+Vector3.new(0,0,30),volume.center-offset-Vector3.new(0,0,30))
+ sessions:flushEvents()
+ assert(match.race.byId.first.progress==1,"a swept forward pass counts at speed")
+ local info=sessions:raceInfo(tank)
+ assert(info.authorized and not info.route and not info.next_checkpoint)
+ tank.state.position=Vector3.zero
+ tank.raceInfo=info
+ local api=Read.read("get_race_state",tank.state,nil,0,{getOwnTank=function()return tank end})
+ assert(api.authorized and api.next_checkpoint==Value.Null and api.route==Value.Null)
+ event("CheckpointProgressReset","first",{reason="Outside"})
+ assert(match.race.byId.first.status=="Disqualified")
+end
+
+do
+ local match,_,lap=fixture(2,{raceAttempts=2,raceDuration=20,raceAttemptDuration=20})
+ match:step(3);match:step(6);lap("first")
+ assert(match.race.byId.first.status=="Between attempts")
+ local outcome=match.race:outcome(20,match.contextValue)
+ assert(outcome and #outcome.result.race.rows[1].attempts==1)
+end
+
+print("Phase 7C authored circuit and downhill race scenarios passed")

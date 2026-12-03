@@ -21,8 +21,8 @@ function Coordinator:launch(config,keys,lobbyId)
  local coordinator=self
  local matchId,modeName=config.id,config.mode.name
  local proxy={config={id=matchId},state="Waiting",travelRecord=record}
- function proxy:view()
-  return self.result or {id=matchId,state=self.state,modeName=modeName,scores={}}
+ function proxy:view(actor)
+  return Match.forViewer(self.result,actor) or {id=matchId,state=self.state,modeName=modeName,scores={}}
  end
  function proxy:cancel(message)
   coordinator.transport:cancel(record.id,record.token,message)
@@ -66,7 +66,7 @@ function Coordinator:arrive(player)
  player:SetAttribute("ArenaTravelStatus",nil)
  if self.match and not self.match.terminal then
   self.options.host:reconnect(user)
-  self.match:hook("participantConnectionChanged",record.users[tostring(user)].participant,true)
+  self.match:connectionChanged(record.users[tostring(user)].participant,true)
  end
  return true
 end
@@ -81,7 +81,7 @@ function Coordinator:depart(actor)
  end
  self.options.host:detach(actor)
  if self.match and self.match.state=="Active" then
-  local ok,reason=pcall(self.match.hook,self.match,"participantConnectionChanged",record.users[tostring(actor)].participant,false)
+  local ok,reason=pcall(self.match.connectionChanged,self.match,record.users[tostring(actor)].participant,false)
   if not ok then warn("BattleWorks Arena disconnect hook: "..tostring(reason)) end
  end
  local ok,updated=pcall(self.transport.disconnect,self.transport,record.id,actor,self.options.job)
@@ -123,7 +123,7 @@ function Coordinator:state(actor,verb)
  if verb~="State" then return nil end
  local match=self.match
  return {crossServer=true,tanks={},players={},invited={},lobby={host=record.host or 0,members={},rules={},bots={},invites={},
-  remoteMatch=true,publicMatch=record.origin.public==true,format=record.origin.format,match=match and match:view() or self.result or {id=record.id,state="Waiting",scores={}}}}
+  remoteMatch=true,publicMatch=record.origin.public==true,format=record.origin.format,match=match and match:view(actor) or Match.forViewer(self.result,actor) or {id=record.id,state="Waiting",scores={}}}}
 end
 
 function Coordinator:complete(result,reason)
@@ -159,6 +159,29 @@ function Coordinator:tick()
  end)
 end
 
+-- Full split histories remain on the match server. The short-lived transport
+-- record carries standings, lap times, and the attempt summaries.
+local function relayResult(view)
+ if not view or not view.results or not view.results.race then return view end
+ local packet=table.clone(view)
+ packet.race=nil
+ packet.results=table.clone(view.results)
+ local race=table.clone(view.results.race)
+ packet.results.race=race
+ race.rows={}
+ for _,row in view.results.race.rows do
+  local copy=table.clone(row)
+  copy.attempts={}
+  for _,attempt in row.attempts or {} do
+   local summary=table.clone(attempt)
+   summary.splits=nil
+   table.insert(copy.attempts,summary)
+  end
+  table.insert(race.rows,copy)
+ end
+ return packet
+end
+
 function Coordinator:poll()
  if self.result then return end
  local seed=self.record
@@ -170,13 +193,13 @@ function Coordinator:poll()
  self.record=record
  if record.phase=="Cancelling" then
   if self.match and not self.match.terminal then self.match:cancel(record.reason or "Match cancelled") end
-  local closed=self.transport:close(record.id,record.token,record.reason,self.match and self.match:view())
+  local closed=self.transport:close(record.id,record.token,record.reason,self.match and relayResult(self.match:view()))
   if closed then self:complete(closed.result,closed.reason) end
   return
  end
  if self.match and self.match.terminal then
   local view=self.match:view()
-  local closed=self.transport:close(record.id,record.token,view.results and view.results.reason,view)
+  local closed=self.transport:close(record.id,record.token,view.results and view.results.reason,relayResult(view))
   if closed then self:complete(view,closed.reason) end
   return
  end
@@ -194,7 +217,7 @@ function Coordinator:poll()
   record=deploying
   self.record=record
   local configuration=self.transport.options.snapshots:get(record.id)
-  local mode=self.registry:normalize(configuration.mode)
+  local mode=self.registry:normalize(configuration.mode,configuration.publicationId~=nil)
   local runtime=assert(self.registry:runtime(mode.implementation,mode.implementationVersion),"Pinned runtime unavailable")
   assert(configuration.id==record.id,"Invalid pinned match")
   self.record.host=configuration.hostUserId
@@ -214,7 +237,7 @@ function Coordinator:poll()
     self.expired[user]=true
     local match=self.match
     if match then
-     local keep=match:hook("participantDisconnected",slot.participant)
+     local keep=match:participantDisconnected(slot.participant)
         if keep~=true then match:cancel("Participant did not reconnect") end
     end
    end

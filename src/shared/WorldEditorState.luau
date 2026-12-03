@@ -20,12 +20,17 @@ end
 State.equal=equal
 function State:dirty() return not equal(self.document,self.saved) end
 function State:markSaved(document) self.document=copy(document or self.document); self.saved=copy(self.document) end
-function State:snapshot() return {document=copy(self.document),selection=copy(self.selection),pins=copy(self.pins)} end
+function State:snapshot()
+ return {document=copy(self.document),selection=copy(self.selection),pins=copy(self.pins),
+  scoped=self.historyCodec and self.historyCodec.encode(self.document)}
+end
 function State:restore(snapshot) self.document=copy(snapshot.document); self.selection=copy(snapshot.selection);self.pins=copy(snapshot.pins or {}) end
 function State:record(before)
- if equal(before.document,self.document) then return false end
- table.insert(self.past,{document=copy(before.document),pins=copy(before.pins or {})}); if #self.past>self.limit then table.remove(self.past,1) end
- table.clear(self.future); return true
+ local current=self.historyCodec and self.historyCodec.encode(self.document)
+ if if current then equal(before.scoped,current) else equal(before.document,self.document) then return false end
+ table.insert(self.past,{document=if self.historyCodec then nil else copy(before.document),scoped=copy(before.scoped),pins=copy(before.pins or {})}); if #self.past>self.limit then table.remove(self.past,1) end
+ self.historyVersion=(self.historyVersion or 0)+1
+ table.clear(self.future); if self.onChange then self.onChange() end; return true
 end
 function State:change(fn)
  local before=self:snapshot(); local ok,err=pcall(fn)
@@ -33,7 +38,8 @@ function State:change(fn)
  self:record(before)
 end
 function State:restoreHistory(snapshot)
- self.document=copy(snapshot.document);self.pins=copy(snapshot.pins or {})
+ self.document=if self.historyCodec then self.historyCodec.decode(snapshot.scoped) else copy(snapshot.document)
+ self.pins=copy(snapshot.pins or {})
  local savedSequence=self.saved.gameplay and self.saved.gameplay.nextInstance
  local sequence=self.document.gameplay and self.document.gameplay.nextInstance
  if savedSequence and savedSequence>(sequence or 0) then
@@ -43,14 +49,17 @@ function State:restoreHistory(snapshot)
  -- Keep the user's present selection; history never selects an old object.
  for id in self.selection do if not self:find(id) then self.selection[id]=nil end end
 end
-local function historySnapshot(state)return {document=copy(state.document),pins=copy(state.pins)}end
+local function historySnapshot(state)
+ return {document=if state.historyCodec then nil else copy(state.document),pins=copy(state.pins),
+  scoped=state.historyCodec and state.historyCodec.encode(state.document)}
+end
 function State:undo()
  local snapshot=table.remove(self.past); if not snapshot then return false end
- table.insert(self.future,historySnapshot(self)); self:restoreHistory(snapshot); return true
+ table.insert(self.future,historySnapshot(self)); self:restoreHistory(snapshot);self.historyVersion=(self.historyVersion or 0)+1; if self.onChange then self.onChange() end; return true
 end
 function State:redo()
  local snapshot=table.remove(self.future); if not snapshot then return false end
- table.insert(self.past,historySnapshot(self)); self:restoreHistory(snapshot); return true
+ table.insert(self.past,historySnapshot(self)); self:restoreHistory(snapshot);self.historyVersion=(self.historyVersion or 0)+1; if self.onChange then self.onChange() end; return true
 end
 function State:find(id)
  for _,entry in self.document.objects do if entry.id==id then return entry,false end end
@@ -63,6 +72,7 @@ function State:select(id,extend)
 end
 function State:snapValue(value) return if self.snap then math.round(value/self.grid)*self.grid else value end
 function State:nextId()
+ if self.allocateId then return self.allocateId() end
  local n=math.max(self.nextInstance or 1,self.document.gameplay and self.document.gameplay.nextInstance or 1)
  for _,entry in self.document.objects do
   local number=tonumber(entry.id:match("^object_(%d+)$"))
@@ -95,31 +105,34 @@ function State:add(item,position,bounds,scale,deferHistory)
  if deferHistory then insert() else self:change(insert) end
  return id
 end
-function State:addStart(position)
+function State:addStart(position,elevation)
  local used={};for _,p in self.document.spawns do used[p.slot]=true end
  local slot=1;while used[slot] do slot+=1 end
  assert(slot<=5,"All five starting positions are placed; move or delete an existing area")
- local id="start_"..slot;local suffix=1
+ local id=if self.allocateId then self.allocateId() else "start_"..slot;local suffix=1
  while self:find(id) do suffix+=1;id="start_"..slot.."_"..suffix end
  self:change(function()
-  table.insert(self.document.spawns,{id=id,slot=slot,position={self:snapValue(position.X),0,self:snapValue(position.Z)},heading=0})
+  table.insert(self.document.spawns,{id=id,slot=slot,position={self:snapValue(position.X),0,self:snapValue(position.Z)},heading=0,elevation=elevation})
   self.selection={[id]=true}
  end)
  return id
 end
-function State:addMarker(kind,position)
+function State:addMarker(kind,position,elevation)
  local id=self:nextId()
  self:change(function()
   self:sealInstanceSequence()
   local gameplay=self.document.gameplay
   gameplay.markers=gameplay.markers or {}
-  table.insert(gameplay.markers,Markers.new(kind,id,self:snapValue(position.X),self:snapValue(position.Z)))
+  local marker=Markers.new(kind,id,self:snapValue(position.X),self:snapValue(position.Z))
+  if elevation and Markers.types[kind].fields.elevation then marker.properties.elevation=elevation end
+  table.insert(gameplay.markers,marker)
   self.selection={[id]=true}
  end)
  return id
 end
 
 function State:preserveInstanceSequence()
+ if self.allocateId then return end
  local id=self:nextId()
  self.nextInstance=tonumber(id:match("%d+"))
  self:sealInstanceSequence()

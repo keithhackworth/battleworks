@@ -57,6 +57,19 @@ local CheckpointGoal=require(script.Parent.ArenaCheckpointGoal)
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
 Goals.register("ReachCheckpoints",CheckpointGoal)
 Goals.register("ZoneEntryScoring",require(script.Parent.ArenaZoneEntryGoal))
+local OccupancyGoal=require(script.Parent.ArenaOccupancyGoal)
+Goals.register("ZoneOccupancy",OccupancyGoal)
+Goals.register("FinishRace",{
+ name="Finish a race attempt",defaultScope="EachParticipant",
+ parameters={target={kind="integer",label="Valid attempts required",default=1,min=1,max=10}},
+ evaluate=function()end,
+ event=function(_,goal,state,event,subject)
+  if event.kind~="RaceCompleted" then return end
+  if (subject.kind=="Participant" and event.participant~=subject.id) or (subject.kind=="Team" and event.team~=subject.id) then return end
+  state.progress+=1
+  if state.progress>=goal.parameters.target then state.status="Complete" end
+ end,
+})
 
 Goals.register("ReachScore",{
  name="Reach a score",
@@ -73,37 +86,75 @@ Goals.register("ReachScore",{
  end,
 })
 
+local function assetTargets(ctx,goal,state)
+ if state.targets then return end
+ state.targets,state.counted,state.total={},{},0
+ for _,requirement in goal.objectives do
+  for _,id in (ctx.config.objectives or {})[requirement] or {} do
+   if not state.targets[id] then state.targets[id]=true;state.total+=1 end
+  end
+ end
+end
+
 Goals.register("DestroyTargets",{
- name="Destroy bound targets",
- parameters={points={kind="integer",label="Points per target (optional)",default=0,min=0,max=100}},
+ name="Bound asset condition",
+ parameters={
+  points={kind="integer",label="Points per qualifying asset",default=0,min=0,max=100},
+  condition={kind="enum",label="Asset condition",default="All",values={"All","Any","Count","Health","Preserve"}},
+  count={kind="integer",label="Number of assets to destroy",default=1,min=1,max=512},
+  healthPercent={kind="decimal",label="Maximum remaining health (%)",default=25,min=0,max=100},
+  preserveSeconds={kind="decimal",label="Seconds all assets must survive",default=60,min=1,max=1800},
+  completionPoints={kind="integer",label="Points when the objective completes",default=0,min=0,max=1000},
+ },
  objectives={capabilities={"Destructible"},min=1,max=32},
- evaluate=function() end,
+ evaluate=function(ctx,goal,state,subject)
+  if goal.parameters.condition~="Preserve" then return end
+  assetTargets(ctx,goal,state)
+  state.progress=ctx.view().roundTime
+  if state.progress>=goal.parameters.preserveSeconds then
+   state.status="Complete"
+   if subject.id and goal.parameters.completionPoints>0 then
+    ctx.score(subject.id,goal.parameters.completionPoints,goal.name,subject.kind=="Participant")
+   end
+  end
+ end,
  event=function(ctx,goal,state,event,subject)
-  if event.kind~="AssetDestroyed" or not event.participant then return end
+  if event.kind~="AssetDestroyed" and event.kind~="AssetDamaged" then return end
+  local details=event.details
+  local asset=details and details.assetId
+  if not asset then return end
+  assetTargets(ctx,goal,state)
+  if not state.targets[asset] then return end
+  local condition=goal.parameters.condition or "All"
+  if condition=="Preserve" then
+   if event.kind=="AssetDestroyed" then
+    state.status="Failed"
+    ctx.note("AssetPreservationFailed",{goal=goal.id,assetId=asset,subject=subject.id})
+   end
+   return
+  end
+  if state.counted[asset] then return end
+  if condition=="Health" then
+   if event.kind~="AssetDamaged" or not details.maxHealth or details.health*100>details.maxHealth*goal.parameters.healthPercent then return end
+  elseif event.kind~="AssetDestroyed" then return end
   local credited
   for _,participant in ctx.config.participants do
    if participant.id==event.participant then credited=participant;break end
   end
   if not credited or (subject.kind=="Participant" and credited.id~=subject.id)
    or (subject.kind=="Team" and credited.team~=subject.id) then return end
-  local asset=event.details and event.details.assetId
-  if not asset then return end
-  if not state.targets then
-   state.targets={};state.destroyed={};state.total=0
-   for _,requirement in goal.objectives do
-    for _,id in (ctx.config.objectives or {})[requirement] or {} do
-     if not state.targets[id] then state.targets[id]=true;state.total+=1 end
-    end
-   end
-  end
-  if not state.targets[asset] or state.destroyed[asset] then return end
-  state.destroyed[asset]=true
+  state.counted[asset]=true
   state.progress+=1
-  if goal.parameters.points>0 then
-   local scorer=subject.id or credited.team or credited.id
-   ctx.score(scorer,goal.parameters.points,goal.name,subject.kind=="Participant" or credited.team==nil)
+  ctx.note("ObjectiveAssetCounted",{goal=goal.id,assetId=asset,progress=state.progress,subject=subject.id})
+  local scorer=subject.id or credited.team or credited.id
+  local individual=subject.kind=="Participant" or credited.team==nil
+  if goal.parameters.points>0 then ctx.score(scorer,goal.parameters.points,goal.name,individual) end
+  local required=if condition=="All" then state.total elseif condition=="Count" then goal.parameters.count else 1
+  if state.progress>=required then
+   state.status="Complete"
+   local points=goal.parameters.completionPoints or 0
+   if points>0 then ctx.score(scorer,points,goal.name,individual) end
   end
-  if state.progress==state.total then state.status="Complete" end
  end,
 })
 
@@ -116,26 +167,25 @@ function Goals.describe(allowed)
  return result
 end
 
-function Goals.normalize(mode,descriptor)
+function Goals.normalize(mode,descriptor,authored)
  assert(mode.goalOutcome==nil or table.find({"ByScope","SharedMission"},mode.goalOutcome),"Invalid goal outcome")
  local list=mode.goals
  if list==nil then return end
  Data.array(list,math.huge)
  local ids,destruction={},false
  for _,goal in list do
-  Data.keys(goal,{id=true,name=true,description=true,kind=true,scope=true,parameters=true,endsMatch=true,dependsOn=true,objectives=true})
+  Data.keys(goal,{id=true,name=true,description=true,kind=true,scope=true,parameters=true,endsMatch=true,finishOutcome=true,dependsOn=true,objectives=true})
   assert(Data.id(goal.id) and not ids[goal.id],"Invalid or duplicate goal identity")
   ids[goal.id]=true
   Data.text(goal.name,100,true);Data.text(goal.description,1000,false)
   assert(scopes[goal.scope] and type(goal.endsMatch)=="boolean","Invalid goal scope or completion behavior")
-  assert(goal.kind~="ReachCheckpoints" or goal.scope=="EachParticipant","Checkpoint order must be tracked separately for each participant")
+  assert(goal.finishOutcome==nil or (goal.endsMatch and table.find({"Victory","Defeat"},goal.finishOutcome)),"Invalid finish outcome")
+  assert(goal.kind~="ReachCheckpoints" or goal.scope~="Everyone","Use participant or team scope for checkpoint progress")
   local handler=handlers[goal.kind]
   assert(handler and table.find(descriptor.goalHandlers or {},goal.kind),"Goal handler is unavailable: "..goal.name)
-  if goal.kind=="ZoneEntryScoring" then
-   assert(goal.scope=="Everyone" and not goal.endsMatch,"Zone Entry Scoring awards team points and continues the match")
-  end
+
   if goal.kind=="DestructionPoints" then
-   assert(not destruction and (goal.scope=="EachTeam" or (not descriptor.defaultDestructionScoring and goal.scope=="EachParticipant")) and not goal.endsMatch,"Tank destruction scoring must use a supported scoring scope and continue the match")
+   assert(not destruction and (goal.scope=="EachTeam" or ((authored or not descriptor.defaultDestructionScoring) and goal.scope=="EachParticipant")) and not goal.endsMatch,"Tank destruction scoring must use a supported scoring scope and continue the match")
    destruction=true
   end
   if goal.dependsOn then Data.ids(goal.dependsOn,#list) end
@@ -194,7 +244,7 @@ function Goals.new(ctx,defaultDestructionScoring)
   definitions={{id="destruction_points",kind="DestructionPoints",scope="EachTeam",name="Tank destruction scoring"}}
  end
  local runtime={ctx=ctx,entries={},subjects={},finishes={}}
- local checkpointRoutes
+ local checkpointRoutes,checkpointNames
  local function add(goal,kind,id)
   local key=kind..":"..(id or "")
   local subject=runtime.subjects[key] or {kind=kind,id=id,finishes={}}
@@ -202,7 +252,27 @@ function Goals.new(ctx,defaultDestructionScoring)
   local entry={goal=goal,subject=subject,state={progress=0,status="Active"},handler=assert(handlers[goal.kind])}
   if goal.kind=="ReachCheckpoints" then
    checkpointRoutes=checkpointRoutes or Checkpoints.routes(ctx.config)
-   entry.state.routes=checkpointRoutes
+   checkpointNames=checkpointNames or Checkpoints.names(ctx.config)
+   entry.state.routes,entry.state.checkpointNames=checkpointRoutes,checkpointNames
+   for _,id in goal.objectives do
+    local route=checkpointRoutes[id]
+    if route and #route>0 then
+     entry.state.nextCheckpoint=CheckpointGoal.nextMarker({progress=0},route,goal.parameters,checkpointNames)
+     entry.state.sequence=id
+     break
+    end
+   end
+  elseif goal.kind=="ZoneOccupancy" then
+   local state=entry.state
+   state.zones=OccupancyGoal.zones(ctx.config,goal)
+   state.eligible=OccupancyGoal.eligibleParticipants(ctx.config,goal.parameters,subject)
+   local total=0
+   for _ in state.eligible do total+=1 end
+   local minimum=OccupancyGoal.minimum(goal.parameters,state.zones)
+   assert(#state.zones>0 and total>=minimum,goal.name..": the assigned roster cannot meet the occupancy requirement")
+   state.duration=goal.parameters.duration
+   state.requiredZones=#state.zones
+   state.requiredParticipants=if goal.parameters.condition=="EveryEligible" then total else minimum
   end
   table.insert(runtime.entries,entry)
   if goal.endsMatch then
@@ -233,7 +303,11 @@ function Goals.new(ctx,defaultDestructionScoring)
 end
 
 local function active(runtime,entry)
- local repeats=entry.goal.kind=="ReachCheckpoints" and entry.goal.parameters.repetition~="Single" and entry.state.status=="Complete"
+ local goal=entry.goal
+ local repeats=entry.state.status=="Complete" and (
+  (goal.kind=="ReachCheckpoints" and goal.parameters.repetition~="Single")
+  or (goal.kind=="ZoneOccupancy" and goal.parameters.repeatPolicy=="Rearm")
+  or (goal.kind=="ZoneEntryScoring" and (not goal.endsMatch or goal.parameters.repeatPolicy=="Rearm")))
  if entry.state.status~="Active" and not repeats then return false end
  for _,id in entry.goal.dependsOn or {} do
   for _,previous in runtime.entries do
@@ -257,9 +331,14 @@ end
 
 function Goals.checkpointAttempt(runtime,participant)
  local current
+ local team
+ for _,slot in runtime.ctx.config.participants do if slot.id==participant then team=slot.team;break end end
  for _,entry in runtime.entries do
-  if entry.goal.kind~="ReachCheckpoints" or entry.subject.id~=participant or not active(runtime,entry) then continue end
-  for _,attempt in entry.state.attempts or {} do
+  if entry.goal.kind~="ReachCheckpoints" or not active(runtime,entry) then continue end
+  local subject=entry.subject
+  if (subject.kind=="Participant" and subject.id~=participant) or (subject.kind=="Team" and subject.id~=team) then continue end
+  local state=if entry.state.runners then entry.state.runners[participant] else entry.state
+  for _,attempt in (state and state.attempts) or {} do
    if attempt.identity and (not current or attempt.identity>current) then current=attempt.identity end
   end
  end
@@ -274,7 +353,12 @@ end
 
 function Goals.evaluate(runtime)
  for _,entry in runtime.entries do
-  if active(runtime,entry) then
+  local enabled=active(runtime,entry)
+  if #(entry.goal.dependsOn or {})>0 and entry.prerequisitesOpen~=enabled and entry.state.status=="Active" then
+   entry.prerequisitesOpen=enabled
+   runtime.ctx.note("ObjectivePrerequisites",{goal=entry.goal.id,subject=entry.subject.id,open=enabled})
+  end
+  if enabled then
    entry.handler.evaluate(runtime.ctx,entry.goal,entry.state,entry.subject)
   elseif entry.state.status=="Active" then
    for _,id in entry.goal.dependsOn or {} do
@@ -283,6 +367,27 @@ function Goals.evaluate(runtime)
     end
    end
   end
+ end
+ local defeats={}
+ for _,entry in runtime.finishes do
+  if entry.state.status=="Complete" and entry.goal.finishOutcome=="Defeat" then defeats[entry.subject]=true end
+ end
+ if next(defeats) then
+  if runtime.ctx.config.mode.goalOutcome=="SharedMission" or defeats[runtime.subjects["Everyone:"]] then
+   return {kind="Match",result={reason="Defeat objective completed",success=false}}
+  end
+  local remaining={}
+  for team in runtime.ctx.config.teams do
+   if not defeats[runtime.subjects["Team:"..team]] then table.insert(remaining,team) end
+  end
+  local survivors={}
+  if next(runtime.ctx.config.teams)==nil then
+   for _,participant in runtime.ctx.config.participants do
+    if not defeats[runtime.subjects["Participant:"..participant.id]] then table.insert(survivors,participant.id) end
+   end
+  end
+  return {kind="Match",result={reason="Defeat objective completed",success=false,
+   winnerTeam=if #remaining==1 then remaining[1] else nil,winnerParticipant=if #survivors==1 then survivors[1] else nil}}
  end
  if runtime.ctx.config.mode.goalOutcome=="SharedMission" and #runtime.finishes>0 then
   local completed,failed=0,0
@@ -322,7 +427,11 @@ function Goals.progress(runtime)
  local values={}
  for _,entry in runtime and runtime.entries or {} do
   table.insert(values,{id=entry.goal.id,name=entry.goal.name,subject=entry.subject.id,kind=entry.subject.kind,
-   status=entry.state.status,progress=entry.state.progress,description=entry.goal.description,endsMatch=entry.goal.endsMatch,completedSequences=entry.state.completedSequences})
+   status=entry.state.status,progress=entry.state.progress,description=entry.goal.description,endsMatch=entry.goal.endsMatch,completedSequences=entry.state.completedSequences,
+   goalKind=entry.goal.kind,nextCheckpoint=entry.state.nextCheckpoint,sequence=entry.state.sequence,
+   occupied=entry.state.occupied,requiredZones=entry.state.requiredZones,present=entry.state.present,
+   requiredParticipants=entry.state.requiredParticipants,duration=entry.state.duration,completions=entry.state.completions,
+   locked=entry.state.status=="Active" and not active(runtime,entry)})
  end
  return values
 end

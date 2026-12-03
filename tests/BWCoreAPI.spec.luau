@@ -147,8 +147,12 @@ end
 local cheapCalls={}
 for name in Read.Names do if not Hardware.IntrospectionCycles[name]and name~="get_tank_direction"then table.insert(cheapCalls,name.."()")end end
 table.sort(cheapCalls)
-local cheap,cheapState=vm(table.concat(cheapCalls,"\n"));run(cheap,cheapState,120)
-check(cheap.status=="completed"and near(cheap.cyclesSpent,6),"all inexpensive individual operations charge exactly one tick without assignment overhead")
+local cheapState=Sim.new(Vector3.zero,"Boomer")
+local cheapTank={state=cheapState,hardware=Hardware.forTank(cheapState),raceInfo={status="Waiting",
+ authorized=false,lap=1,total_laps=2,attempt=1,total_attempts=1,elapsed=0,completed=false,recovery_available=false}}
+local cheap=vm(table.concat(cheapCalls,"\n"),"Bunny",{getOwnTank=function() return cheapTank end},cheapState)
+run(cheap,cheapState,120)
+check(cheap.status=="completed"and near(cheap.cyclesSpent,#cheapCalls),"all inexpensive individual operations charge exactly one tick without assignment overhead")
 for _,source in cheapCalls do local name=source:sub(1,-3);check(cheap.threads[1].costs[name]==1,"metadata call is charged once: "..name)end
 local calls=0;local lateState=Sim.new(Vector3.zero,"Boomer")
 local lateTank={state=lateState,hardware=Hardware.forTank(lateState)}

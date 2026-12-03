@@ -1,5 +1,5 @@
 -- Startup policy only; hardware is assembled from existing registered parts.
-local C={Revision="playground-15-auto-v4",Mode="BattleRoyale",TankCount=15,MaxTankCount=100,Personalities=true,ReplenishDelay=5,InteractionDistance=12,ActionInterval=.35,EjectClearance=4,EjectSpeed=25}
+local C={TestDeathSequence=3,Revision="playground-15-auto-v4",Mode="BattleRoyale",TankCount=15,MaxTankCount=100,Personalities=true,ReplenishDelay=5,InteractionDistance=12,ActionInterval=.35,EjectClearance=4,EjectSpeed=25}
 function C.mode(configuration,override)
  local setting=configuration and configuration:FindFirstChild("GameMode")
  local mode=override or (setting and setting.Value) or C.Mode

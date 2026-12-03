@@ -6,6 +6,7 @@ local Destruction=require(script.Parent.ArenaDestruction)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local Setup=require(script.Parent.ArenaMatchSetup)
 local Match=require(script.Parent.ArenaMatch)
+local DamagePolicy=require(game.ReplicatedStorage.Shared.ArenaDamagePolicy)
 local Sessions={}
 Sessions.__index=Sessions
 
@@ -24,6 +25,14 @@ function Sessions:matchFor(actor)
  end
 end
 
+function Sessions:view(match,actor,developer)
+ local host=self.options.possessionHost
+ local possession=developer and match.config.testPossession and host and host:possession(actor)
+ local view=match:view(actor,possession and possession.id)
+ if possession then view.possession=possession end
+ return view
+end
+
 function Sessions:start(service,actor,developer,input)
  assert(not self.operations[actor] and not self:matchFor(actor),"An editor test already exists")
  self.operations[actor]=true
@@ -38,7 +47,7 @@ function Sessions:start(service,actor,developer,input)
   self.matches[config.id]=match
   local started,reason=match:start()
   if not started and match.state~="Results" then self.matches[config.id]=nil;error(reason,0) end
-  return match:view()
+  return self:view(match,actor,developer)
  end)
  self.operations[actor]=nil
  if not ok then error(result,0) end
@@ -51,7 +60,14 @@ function Sessions:request(service,actor,developer,action,input)
  local match=assert(self:matchFor(actor),"No Arena test for this player")
  assert(match.config.classification=="EditorTest","No Arena test for this player")
  assert(not input.matchId or input.matchId==match.config.id,"Arena test has changed")
- if action=="ArenaTestState" then return {match=match:view()} end
+ if action=="ArenaTestState" then return {match=self:view(match,actor,developer)} end
+ if action=="ArenaTestPossess" then
+  assert(developer and match.config.testPossession and match.config.hostUserId==actor and not match.terminal,"Arena developer test possession required")
+  Data.keys(input,{matchId=true,direction=true})
+  assert(input.matchId==match.config.id and (input.direction==1 or input.direction==-1),"Invalid possession request")
+  self.options.possessionHost:cycle(actor,input.direction)
+  return {match=self:view(match,actor,developer)}
+ end
  if action=="ArenaTestDiagnostics" then
   assert(developer,"Arena developer permission required")
   return {diagnostics=match:diagnostics()}
@@ -61,7 +77,7 @@ function Sessions:request(service,actor,developer,action,input)
   local previous=match.run
   local restarted,reason=match:restart()
   assert(restarted or (match.state=="Results" and match.run>previous),reason or "This test cannot restart")
-  return {match=match:view()}
+  return {match=self:view(match,actor,developer)}
  end
  assert(action=="ArenaTestReturn","Unknown Arena test action")
  if match.state~="Results" then assert(match:cancel("Returned to World Editor"),"Arena operation already running") end
@@ -82,6 +98,16 @@ function Sessions:step(dt)
    self:depart(actor)
   end
  end
+ self:flushEvents()
+ for _,match in self.matches do
+  if match.config.testPossession and not match.terminal and self.options.possessionHost then
+   self.options.possessionHost:updatePossession(match.config.hostUserId)
+  end
+  match:step(dt)
+ end
+end
+
+function Sessions:flushEvents()
  local pending=self.pendingEvents
  self.pendingEvents={}
  local groups={}
@@ -93,7 +119,6 @@ function Sessions:step(dt)
   local match=self.matches[id]
   if match then match:emitBatch(events) end
  end
- for _,match in self.matches do match:step(dt) end
 end
 
 function Sessions:combat(attacker,target)
@@ -101,8 +126,16 @@ function Sessions:combat(attacker,target)
  if not target.arenaMatchId then return id==nil end
  local match=self.matches[target.arenaMatchId]
  if not match or match.state~="Active" or id~=target.arenaMatchId or match.config.rules.weaponDamage==false then return false end
+ if match.race and not match.race:authorized(target.arenaParticipant) then return false end
  local decision=match:hook("canDamage",attacker.participant,target.arenaParticipant)
  if decision~=nil then return decision==true end
+ local category=if attacker.participant==target.arenaParticipant then "Self"
+  elseif match.contextValue.relationship(attacker.team,target.arenaTeam)=="Allied" then "Friendly" else "Opponents"
+ local policy=DamagePolicy.permits(DamagePolicy.choice(match.config,attacker.team,"projectileTanks"),category)
+ if policy~=nil then
+  if not policy then self:queueEvent(id,"DamageRejected",attacker.participant,{target=target.arenaParticipant,source="Projectile",category=category}) end
+  return policy
+ end
  local first,second
  for _,slot in match.config.participants do
   if slot.id==attacker.participant then first=slot end
@@ -114,6 +147,30 @@ function Sessions:combat(attacker,target)
  local relation=match.contextValue.relationship(first.team,second.team)
  return relation=="Hostile" or (relation=="Allied" and match.config.rules.friendlyFire==true)
 
+end
+
+function Sessions:canDamageAsset(attacker,id,source)
+ local match=self.matches[attacker.matchId]
+ if not match or match.state~="Active" or (source~="Collision" and match.config.rules.weaponDamage==false) then return false end
+ local prefix=if source=="Collision" then "collision" else "projectile"
+ local group=DamagePolicy.choice(match.config,attacker.team,prefix.."ObjectiveGroup")
+ local category=if DamagePolicy.assetIsObjective(match.config,id,if group~="Default" then group else nil) then "Objective" else "NonObjective"
+ local policy=DamagePolicy.permits(DamagePolicy.choice(match.config,attacker.team,prefix.."Assets"),category)
+ return if source=="Collision" then policy==true else policy~=false
+end
+
+function Sessions:environmentDamage(tank)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.state~="Active" then return false end
+ local policy=DamagePolicy.choice(match.config,tank.arenaTeam,"environmentTanks")
+ return policy~="Deny" and match.config.rules.contactDamage~=false
+end
+
+function Sessions:collisionDamage(first,second)
+ local match=self.matches[first.arenaMatchId]
+ if not match or match.state~="Active" or first.arenaMatchId~=second.arenaMatchId then return false end
+ local category=if match.contextValue.relationship(first.arenaTeam,second.arenaTeam)=="Allied" then "Friendly" else "Opponents"
+ return DamagePolicy.permits(DamagePolicy.choice(match.config,first.arenaTeam,"collisionTanks"),category)~=false
 end
 
 function Sessions:gameplayRules(matchId)
@@ -135,7 +192,7 @@ end
 
 function Sessions:canFire(tank)
  local match=self.matches[tank.arenaMatchId]
- return match~=nil and match.state=="Active" and match.config.rules.weapons~=false and match:hook("canFire",tank.arenaParticipant)~=false
+ return match~=nil and match.state=="Active" and (not match.race or match.race:authorized(tank.arenaParticipant)) and match.config.rules.weapons~=false and match:hook("canFire",tank.arenaParticipant)~=false
 end
 
 function Sessions:fired(tank)
@@ -158,22 +215,55 @@ function Sessions:supportCause(tank,now,outside)
  return Destruction.supportCause(tank,now,outside)
 end
 
+function Sessions:raceInput(tank,command)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or not match.race then return true end
+ if match.state=="Active" and match.race:authorized(tank.arenaParticipant) then return true end
+ if command and ((command.throttle or 0)~=0 or (command.steer or 0)~=0) then
+  match.race:event({kind="RaceEarlyInput",participant=tank.arenaParticipant},match.roundElapsed,match.contextValue)
+ end
+ return false
+end
+
+function Sessions:raceInfo(tank)
+ local match=self.matches[tank.arenaMatchId]
+ if match and match.race then
+  return match.race:own(tank.arenaParticipant,match.roundElapsed)
+ end
+end
+
 function Sessions:checkpoints(tank,from,to)
  local match=self.matches[tank.arenaMatchId]
  if not match or match.state~="Active" or not from or tank.state.health<=0 then return end
+ if match.race and not match.race:authorized(tank.arenaParticipant) then return end
  if not match.checkpointVolumes then match.checkpointVolumes=Checkpoints.compile(match.config) end
  if #match.checkpointVolumes==0 then return end
  local previous=tank.arenaCheckpointPosition
+ if tank.arenaCheckpointRun and (tank.arenaCheckpointRun~=match.run or tank.arenaCheckpointRound~=match.round
+  or tank.arenaCheckpointLife~=tank.arenaLife) then previous=nil;from=to end
+ tank.arenaCheckpointRun,tank.arenaCheckpointRound,tank.arenaCheckpointLife=match.run,match.round,tank.arenaLife
  tank.arenaCheckpointPosition=to
  if previous and (from-previous).Magnitude>.05 then
-  self:queueEvent(match.config.id,"CheckpointProgressReset",tank.arenaParticipant)
+  self:queueEvent(match.config.id,"CheckpointProgressReset",tank.arenaParticipant,{reason="Teleport"})
   return
  end
+ if match.race then match.race:sample(tank.arenaParticipant,to) end
  if from==to then return end
  local offset=Vector3.new(0,.5,0)
+ local exited=Checkpoints.exits(match.checkpointVolumes,from+offset,to+offset)
+ if #exited>0 then self:queueEvent(match.config.id,"CheckpointExited",tank.arenaParticipant,{checkpoints=exited}) end
  for _,ids in Checkpoints.contacts(match.checkpointVolumes,from+offset,to+offset) do
   match.checkpointContact=(match.checkpointContact or 0)+1
-  self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{checkpoints=ids,contact=match.checkpointContact})
+  local racing
+  if match.race then
+   racing={}
+   local delta=to-from
+   for _,volume in match.checkpointVolumes do
+    if table.find(ids,volume.key) and delta.X*volume.sine-delta.Z*volume.cosine>1e-6
+     and Checkpoints.entry(volume,from+offset,to+offset) and not table.find(racing,volume.key) then table.insert(racing,volume.key) end
+   end
+  end
+  self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{checkpoints=ids,raceCheckpoints=racing,contact=match.checkpointContact})
  end
 end
 
@@ -193,12 +283,100 @@ function Sessions:scoringZones(tank,from,to,now)
  for _,group in match.scoringZoneGroups do
   local progress=state.groups[group.id] or {}
   state.groups[group.id]=progress
-  if Zones.sample(group,progress,from,to,now) then
+  local entered,exited=Zones.sample(group,progress,from,to,now)
+  if exited then self:queueEvent(match.config.id,"ZoneExited",tank.arenaParticipant,{goal=group.id}) end
+  if entered then
    match.scoringZoneContact=(match.scoringZoneContact or 0)+1
    self:queueEvent(match.config.id,"ZoneEntered",tank.arenaParticipant,{
     goal=group.id,contact=match.scoringZoneContact,deployment=tank.arenaLife,
    })
   end
+ end
+end
+
+function Sessions:occupancy(tanks,dt,now)
+ for id,match in self.matches do
+  if match.state~="Active" then continue end
+  if not match.occupancyVolumes then
+   local wanted={}
+   for _,goal in match.config.mode.goals or {} do
+    if goal.kind=="ZoneOccupancy" then
+     for _,objective in goal.objectives do
+      for _,target in match.config.objectives[objective] or {} do wanted[target]=true end
+     end
+    end
+   end
+   match.occupancyVolumes={}
+   if next(wanted) then
+    for key,volume in Zones.volumes(match.config,{OccupancyZone=true,RaceCheckpoint=true}) do
+     if wanted[key] then table.insert(match.occupancyVolumes,volume) end
+    end
+    table.sort(match.occupancyVolumes,function(a,b)return a.id<b.id end)
+   end
+  end
+  if #match.occupancyVolumes==0 then continue end
+  local sample={zones={},status={},dt=dt,time=now,serial=(match.occupancySerial or 0)+1}
+  match.occupancySerial=sample.serial
+  for _,volume in match.occupancyVolumes do sample.zones[volume.id]={} end
+  local bodies={}
+  for _,tank in tanks do if tank.arenaMatchId==id then bodies[tank.arenaParticipant]=tank end end
+  for _,slot in match.config.participants do
+   local tank=bodies[slot.id]
+   if not tank then continue end
+   local state=tank.state
+   sample.status[slot.id]={dead=state.health<=0 or state.publicRetired==true,
+    inactive=state.waitingForSpawn==true or state.controlMode=="Parked",
+    disconnected=not match.config.testPossession and slot.kind=="Player" and tank.occupant~=slot.userId}
+   local position=state.position+Vector3.new(0,.5,0)
+   for _,volume in match.occupancyVolumes do
+    if Checkpoints.contains(volume,position,0) then table.insert(sample.zones[volume.id],slot.id) end
+   end
+  end
+  self:queueEvent(id,"OccupancySample",nil,sample)
+ end
+end
+
+function Sessions:assetVisible(tank,record,team,now)
+ local scope=record.durability.visibility
+ if scope=="All" or (scope~=nil and scope==team) then return true end
+ if scope=="Nearby" then
+  return (record.model:GetPivot().Position-tank.state.position).Magnitude<=(record.durability.visibilityRange or 80)
+ end
+ return scope=="Detected" and tank.arenaAssetDetections and (tank.arenaAssetDetections[record.id] or -math.huge)>=now
+end
+
+function Sessions:scanAsset(tank,record,now)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.state~="Active" or not record.destructible then return nil end
+ if record.durability.visibility=="Detected" then
+  tank.arenaAssetDetections=tank.arenaAssetDetections or {}
+  tank.arenaAssetDetections[record.id]=now+3
+ end
+ if record.durability.bunnyHealth and self:assetVisible(tank,record,DamagePolicy.teamSlot(match.config,tank.arenaTeam),now) then
+  return record.health,record.maxHealth
+ end
+end
+
+function Sessions:observeAssets(tanks,objects,now)
+ if not objects or not objects.matchId then return end
+ for id,match in self.matches do
+  if id~=objects.matchId or match.state~="Active" or now<(match.nextAssetObservation or 0) then continue end
+  match.nextAssetObservation=now+.25
+  local visible={}
+  for _,tank in tanks do
+   if tank.arenaMatchId~=id or not tank.occupant then continue end
+   local entries={}
+   visible[if match.config.testPossession then tank.arenaParticipant else tostring(tank.occupant)]=entries
+   local team=DamagePolicy.teamSlot(match.config,tank.arenaTeam)
+   for assetId,record in objects.records do
+    if not record.destructible then continue end
+    if not self:assetVisible(tank,record,team,now) then continue end
+    table.insert(entries,{id=assetId,name=record.name,health=record.health,maximum=record.maxHealth,destroyed=record.destroyed})
+   end
+   table.sort(entries,function(a,b)return a.id<b.id end)
+   for index=#entries,13,-1 do entries[index]=nil end
+  end
+  match.visibleAssets=visible
  end
 end
 

@@ -8,14 +8,14 @@ local function radius(chassis)
  return Vector2.new(chassis.Hitbox.X,chassis.Hitbox.Z).Magnitude/2
 end
 
-function Safety.clear(slot,pose,settings,objects,tanks)
+function Safety.clear(slot,pose,settings,objects,tanks,except)
  local chassis=Components.resolve(Components.decodeAssembly(slot.tank.assembly)).Chassis
  local footprint=radius(chassis)
  if math.abs(pose.x)+footprint>settings.width/2 or math.abs(pose.z)+footprint>settings.depth/2 then return false end
  local origin=Vector3.new(pose.x,pose.y,pose.z)
  for _,tank in tanks do
   local state=tank.state
-  if state.health<=0 or state.publicRetired then continue end
+  if tank==except or state.health<=0 or state.publicRetired then continue end
   local other=Components.get(state).Chassis
   local displacement=origin-state.position
   if math.abs(displacement.Y)<math.max(chassis.Hitbox.Y,other.Hitbox.Y)

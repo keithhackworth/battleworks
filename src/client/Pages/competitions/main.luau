@@ -28,12 +28,21 @@ local function mount(context)
  local hud=Instance.new("ScreenGui")
  hud.Name="PrivateArenaHUD";hud.Enabled=false;hud.ResetOnSpawn=false;hud.Parent=playerGui
  context.scope:add(hud)
+ local hudPanel=Instance.new("ScrollingFrame")
+ hudPanel.Name="ObjectiveProgress";hudPanel.AnchorPoint=Vector2.new(1,0)
+ hudPanel.Size=UDim2.new(.46,-10,.44,0);hudPanel.Position=UDim2.new(1,-10,0,50)
+ hudPanel.AutomaticCanvasSize=Enum.AutomaticSize.Y;hudPanel.CanvasSize=UDim2.fromOffset(0,0)
+ hudPanel.ScrollBarThickness=4;hudPanel.BorderSizePixel=0
+ hudPanel.BackgroundColor3=Color3.fromRGB(31,40,25);hudPanel.Parent=hud
+ local limit=Instance.new("UISizeConstraint");limit.MaxSize=Vector2.new(320,240);limit.Parent=hudPanel
  local reading=Instance.new("TextLabel")
- reading.Size=UDim2.fromOffset(300,170);reading.Position=UDim2.new(1,-310,0,50)
- reading.TextWrapped=true;reading.TextColor3=Color3.fromRGB(240,229,199);reading.BackgroundColor3=Color3.fromRGB(31,40,25)
- reading.Parent=hud
+ reading.Size=UDim2.new(1,-16,0,0);reading.Position=UDim2.fromOffset(6,5)
+ reading.AutomaticSize=Enum.AutomaticSize.Y;reading.TextXAlignment=Enum.TextXAlignment.Left
+ reading.TextYAlignment=Enum.TextYAlignment.Top;reading.BackgroundTransparency=1
+ reading.TextWrapped=true;reading.TextColor3=Color3.fromRGB(240,229,199);reading.Parent=hudPanel
  local active=true
- context.scope:add(function() active=false end)
+ local raceMarker
+ context.scope:add(function() active=false;MatchView.destroyRaceMarker(raceMarker) end)
  local function text(caption,kind)
   local control=Instance.new(kind or "TextLabel")
   control.Size=UDim2.new(1,-12,0,30)
@@ -268,9 +277,16 @@ local function mount(context)
    for index=first,last do
     local candidate=ballot.candidates[index]
     local caption=(if ballot.selected==index then "✓ " else "")..candidate.name.."  /  "..candidate.total.." votes"
+    if candidate.worldName then
+     local formats={}
+     for _,id in candidate.formats or {} do table.insert(formats,Format.label(id)) end
+     caption..="\n"..candidate.worldName..(if candidate.category and candidate.category~="" then "  ·  "..candidate.category else "")
+     if #formats>0 then caption..="  ·  "..table.concat(formats,", ") end
+    end
     if candidate.rules then
      local rules=candidate.rules
-     caption..="\n"..(if rules.equipment then "Allowed weapons  "..rules.equipment.."  ·  " else "")..
+     caption..="\n"..(if rules.weapons==false then "Weapons disabled" elseif rules.equipment then "Allowed weapons  "..rules.equipment else "")..
+      (if rules.weaponDamage==false then "  ·  Weapon damage disabled" else "").."  "..
       (if rules.duration and rules.duration>0 then tostring(rules.duration).."s match" elseif rules.scoreLimit and rules.scoreLimit>0 then "Score limit  "..rules.scoreLimit else "")
     end
     local display=table.clone(candidate)
@@ -359,8 +375,14 @@ local function mount(context)
   local hostName=tostring(lobby.host)
   for _,member in lobby.members do if member.userId==lobby.host then hostName=member.name end end
   text("Host  /  "..hostName)
-  if lobby.world then text("World  /  "..(lobby.world.name or lobby.world.id)) end
+  if lobby.world then text("World  /  "..(lobby.world.worldName or lobby.world.name or lobby.world.id)) end
   if lobby.mode then text(lobby.mode.name.."  /  "..Format.label(lobby.format)) end
+  if lobby.world and lobby.world.kind=="Game" and lobby.shape then
+   local rules=lobby.shape.defaults
+   if rules.weapons==false then text("Weapons disabled")
+   elseif rules.equipment and rules.equipment~="Any" then text("Allowed weapons  /  "..rules.equipment) end
+   if rules.weaponDamage==false then text("Weapon damage disabled") end
+  end
   for id,value in lobby.rules do text((lobby.ruleLabels and lobby.ruleLabels[id] or id).."  /  "..tostring(value)) end
   local match=lobby.match
   if match and match.state~="Results" then
@@ -404,7 +426,9 @@ local function mount(context)
   end)
    if host and choices then
     for _,world in choices.worlds do
-     button((world.name or world.id).."  /  "..world.kind,function()
+     local label=(world.name or world.id).."  /  "..(if world.kind=="Game" then world.worldName
+      ..(if world.category and world.category~="" then "  ·  "..world.category else "") else world.kind)
+     button(label,function()
       local response,reason=send("World",world)
       if response then act("Choices") else status.Text=reason end
      end)
@@ -514,8 +538,9 @@ local function mount(context)
  end))
  if remote then
   task.spawn(function()
+   local racing=false
    while active do
-    task.wait(2)
+    task.wait(if racing then .5 else 2)
     if not active then break end
     if LocalPlayer:GetAttribute("ArenaQueueAgain") and (not queueAgainAttempt or os.clock()-queueAgainAttempt>=4) then
      queueAgainAttempt=os.clock()
@@ -526,8 +551,10 @@ local function mount(context)
     local response=send("State")
     if response and active then
      local match=response.lobby and response.lobby.match
+     racing=match~=nil and match.race~=nil and match.state~="Results"
      hud.Enabled=match~=nil and match.state~="Results" and playerGui~=nil and playerGui:GetAttribute("BattleWorksGameplayActive")==true
      if hud.Enabled then reading.Text=MatchView.summary(match) end
+     raceMarker=MatchView.updateRaceMarker(raceMarker,if hud.Enabled then match else nil,playerGui)
      local http=game:GetService("HttpService")
      local function key(data)
       if not data then return "" end
@@ -546,7 +573,7 @@ local function mount(context)
      if waitLabel and public and public.entry then
       local lobby=public.lobby
       local timing=if lobby then math.max(0,lobby.deadline-os.time()) else math.max(0,os.time()-public.entry.joined)
-      local phase=if lobby then ({Accept="Match found  /  Accept",VoteMode="Vote for game mode",VoteWorld="Vote for world",SelectMode="Checking game modes",SelectWorld="Checking worlds",Pin="Finalizing selection",Prepare="Prepare your tank",Allocating="Allocating server",Travel="Traveling to match"})[lobby.phase] else "Waiting for players"
+      local phase=if lobby then ({Accept="Match found  /  Accept",VoteMode="Vote for game",VoteWorld="Vote for world",SelectMode="Checking game modes",SelectWorld="Checking worlds",Pin="Finalizing selection",Prepare="Prepare your tank",Allocating="Allocating server",Travel="Traveling to match"})[lobby.phase] else "Waiting for players"
       waitLabel.Text=(phase or "Match found")..(if lobby and (lobby.phase=="Allocating" or lobby.phase=="Travel") then "" else "  /  "..timing.."s")
      end
     end

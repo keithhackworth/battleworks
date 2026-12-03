@@ -57,7 +57,7 @@ function Runtime.observe(body,other,point,normal,speed)
    body.effectHits[other.contactAsset]={point=point,normal=normal,speed=speed}
   end
  elseif body.vehicleDamage and not other.fixed and other.vehicleDamage and speed>(body.collisionSpeed or 0) then
-  body.collisionSpeed=speed
+  body.collisionSpeed=speed;body.collisionTarget=other.id
  end
 end
 

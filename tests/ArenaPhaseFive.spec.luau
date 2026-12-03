@@ -495,4 +495,87 @@ do
  source.goals[1].objectives={"undeclared"}
  assert(not pcall(registry.normalize,registry,source),"game mode cannot publish an undeclared goal reference")
 end
+do
+ local Host=require("ArenaEditorHost")
+ local Markers=require("GameplayMarkers")
+ local Aim=require("TurretAim")
+ local Simulation=require("TankSimulation")
+ local Read=require("BWSelfState")
+ local mode=Data.copy(builtin.mode)
+ for _,value in {-0.01,90.01} do
+  mode.rules.turretMaximumElevation=value
+  assert(not pcall(registry.normalize,registry,mode))
+ end
+ for _,value in {0,55.5,90} do
+  mode.rules.turretMaximumElevation=value
+  assert(registry:normalize(mode).rules.turretMaximumElevation==value)
+ end
+ local state=Simulation.new(Vector3.new(0,0,0),"Boomer")
+ local stockMin,stockMax=Aim.pitchLimits(state)
+ Aim.applyArenaLimits(state,defaults)
+ assert(state.arenaTurretMaxPitch==nil and stockMin<0 and stockMax<math.pi/2)
+ local levels={turretOverrideMaximum=true,turretMaximumElevation=90}
+ local slot={id="pilot",team="alpha",kind="Stationary",tank={}}
+ local config={id="turret_fixture",mode=mode,participants={slot},rules=levels,
+  world={document={settings={width=100,depth=100},gameplay={markers={Markers.new("TeamSpawn","spawn",0,0)}}}}}
+ config.world.document.gameplay.markers[1].team="alpha"
+ local tanks={}
+ local host=Host.new({clock=function()return 0 end,checkAvailable=function()end,load=function()end,
+  restore=function()return true end,remove=function()end,spawn=function()
+   local tank={state=Simulation.new(Vector3.new(0,0,0),"Boomer")}
+   table.insert(tanks,tank)
+   return tank
+  end}):create(config)
+ local ctx={config=config,view=function()return {state="Active",round=1,run=1} end,note=function()end}
+ host.prepare();host.deploy(ctx,slot);assert(host.respawn(ctx,slot.id))
+ for _,tank in tanks do
+  local deployed=tank.state
+  local minimum,maximum=Aim.pitchLimits(deployed)
+  assert(minimum==stockMin and maximum==math.pi/2)
+  local _,pitch=Aim.target(deployed,Aim.pivot(deployed)+Vector3.new(0,100,0))
+  assert(pitch==maximum)
+  Aim.step(deployed,{aimMode="Rate",turretX=0,turretY=1},2)
+  assert(deployed.turretPitch==maximum)
+  deployed.aimRecoilPitch=1
+  local _,direction=Simulation.shotPose(deployed)
+  assert(math.abs(direction.Y-1)<1e-6)
+  local reading=Read.read("get_turret_direction",deployed)
+  assert(reading.max_pitch==90 and reading.min_pitch==math.deg(stockMin))
+ end
+ host.cleanup()
+ Aim.applyArenaLimits(state,{turretLevelMinimum=true,turretOverrideMaximum=true,turretMaximumElevation=0})
+ Aim.step(state,{aimMode="Rate",turretX=0,turretY=-1},1)
+ local _,pitch=Simulation.turretAngles(state)
+ assert(pitch==0 and state.arenaTurretMinPitch==0 and state.arenaTurretMaxPitch==0)
+end
+do
+ local Limits=require("ArenaBusLimits")
+ local Allocation=require("BusAllocation")
+ local mode=Data.copy(builtin.mode)
+ mode.rules.busDrivetrainMaximum=101
+ assert(not pcall(registry.normalize,registry,mode))
+ mode.rules.busDrivetrainMaximum=0
+ mode.rules.busTurretMaximum=0
+ mode.rules.busScannersMaximum=6.5
+ mode=registry:normalize(mode)
+ local equipment={assembly={Weapon="weapon.cannon"},hardware={tier="Bunny",devices={
+  drivetrain={bus=1,allocation=20},turret={bus=1,allocation=25},weapon={bus=1,allocation=30},
+  sensor0={bus=1,allocation=4},sensor45={bus=1,allocation=4},
+ }}}
+ assert(runtime.validateTank(equipment,mode,defaults,{kind="Player"}))
+ local ok,reason=runtime.validateTank(equipment,mode,mode.rules,{kind="Player"})
+ assert(not ok and reason:find("Drivetrain",1,true))
+ local fitted=Limits.fitStock(equipment.hardware,mode.rules)
+ assert(fitted.devices.drivetrain.allocation==0 and fitted.devices.turret.allocation==0)
+ assert(fitted.devices.sensor0.allocation==3.25 and fitted.devices.weapon.allocation==30)
+ assert(equipment.hardware.devices.turret.allocation==25)
+ assert(runtime.validateTank({assembly=equipment.assembly,hardware=fitted},mode,mode.rules,{kind="Player"}))
+ fitted.devices.sensor45.allocation=4
+ assert(not Limits.validate(fitted,mode.rules))
+ local devices={turret={bus=1,allocation=25,maximum=0}}
+ Allocation.adjust(devices,"turret",90)
+ assert(devices.turret.allocation==0)
+ Allocation.adjust(devices,"turret",50)
+ assert(devices.turret.allocation==0)
+end
 print("Arena Team Deathmatch rules, combat attribution, protection, respawn, completion and isolation passed")

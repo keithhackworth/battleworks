@@ -3,6 +3,7 @@ local Rules={}
 local numeric={integer=true,decimal=true}
 
 local function valid(rule,value,resolveReference)
+ if rule.kind=="id" then return value=="" or Data.id(value) end
  if rule.kind=="boolean" then return type(value)=="boolean" end
  if numeric[rule.kind] then
   return Data.finite(value) and (rule.kind~="integer" or value%1==0) and value>=rule.min and value<=rule.max
@@ -16,7 +17,7 @@ function Rules.checkSchema(schema,resolveReference)
  for id,rule in schema do
   assert(Data.id(id),"Invalid rule ID")
   Data.keys(rule,{kind=true,default=true,min=true,max=true,values=true,reference=true,worldOverride=true,privateOverride=true,label=true,description=true})
-  assert(rule.kind=="boolean" or numeric[rule.kind] or rule.kind=="enum" or rule.kind=="reference","Unknown rule type")
+  assert(rule.kind=="boolean" or numeric[rule.kind] or rule.kind=="enum" or rule.kind=="reference" or rule.kind=="id","Unknown rule type")
   if numeric[rule.kind] then
    assert(Data.finite(rule.min) and Data.finite(rule.max) and rule.min<=rule.max,"Invalid rule bounds")
   elseif rule.kind=="enum" then

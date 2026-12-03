@@ -4,6 +4,7 @@ local Goals=require(script.Parent.ArenaGoals)
 -- Match execution owns no Roblox players, storage, or workspace. Its host owns
 -- those resources and supplies an already resolved, authorized configuration.
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
+local Race=require(script.Parent.ArenaRace)
 local Match={}
 Match.__index=Match
 
@@ -17,8 +18,8 @@ local classes={EditorTest=true,Private=true,Casual=true,Competitive=true}
 local participantKinds={Player=true,Bunny=true,Stationary=true}
 local events={
  ParticipantSpawned=true,ItemCollected=true,ObjectiveCaptured=true,TankDamaged=true,TankDestroyed=true,TankRespawned=true,PlayerEliminated=true,
- AssetDamaged=true,AssetDestroyed=true,ObjectiveCompleted=true,ZoneEntered=true,ZoneExited=true,
- AssetContacted=true,CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
+ AssetDamaged=true,AssetDestroyed=true,AssetRestored=true,DamageRejected=true,ObjectiveCompleted=true,OccupancySample=true,CheckpointExited=true,ZoneEntered=true,ZoneExited=true,
+ RaceEarlyInput=true,AssetContacted=true,CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
 }
 Match.events=table.freeze(events)
 
@@ -37,6 +38,8 @@ end
 
 local function configuration(input)
  assert(Data.id(input.id) and classes[input.classification],"Invalid match identity or classification")
+ assert(input.publicationId==nil or Data.id(input.publicationId),"Invalid published game identity")
+ assert(not input.testPossession or input.classification=="EditorTest","Possession requires an editor test")
  assert(type(input.world)=="table" and type(input.world.document)=="table" and type(input.world.version)=="string","Match needs a pinned world snapshot")
  assert(type(input.mode)=="table" and Data.id(input.mode.id) and type(input.rules)=="table","Match needs a resolved mode and rules")
  assert(type(input.teams)=="table","Match needs a participant format")
@@ -107,9 +110,47 @@ function Match:transition(state)
  self:record("State",state)
 end
 
-function Match:view()
- return {id=self.config.id,modeName=self.config.mode.name or self.config.mode.id,run=self.run,state=self.state,round=self.round,time=self.elapsed,
-  roundTime=self.roundElapsed,individual=next(self.config.teams)==nil,countdown=self.countdown,scores=table.clone(self.scores or {}),presentation=self.presentation,goals=Goals.progress(self.goals),results=self.results}
+function Match.forViewer(view,actor)
+ if not view or not actor then return view end
+ local viewer=(view.viewers or {})[tostring(actor)]
+ local function relevant(goals)
+  local visible={}
+  for _,goal in goals or {} do
+   if goal.kind=="Everyone" or (viewer and ((goal.kind=="Team" and goal.subject==viewer.team)
+    or (goal.kind=="Participant" and goal.subject==viewer.id))) then table.insert(visible,goal) end
+  end
+  return visible
+ end
+ local filtered=table.clone(view)
+ filtered.viewers=nil
+ filtered.raceViewer=viewer and viewer.id or nil
+ filtered.assets=view.visibleAssets and view.visibleAssets[if view.testPossession and viewer then viewer.id else tostring(actor)]
+ filtered.testPossession=nil
+ filtered.visibleAssets=nil
+ filtered.goals=relevant(view.goals)
+ filtered.individualScores={}
+ if viewer and view.individualScores and view.individualScores[viewer.id]~=nil then
+  filtered.individualScores[viewer.id]=view.individualScores[viewer.id]
+ end
+ if view.results then
+  filtered.results=table.clone(view.results)
+  filtered.results.goals=relevant(view.results.goals)
+ end
+ return filtered
+end
+
+function Match:view(actor,controlledSlot)
+ local viewers={}
+ for _,slot in self.config.participants do
+  if slot.userId then viewers[tostring(slot.userId)]={id=slot.id,team=slot.team} end
+ end
+ if self.config.testPossession and controlledSlot and actor==self.config.hostUserId then
+  for _,slot in self.config.participants do
+   if slot.id==controlledSlot then viewers[tostring(actor)]={id=slot.id,team=slot.team};break end
+  end
+ end
+ return Match.forViewer({testPossession=self.config.testPossession,id=self.config.id,modeName=self.config.mode.name or self.config.mode.id,run=self.run,state=self.state,round=self.round,time=self.elapsed,teamNames=self.config.teamNames,
+  race=if self.results then self.results.race elseif self.race then self.race:view(self.roundElapsed,if self.state=="Countdown" then self.countdown else nil) else nil,roundTime=self.roundElapsed,individual=next(self.config.teams)==nil,countdown=self.countdown,scores=table.clone(self.scores or {}),presentation=self.presentation,individualScores=table.clone(self.individualScores or {}),viewers=viewers,visibleAssets=self.visibleAssets,goals=if self.results then self.results.goals else Goals.progress(self.goals),results=self.results},actor)
 end
 
 function Match:diagnostics()
@@ -136,6 +177,9 @@ function Match:context()
    local relationships=selfMatch.config.teamRelationships
    return (relationships and relationships[first] and relationships[first][second]) or selfMatch.config.mode.teamRelationship or "Hostile"
   end,
+  checkpointAttempt=function(id) return Goals.checkpointAttempt(selfMatch.goals,id) end,
+  suppressEnvironmentalCredit=function(id,life) selfMatch.zoneSuppression[id]=life end,
+  environmentalCreditSuppressed=function(id,life) return life~=nil and selfMatch.zoneSuppression[id]==life end,
   newCheckpointAttempt=function()
    selfMatch.checkpointAttemptSerial=(selfMatch.checkpointAttemptSerial or 0)+1
    return selfMatch.checkpointAttemptSerial
@@ -148,6 +192,16 @@ function Match:context()
    if spawned then Goals.event(selfMatch.goals,{kind="TankRespawned",participant=id}) end
    return spawned,reason
   end,
+  raceRespawn=function(id,checkpoint)
+   if not selfMatch.host.raceRespawn then return false end
+   local success=selfMatch.host.raceRespawn(selfMatch.contextValue,id,checkpoint)
+   if success then
+    Goals.event(selfMatch.goals,{kind="TankRespawned",participant=id})
+    selfMatch:hook("raceRespawned",id)
+   end
+   return success
+  end,
+  raceResetWorld=function() selfMatch:hostCall("raceResetWorld") end,
   view=function() return selfMatch:view() end,
   scores=function(individual) return table.clone(if individual and next(selfMatch.config.teams) then selfMatch.individualScores else selfMatch.scores) end,
   score=function(id,delta,reason,individual)
@@ -171,6 +225,16 @@ function Match:hook(name,...)
  if callback then return callback(self.contextValue,...) end
 end
 
+function Match:connectionChanged(id,connected)
+ if self.race then self.race:connection(id,connected,self.roundElapsed,self.contextValue,false) end
+ return self:hook("participantConnectionChanged",id,connected)
+end
+
+function Match:participantDisconnected(id)
+ if self.race then return self.race:connection(id,false,self.roundElapsed,self.contextValue,true) end
+ return self:hook("participantDisconnected",id)
+end
+
 function Match:hostCall(name,...)
  local callback=self.host[name]
  if callback then
@@ -185,6 +249,9 @@ function Match:finish(result,cancelled)
  if cancelled then self:transition("Cancelled") else self:transition("MatchComplete") end
  self.terminal=true
  local collected=table.clone(result)
+ if self.race and not collected.race and not cancelled then
+  collected.race=self.race:outcome(self.roundElapsed,self.contextValue,true).result.race
+ end
  collected.cancelled=cancelled
  collected.duration=collected.duration or self.activeElapsed or 0
  collected.scores=table.clone(self.scores)
@@ -213,6 +280,8 @@ function Match:finish(result,cancelled)
  self.cleanupFailed=not runtimeOK or not hostOK
  if not runtimeOK then self:record("Error",tostring(runtimeError)) end
  if not hostOK then self:record("Error",tostring(hostError)) end
+ self.goals,self.zoneSuppression,self.assetContactCredits,self.race=nil,nil,nil,nil
+ self.occupancyVolumes,self.checkpointVolumes,self.scoringZoneGroups=nil,nil,nil
  self:transition("Results")
  return true
 end
@@ -233,27 +302,31 @@ end
 function Match:beginRound()
  self.round+=1
  self.assetContactCredits={}
+ self.zoneSuppression={}
  self.roundElapsed=0
- local seconds=self:hook("countdown",self.round) or 0
+ local seconds=if self.race then self.config.rules.raceCountdown else self:hook("countdown",self.round) or 0
  assert(Data.finite(seconds) and seconds>=0,"Invalid countdown")
  self.countdown=seconds
  self:transition("Countdown")
 end
 
 local function initialize(self)
+ self.pendingTestOutcome=nil
  return self:guard(function()
   self.run+=1
   self.elapsed,self.roundElapsed,self.round,self.activeElapsed=0,0,0,0
   self.history,self.roundResults,self.scores,self.participantStatus,self.individualScores={},{},{},{},{}
   self.terminal,self.cleanupFailed,self.results,self.presentation=false,false,nil,nil
+ self.visibleAssets,self.nextAssetObservation=nil,nil
   for team in self.config.teams do self.scores[team]=0 end
   for _,participant in self.config.participants do
    self.participantStatus[participant.id]="Preparing"
    if not participant.team then self.scores[participant.id]=0 else self.individualScores[participant.id]=0 end
   end
   self.goals=nil
+  self.race=Race.new(self.config)
   self.contextValue=self:context()
-  self.goals=Goals.new(self.contextValue,self.runtime.defaultDestructionScoring==true)
+  self.goals=Goals.new(self.contextValue,self.runtime.defaultDestructionScoring==true and not self.race)
   self:record("State","Initialized")
   self:hook("initialize")
   self:transition("Preparing");self:hostCall("prepare")
@@ -274,8 +347,21 @@ function Match:start()
 end
 
 function Match:evaluate()
- local outcome=Goals.evaluate(self.goals) or self:hook("evaluate")
+ local outcome=self.pendingTestOutcome or Goals.evaluate(self.goals)
+ if not outcome then
+  if self.race then outcome=self.race:outcome(self.roundElapsed,self.contextValue) else outcome=self:hook("evaluate") end
+ end
  if outcome==nil then return end
+ if self.config.testPossession and self.host.deathSequenceActive and self.host.deathSequenceActive() then
+  self.pendingTestOutcome=immutable(outcome)
+  return
+ end
+ self.pendingTestOutcome=nil
+ if self.race and outcome.result then
+  local result=outcome.result
+  self:record("OutcomeEvaluated",{kind=outcome.kind,winnerParticipant=result.winnerParticipant,
+   winnerTeam=result.winnerTeam,draw=result.draw,reason=result.reason})
+ else self:record("OutcomeEvaluated",{kind=outcome.kind,result=outcome.result}) end
  assert(type(outcome)=="table" and (outcome.kind=="Round" or outcome.kind=="Match"),"Invalid match outcome")
  local payload=outcome.result or {}
  if self.config.mode.goalOutcome=="SharedMission" and (outcome.kind=="Match" or outcome.final==true) and payload.success==nil then
@@ -302,6 +388,7 @@ function Match:step(dt)
  if not Data.finite(dt) or dt<0 or (self.state~="Countdown" and self.state~="Active") then return false end
  return self:guard(function()
   if self.state=="Countdown" and self.host.ready and not self.host.ready(self.contextValue) then return false end
+  if self.pendingTestOutcome then self:evaluate();return end
   self.elapsed+=dt
   if self.state=="Countdown" then
    self.countdown=math.max(0,self.countdown-dt)
@@ -309,6 +396,7 @@ function Match:step(dt)
     self:transition("Active")
     if self.round==1 then self:hook("start") end
     self:hook("startRound",self.round)
+    if self.race then self.race:tick(0,self.contextValue) end
     for _,participant in self.config.participants do
      Goals.event(self.goals,{kind="ParticipantSpawned",participant=participant.id,team=participant.team})
     end
@@ -317,6 +405,7 @@ function Match:step(dt)
    self.roundElapsed+=dt
    self.activeElapsed+=dt
    self:hook("step",dt)
+   if self.race then self.race:tick(self.roundElapsed,self.contextValue) end
    Goals.tick(self.goals,dt)
    self:evaluate()
   end
@@ -346,7 +435,7 @@ function Match:assetContact(event)
   self.contextValue.score(config.scoreTeam,config.points,"Asset contact: "..details.assetId)
  end
  if details.began and config.checkpointReset then
-  Goals.event(self.goals,{kind="CheckpointProgressReset",participant=event.participant})
+  Goals.event(self.goals,{kind="CheckpointProgressReset",participant=event.participant,details={reason="Zone"}})
   self:record("CheckpointProgressReset",{participant=event.participant,assetId=details.assetId})
  end
 end
@@ -354,7 +443,7 @@ end
 -- The host passes this scoped ingress only to trusted simulation producers.
 -- A delayed event from a prior run or round cannot score in a replacement.
 function Match:emitBatch(envelopes)
- if self.state~="Active" then return false end
+ if self.state~="Active" or self.pendingTestOutcome then return false end
  return self:guard(function()
   local accepted=false
   for _,envelope in envelopes do
@@ -362,6 +451,7 @@ function Match:emitBatch(envelopes)
     or envelope.round~=self.round or not events[envelope.kind] then continue end
    if envelope.participant and not self.participantStatus[envelope.participant] then continue end
    local event=immutable(envelope)
+   if self.race then self.race:event(event,self.roundElapsed,self.contextValue) end
    if event.kind=="AssetContacted" then
     self:assetContact(event)
     if event.details and event.details.began then
@@ -369,8 +459,7 @@ function Match:emitBatch(envelopes)
      self:hook("event",event)
     end
    else
-    self:record(event.kind,event)
-    self:hook("event",event)
+    if event.kind~="OccupancySample" then self:record(event.kind,event);self:hook("event",event) end
     Goals.event(self.goals,event)
    end
    accepted=true

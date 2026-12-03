@@ -32,7 +32,7 @@ Radar: Scanner
 Facing / clock: get_facing_direction, get_clock, wait_for_clock, wait_for, variable_has_changed
 Queues & results: command_status, clear_queue, abort_command
 Output & examples: print
-Own state: get_weapon_speed, get_current_coordinates, get_weapon_type, is_weapon_ready, get_turret_direction, get_tank_direction, get_drivetrain_type, get_bus_configuration, get_tank_state
+Own state: get_weapon_speed, get_current_coordinates, get_weapon_type, is_weapon_ready, get_turret_direction, get_tank_direction, get_drivetrain_type, get_bus_configuration, get_tank_state, get_race_state
 
 CPU CYCLES AND TICKS
 
@@ -447,7 +447,7 @@ timestamp: actual server simulation time of acquisition, NOT submission or the m
 range: effective distance of this radar, in studs.
 cone_degrees: effective total cone angle.
 count: number of visible detections.
-detections: immutable nearest-first array. Access its first entry with detections[0], not [1].
+detections: immutable nearest-first array. Access its first entry with detections[0], not [1]. An authorized Arena asset detection may include asset_health and asset_max_health (HP). These fields are null when health is unavailable to the program.
 
 EACH DETECTION
 .type: "tank", "object" (tree, rock, log or practice target), or "wall" (structural cover).
@@ -929,6 +929,9 @@ get_bus_configuration()
 get_tank_state()
   Base CPU cost: 20 ticks
 
+get_race_state()
+  Base CPU cost: 1 ticks
+
 DETAILED REFERENCE
 ────────────────────────────
 
@@ -1064,6 +1067,23 @@ Fresh immutable BW result at invocation after CPU charge. coordinates, chassis, 
 
 RETURNS
 status success/reason null with coordinates, chassis, turret, motion, weapon/readiness/ammo, health, equipment, bus, scanners and simulation metadata. Failure stateUnavailable if a trusted own context is missing/mismatched.
+
+────────────────────────────
+
+COMMAND: get_race_state
+get_race_state()
+Base CPU cost: 1 ticks • Device: own tank
+
+INPUT
+No arguments. Read-only own tank only; no user/tank/world selectors.
+
+HOW IT WORKS
+Fresh immutable BW result at invocation after CPU charge. Arena race authorization, timing, laps, attempts, and the course data permitted by the game mode. Field access pays ordinary read/access costs only. Readiness costs one tier-relative CPU cycle, full snapshot two; other metadata calls cost one tick except tank heading at 0.1. No enemies/maps or new movement permissions.
+
+RETURNS
+status success/reason null with Arena race authorization, timing, laps, attempts, and the course data permitted by the game mode. Failure stateUnavailable if a trusted own context is missing/mismatched.
+In a race, poll get_race_state().authorized before issuing movement. Optional route, gate, and bounds fields are null when withheld. Outside Arena racing the command fails with raceUnavailable.
+
 Snapshots use immutable dictionaries and zero-based arrays. Assign s = get_tank_state() on its own source line, then read s.coordinates.x or s.weapon.readiness.ready. Check s.scanner_count before reading s.scanners[0].cone_degrees.
 No field read repeats introspection charges. One CPU cycle costs your tier's ticks/cycle. A two-cycle snapshot can wait for credit; it reads AFTER that wait. Ordinary print does not waive this fee.
 Current weapons use finite-speed projectiles and unlimited ammo; wheel_count is null because the physics model does not define it. Standalone runtimes without a server clock return null tick/step_seconds. Scanner headings are chassis-relative fixed 45-degree mounts, not a freely steered beam; narrow cones leave gaps. Use actual steer/pivot capability when planning a sweep.
@@ -1097,6 +1117,19 @@ APPENDIX: EXACT OWN-STATE API AND SCANNER SCHEMA
 # BW core self-introspection API — Stage 1
 
 Status: **Stage 1 implemented and automatically verified**. Native Studio acceptance remains pending. Stage2 G1–G5 and all15 personalities are implemented and automatically verified. Stage3 is unimplemented. Scope: own tank only; no map, opponents, targets or privileged geometry. Existing syntax and value types suffice. The existing const/alias analyzer receives static shapes for these immutable results; scalar fields and array/map entries can be passed to ordinary numeric functions without being mistaken for unknown object aliases. Existing mutable/const and shared-reference restrictions remain unchanged.
+
+## Arena racing
+
+`get_race_state()` is a one-tick, zero-argument, read-only query for the calling tank. In an active Arena race it provides `race_status`, `authorized`, `lap`, `total_laps`, `attempt`, `total_attempts`, `elapsed` in server seconds, `completed`, and `recovery_available`. It returns `raceUnavailable` outside a race. Wait for `authorized` before issuing movement commands. The Arena runs the program during countdown so it can wait for the server signal.
+
+The mode selects the available static course fields. None withholds geometry. Next provides `next_checkpoint`. Route also provides immutable zero-based `route`, assigned `start`, and `finish`. Static also provides `bounds` and an immutable zero-based `terrain` array of coarse course samples with `position` and `material`. A gate has `id`, `name`, and `position` with world `x`, `y`, and `z` in studs. Unavailable fields are null. Geometry is derived from the pinned course. The route is cached as an immutable BW value and contains no opponent positions, live hazards, or concealed assets.
+
+```text
+race = get_race_state()
+while race.status == "success" and not race.authorized:
+    wait_for_clock(get_clock().time + 0.2)
+    race = get_race_state()
+```
 
 ## Runtime, values and authority
 
@@ -1265,6 +1298,10 @@ For a Garage-enabled tank, `get_bus_configuration()` and `get_tank_state().bus` 
 # BW Scanner terrain observations (G5)
 
 `Scanner(angle)` / `Scanner(position=index)` are unchanged. Their successful immutable result now includes `.terrain`, alongside the existing count/detections/nearest-object fields. No `scan_ground` command exists. Submission remains **one tick**, plus ordinary argument/field/expression costs and existing sensor acquisition/queue/cooldown time. Terrain is collected in the same authoritative operation/timestamp; it adds no player CPU fee or separate scan.
+
+## Arena asset health
+
+A visible object detection has `asset_health` and `asset_max_health` in health points when the placed asset explicitly enables Bunny health and its Arena visibility policy permits the observing tank. Both fields are null for hidden, unauthorized, or non-asset detections. This extends the same line-of-sight acquisition and consumes no extra CPU fee.
 
 ## Equipment, geometry and query budget
 

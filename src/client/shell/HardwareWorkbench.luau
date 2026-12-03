@@ -179,6 +179,30 @@ function Workbench:slider(parent, scroll, color, y, change, step, read)
  end
 end
 
+function Workbench:allocate(id, amount)
+ local device = self.currentDevices[id]
+ local maximum = device.maximum
+ if maximum and amount > maximum + 1e-8 then
+  local row = self.rows[id]
+  if not self.drag or not self.drag.reportedLimit then
+   if self.drag then self.drag.reportedLimit = true end
+   row.limitNotice.Text = string.format("This game limits this device to %g%% of the bus", maximum)
+   row.noticeVersion = (row.noticeVersion or 0) + 1
+   local version = row.noticeVersion
+   row.title.Visible, row.limitNotice.Visible = false, true
+   task.delay(2, function()
+    if row.limitNotice.Parent and row.noticeVersion == version then
+     row.title.Visible, row.limitNotice.Visible = true, false
+    end
+   end)
+  end
+  amount = maximum
+ elseif self.drag then
+  self.drag.reportedLimit = false
+ end
+ if amount ~= device.allocation then self.callbacks.allocate(id, amount) end
+end
+
 function Workbench:rebuild(devices, busCount, tuning, movable)
  self:cancelDrag()
  for _, connection in self.connections do connection:Disconnect() end
@@ -223,7 +247,13 @@ function Workbench:rebuild(devices, busCount, tuning, movable)
   icon(row,kind,color,.15)
   local title = Devices.label(row,"",.84,26,.15,0)
   title.Position=UDim2.new(.15,17,0,0);title.Size=UDim2.new(.84,-18,0,26)
-  local update = self:slider(row, self.callbacks.scroll or self.left, color, 27, function(value) self.callbacks.allocate(id, value * 100) end,
+  local limitNotice = Devices.label(row, "", .84, 26, .15, 0)
+  limitNotice.Name = "ArenaBusLimitNotice"
+  limitNotice.Position, limitNotice.Size = title.Position, title.Size
+  limitNotice.TextColor3 = Color3.fromRGB(255, 133, 133)
+  limitNotice.TextSize = 11
+  limitNotice.TextWrapped, limitNotice.Visible = true, false
+  local update = self:slider(row, self.callbacks.scroll or self.left, color, 27, function(value) self:allocate(id, value * 100) end,
    .01, function() return self.currentDevices[id].allocation / 100 end)
   if movable then
    local assignment = button(row, "Move to bus ›", background, UDim2.new(.9, 0, 0, 22), UDim2.new(.05, 0, 0, 51))
@@ -231,7 +261,7 @@ function Workbench:rebuild(devices, busCount, tuning, movable)
     if self.callbacks.active() then self:chooseBus(id, row, busCount) end
    end)
   end
-  self.rows[id] = {title = title, slider = update, segment = segment, trunk = trunk, row = row}
+  self.rows[id] = {title = title, limitNotice = limitNotice, slider = update, segment = segment, trunk = trunk, row = row}
  end
  for _, bus in self.buses do
   for index, id in bus.ids do

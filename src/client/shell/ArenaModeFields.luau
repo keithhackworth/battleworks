@@ -1,13 +1,14 @@
 local Catalog=require(game.ReplicatedStorage.Shared.ComponentCatalog)
+local BusLimits=require(game.ReplicatedStorage.Shared.ArenaBusLimits)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local Fields={}
-Fields.categories={"General","Teams & Players","Combat & Equipment","Goals","Match Rules","Respawning","World Selection"}
+Fields.categories={"General","Teams & Players","Combat & Equipment","Goals","Racing","Match Rules","Respawning","World Selection"}
 Fields.general={"name","description","instructions","thumbnail","enabled"}
 Fields.labels={name="Display name",description="Description",instructions="Player instructions",
  thumbnail="Roblox thumbnail asset ID",enabled="Game mode enabled",formats="Supported competition formats",selection="World selection"}
 local groups={
  ["Teams & Players"]={"manual","bunny"},
- ["Combat & Equipment"]={"weapons","equipment","friendlyFire"},
+ ["Combat & Equipment"]={"weapons","equipment","friendlyFire","turretLevelMinimum","turretOverrideMaximum","turretMaximumElevation"},
  Goals={"enemyScore","friendlyPenalty","environmentKills","environmentPoints","environmentLastAttacker","environmentCreditWindow"},
  ["Match Rules"]={"duration","scoreLimit","overtime","overtimeLimit"},
  Respawning={"respawn","respawnDelay","spawnProtection"},
@@ -17,6 +18,9 @@ local details={
  bunny={"Allow Bunny program control","A validated Bunny program operates the tank."},
  weapons={"Weapons enabled"},equipment={"Allowed weapons",nil,"weapons"},
  friendlyFire={"Friendly fire"},
+ turretLevelMinimum={"Limit turret depression to 0°","The turret cannot aim below the chassis plane."},
+ turretOverrideMaximum={"Override maximum turret elevation","Keep the installed tank’s upper limit when off."},
+ turretMaximumElevation={"Maximum turret elevation","Applies when the maximum override is enabled.","turretOverrideMaximum","degrees"},
  enemyScore={"Enemy destruction points"},
  environmentKills={"Environmental kill scoring","Credits supported hazards when a participant caused the death."},
  environmentPoints={"Environmental destruction points","Points for an attributed hostile environmental kill.", "environmentKills"},
@@ -32,6 +36,25 @@ local details={
  spawnProtection={"Spawn protection","Protection granted after spawning. Firing ends protection.","respawn","sec"},
 }
 
+for _,category in BusLimits.categories do
+ table.insert(groups["Combat & Equipment"],category.rule)
+ details[category.rule]={category.label.." bus maximum","100% keeps the normal bus budget. 0% disables allocation.",nil,"%"}
+end
+
+for _,suffix in {"","TeamA","TeamB"} do
+ for _,key in {"projectileTanks","projectileAssets","projectileObjectiveGroup","collisionTanks","collisionAssets","collisionObjectiveGroup","environmentTanks"} do
+  local id=key..suffix
+  table.insert(groups["Combat & Equipment"],id);details[id]={}
+ end
+ if suffix~="" then
+  for _,key in {"turretTeamOverride","turretLevelMinimum","turretOverrideMaximum","turretMaximumElevation"} do
+   local id=key..suffix
+   table.insert(groups["Combat & Equipment"],id)
+   details[id]={nil,nil,if key=="turretTeamOverride" then nil elseif key=="turretMaximumElevation" then "turretOverrideMaximum"..suffix else "turretTeamOverride"..suffix}
+  end
+ end
+end
+
 local function readable(id)
  local text=id:gsub("(%l)(%u)","%1 %2"):gsub("[_-]"," "):lower()
  return text:sub(1,1):upper()..text:sub(2)
@@ -46,10 +69,17 @@ end
 function Fields.rules(category,schema)
  local list={}
  for _,id in groups[category] or {} do if schema[id] then table.insert(list,id) end end
+ if category=="Racing" then
+  if schema.raceEnabled then table.insert(list,"raceEnabled") end
+  local racing={}
+  for id in schema do if id~="raceEnabled" and id:sub(1,4)=="race" then table.insert(racing,id) end end
+  table.sort(racing)
+  for _,id in racing do table.insert(list,id) end
+ end
  if category=="Match Rules" then
   local extra={}
   for id in schema do
-   if not details[id] then table.insert(extra,id) end
+   if not details[id] and id:sub(1,4)~="race" then table.insert(extra,id) end
   end
   table.sort(extra)
   for _,id in extra do table.insert(list,id) end
@@ -88,7 +118,7 @@ function Fields.setPermission(mode,schema,id,host,enabled)
  table.sort(list)
 end
 function Fields.available(mode,schema,id)
- local parent=details[id] and details[id][3]
+ local parent=if id~="raceEnabled" and id:sub(1,4)=="race" then "raceEnabled" else details[id] and details[id][3]
  local rule=parent and schema[parent]
  return not rule or (Fields.available(mode,schema,parent) and (Fields.value(mode,parent,rule)==true
   or Fields.permission(mode,parent,rule,true) or Fields.permission(mode,parent,rule,false)))
@@ -127,6 +157,7 @@ function Fields.errors(mode,schema)
    if not Data.finite(value) or value<rule.min or value>rule.max or (rule.kind=="integer" and value%1~=0) then
     errors[id]=string.format("Enter %s from %g to %g.",if rule.kind=="integer" then "a whole number" else "a number",rule.min,rule.max)
    end
+  elseif rule.kind=="id" and value~="" and not Data.id(value) then errors[id]="Enter a valid objective requirement ID or leave blank."
   elseif rule.kind=="reference" and not Data.reference(value) then errors[id]="Enter a valid catalog reference." end
  end
  return errors

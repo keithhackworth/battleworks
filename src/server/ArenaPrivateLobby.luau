@@ -2,6 +2,7 @@ local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Formats=require(Shared.ArenaFormats)
 local Metadata=require(Shared.ArenaWorldMetadata)
+local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Setup=require(script.Parent.ArenaMatchSetup)
 local Match=require(script.Parent.ArenaMatch)
 local Lobby={}
@@ -65,6 +66,17 @@ end
 
 function Lobby:world(service,lobby)
  local choice=assert(lobby.world,"Select a world")
+ if choice.kind=="Game" then
+  assert(service.authoredRotation==true,"Published world games are temporarily unavailable")
+  local pointer=service.catalog:getPointer("game",choice.id)
+  assert(pointer and pointer.active,"Published game is unavailable")
+  local snapshot=assert(service:getPublished("game",choice.id,choice.version),"Published game version unavailable")
+  local value=snapshot.value
+  local document,specs=self.options.setup.validateWorld(value.document)
+  value.document=document
+  value.bodies=specs and MarkerValidation.collisionBoxes(document,specs)
+  return value,snapshot.version
+ end
  if choice.kind=="Published" then
   local pointer=service.catalog:getPointer("world",choice.id)
   assert(pointer and pointer.active and pointer.version==choice.version,"Published world changed. Select the latest revision.")
@@ -88,10 +100,20 @@ function Lobby:choices(service,lobby)
  for _,item in service:listPublished("world") do
   if item.active then table.insert(worlds,{kind="Published",id=item.id,version=item.version,name=item.summary.name}) end
  end
+ if service.authoredRotation==true then
+  for _,item in service:listPublished("game") do
+   if item.active then
+    table.insert(worlds,{kind="Game",id=item.id,version=item.version,name=item.summary.name,
+     worldName=item.summary.worldName,category=item.summary.category})
+   end
+  end
+ end
  local modes={}
  if lobby.world then
   local world=self:world(service,lobby)
-  for _,entry in Setup.modes(service,lobby.host,false) do
+  local entries=if lobby.world.kind=="Game" then {{mode=world.mode,version=lobby.world.version}}
+   else Setup.modes(service,lobby.host,false)
+  for _,entry in entries do
    local mode=entry.mode
    local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
    local result={id=mode.id,version=entry.version,name=mode.name,formats={},rules={}}
@@ -102,7 +124,7 @@ function Lobby:choices(service,lobby)
      eligible=evaluated.eligible,issues=evaluated.issues,defaults=evaluated.rules}
    end
    for id,rule in descriptor.rules do
-    if rule.privateOverride and table.find(mode.privateOverrides or {},id) then result.rules[id]=rule end
+    if lobby.world.kind~="Game" and rule.privateOverride and table.find(mode.privateOverrides or {},id) then result.rules[id]=rule end
    end
    table.insert(modes,result)
   end
@@ -111,12 +133,15 @@ function Lobby:choices(service,lobby)
 end
 
 function Lobby:evaluate(service,lobby,mode,world,id,rules)
- local published=lobby.world.kind=="Published"
- local result=service:evaluate(mode,lobby.world.id,world,id,{private=not published,privateRules=rules})
+ local authored=lobby.world.kind=="Game"
+ if authored then assert(not next(rules or {}),"Published games use their configured rules") end
+ local published=authored or lobby.world.kind=="Published"
+ local result=service:evaluate(mode,if authored then world.document.id else lobby.world.id,world,id,
+  {private=not published,authored=authored,privateRules=rules})
  if result.eligible then
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
   local format=Formats.find(mode,id,descriptor)
-  local ok,reason=self.options.setup.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers)
+  local ok,reason=self.options.setup.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,result.rules)
   if not ok then result.eligible=false;table.insert(result.issues,reason) end
  end
  return result
@@ -126,8 +151,13 @@ function Lobby:selection(service,lobby,rules)
  local world,version=self:world(service,lobby)
  local choice=assert(lobby.mode,"Choose a game mode")
  local mode
- for _,entry in Setup.modes(service,lobby.host,false) do
-  if entry.mode.id==choice.id and entry.version==choice.version then mode=entry.mode;break end
+ if lobby.world.kind=="Game" then
+  assert(choice.id==world.mode.id and choice.version==version,"Select the published game format")
+  mode=world.mode
+ else
+  for _,entry in Setup.modes(service,lobby.host,false) do
+   if entry.mode.id==choice.id and entry.version==choice.version then mode=entry.mode;break end
+  end
  end
  assert(mode,"Game mode is no longer available")
  local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
@@ -159,7 +189,7 @@ function Lobby:view(actor,lobby)
  local world=lobby.world
  if world and actor~=lobby.host and world.kind=="Saved" then world={kind=world.kind,name=world.name or "Host's saved world"} end
  return {host=lobby.host,members=members,world=world,mode=lobby.mode,format=lobby.format,shape=lobby.shape,
-  rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(),
+  rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(actor),
   editor=lobby.editor and actor==lobby.host,travelPending=lobby.match and lobby.match.travelRecord~=nil}
 end
 
@@ -171,10 +201,10 @@ end
 function Lobby:start(service,lobby)
  assert(not lobby.match or lobby.match.state=="Results","A match is already running")
  local configuration=self:selection(service,lobby,lobby.rules)
+ local rules=configuration.checked.rules
  local slots,keys={},{}
  local function add(user,kind,tankId,team,id,ready)
   local mode=configuration.mode
-  local rules=configuration.checked.rules
   local tank,reason,assets=self.options.setup.resolveTank(user or lobby.host,{kind=kind,tankId=tankId},mode,rules)
   assert(tank,reason)
   if user then
@@ -206,7 +236,7 @@ function Lobby:start(service,lobby)
  for index,bot in lobby.bots do add(nil,bot.kind,bot.tankId,bot.team,"bot_"..index) end
  table.sort(slots,function(a,b)return a.id<b.id end)
  if configuration.runtime.validateParticipants then
-  local ok,reason=configuration.runtime.validateParticipants(slots)
+  local ok,reason=configuration.runtime.validateParticipants(slots,rules)
   assert(ok,reason)
  end
  local format=configuration.format
@@ -218,7 +248,7 @@ function Lobby:start(service,lobby)
   end
   for team,size in format.teams do assert(counts[team]==size,"Fill exactly "..size.." slots for "..team) end
  end
- local ok,reason=self.options.setup.validateTanks(configuration.world,configuration.mode,format.teams,slots,format.maxPlayers)
+ local ok,reason=self.options.setup.validateTanks(configuration.world,configuration.mode,format.teams,slots,format.maxPlayers,rules)
  assert(ok,reason)
  local id=self.options.id()
  local worldVersion=configuration.version
@@ -235,9 +265,10 @@ function Lobby:start(service,lobby)
   worldVersion=snapshot.version
  end
  local config=Match.configuration({id=id,classification="Private",hostUserId=lobby.host,format=lobby.format,
+  publicationId=if lobby.world.kind=="Game" then lobby.world.id else nil,
   world={version=worldVersion,document=configuration.world.document,metadata=configuration.world.metadata},
   mode=configuration.mode,modeVersion=lobby.mode.version,rules=configuration.checked.rules,objectives=configuration.checked.objectives,
-  teams=format.teams,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=slots})
+  teams=format.teams,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=slots,teamNames=configuration.world.teamNames})
  assert(not lobby.closed,"Lobby closed")
  for key in keys do self.reservations[key]=lobby end
  lobby.launching=self.options.transport~=nil
@@ -389,7 +420,7 @@ function Lobby:request(service,actor,action,args)
    elseif action=="World" then
     local choice
     for _,world in self:choices(service,{host=actor}).worlds do
-     if args.kind==world.kind and args.id==world.id then choice=world;break end
+     if args.kind==world.kind and args.id==world.id and (world.kind~="Game" or args.version==world.version) then choice=world;break end
     end
     assert(choice,"World unavailable")
     local _,_,identity=self:world(service,{world=choice,host=actor})

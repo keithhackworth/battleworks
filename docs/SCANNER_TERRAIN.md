@@ -2,6 +2,10 @@
 
 `Scanner(angle)` / `Scanner(position=index)` are unchanged. Their successful immutable result now includes `.terrain`, alongside the existing count/detections/nearest-object fields. No `scan_ground` command exists. Submission remains **one tick**, plus ordinary argument/field/expression costs and existing sensor acquisition/queue/cooldown time. Terrain is collected in the same authoritative operation/timestamp; it adds no player CPU fee or separate scan.
 
+## Arena asset health
+
+A visible object detection has `asset_health` and `asset_max_health` in health points when the placed asset explicitly enables Bunny health and its Arena visibility policy permits the observing tank. Both fields are null for hidden, unauthorized, or non-asset detections. This extends the same line-of-sight acquisition and consumes no extra CPU fee.
+
 ## Equipment, geometry and query budget
 
 `sensor.standard` explicitly supports `GroundObservations=true`. Other installed sensor definitions without that flag return unsupported terrain observations. Own-state scanner metadata exposes `ground_observations` (equipped capability) and `ground_operational` (capability with nonzero allocation/range). Disabled/absent devices still return the existing Scanner failure before acquisition. Terrain never bypasses bus performance, mounting, range, field of view, cooldown, server rate limits or occupancy authorization.

@@ -8,6 +8,7 @@ local Hardware=require(Shared.BWChassis)
 local Motion=require(Shared.VehicleMotion)
 local Effects=require(Shared.DamageEffects)
 local Battle=require(script.Parent.LocalBattle)
+local Command=require(Shared.InputCommand)
 local R={};R.__index=R
 -- Used only for owned tanks without an assigned or session program.
 local drivingDrill=[[
@@ -57,7 +58,7 @@ function R:resetPool(count,prefix)
  return complete
 end
 function R:canSwitchMode(tank)
- return tank.arenaMatchId~=nil or tank.personality~=nil or self.options.programAutonomy==true
+ return not tank.arenaTestPossessable and (tank.arenaMatchId~=nil or tank.personality~=nil or self.options.programAutonomy==true)
 end
 function R:reading(member,message)
  local tank=member.tank
@@ -336,6 +337,7 @@ function R:request(player,action,requestId,id,epoch)
  return false
 end
 function R:scoreActor(tank)
+ if tank.sandbox then return nil end
  if tank.occupant and (tank.state.controlMode=="Manual" or tank.ownedTankId) then return self.scores[tank.occupant] end
  return tank.slot and self.tankScores[tank.slot.index]
 end
@@ -356,14 +358,14 @@ function R:tryRespawn(member)
  member.respawnTank=nil;member.respawnRetryAt=nil
  self:seatReplacement(member,tank,if tank.course then "Course restarted. You’re back at the start." else "Respawned in your tank.")
 end
-function R:seatReplacement(member,tank,message)
+function R:seatReplacement(member,tank,message,mode)
  self.options.characters:seat(member.player,tank.state.position)
  if tank.prompt then tank.prompt.Enabled=false end
  member.tank=tank;tank.occupant=member.player.UserId
  local slot=tank.slot
  slot.epoch+=1;slot.generation=tank.state.generation
  tank.state.public=true;tank.state.controlEpoch=slot.epoch;tank.state.occupantUserId=tank.occupant
- tank.state.controlMode=if tank.arenaAutoOnly then "Auto" else "Manual"
+ tank.state.controlMode=mode or (if tank.arenaAutoOnly then "Auto" else "Manual")
  if tank.ownedTankId then tank.bwSource=tank.ownedSource end
  tank.state.personalityName=tank.personality and tank.personality.name
  tank.state.personalityId=tank.personality and tank.personality.id
@@ -371,6 +373,36 @@ function R:seatReplacement(member,tank,message)
  tank.hitbox:SetAttribute("OccupantUserId",tank.occupant)
  member.revision+=1;self.options.select(member.player,tank,member,true);self:notify(member,message)
 end
+local function clearPossessionInput(tank)
+ tank.command=Command.neutral()
+ tank.tickCommand=Command.neutral()
+ tank.lastInput=0
+ tank.requireFireRelease=true
+end
+
+function R:possessTestTank(member,tank,manual)
+ assert(member.inBattle and tank.arenaTestPossessable and (not tank.occupant or tank.occupant==member.player.UserId),"Test tank unavailable")
+ local previous=member.tank
+ if previous==tank then return end
+ if previous then
+  clearPossessionInput(previous)
+  previous.occupant=nil
+  previous.state.occupantUserId=nil
+  previous.slot.epoch+=1
+  previous.state.controlEpoch=previous.slot.epoch
+  previous.hitbox:SetAttribute("OccupantUserId",nil)
+  previous.arenaManualOverride=nil
+  previous.state.controlMode=if previous.arenaTestBunny and BW.running(previous) then "Auto" else "Manual"
+  previous.requireFireRelease=not (previous.arenaTestBunny and BW.running(previous))
+  BW.sync(previous)
+ end
+ clearPossessionInput(tank)
+ tank.arenaManualOverride=manual or nil
+ -- Keep the interpreter in place. The fixed step suspends it during the lease.
+ if manual then tank.state.bwRunning=false else tank.requireFireRelease=false end
+ self:seatReplacement(member,tank,nil,if manual then "Manual" else "Auto")
+end
+
 function R:destroyed(tank,killer,characterAlreadyDied,cause)
  if tank.state.publicRetired then return end
  if tank.arenaMatchId then
@@ -379,7 +411,11 @@ function R:destroyed(tank,killer,characterAlreadyDied,cause)
   tank.hitbox.CanQuery=false
   if self.options.testTankDestroyed then self.options.testTankDestroyed(tank,killer,cause or (if characterAlreadyDied then "Self" else "Environment")) end
   local member=tank.occupant and self.members[tank.occupant]
-  if member then self:release(member,"Arena test tank destroyed.",false)
+  if tank.arenaTestPossessable then
+   tank.arenaDeathUntil=(self.options.testClock or self.options.clock)()+Config.TestDeathSequence
+   tank.state.editorDeathSequence=Config.TestDeathSequence
+   clearPossessionInput(tank)
+  elseif member then self:release(member,"Arena test tank destroyed.",false)
   else clearControl(tank,"Arena test tank destroyed.") end
   return
  end

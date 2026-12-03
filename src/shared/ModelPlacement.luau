@@ -126,7 +126,7 @@ function Placement.place(assets,spec,arena,destination,builtins)
   for _,n in spec.stretch do if not finite(n) or n<.001 or n>1000 then return nil,"Invalid stretch factors" end end
  end
  if spec.shape then
-  local model,bounds=Shapes.model(spec.shape)
+  local model,bounds=Shapes.model(spec.shape,spec.stretch)
   local pose=table.clone(spec);pose.bounds=bounds
   Shapes.pose(model,pose)
   model.Name=spec.id;model.Parent=destination
@@ -152,6 +152,10 @@ function Placement.place(assets,spec,arena,destination,builtins)
   for _,part in clone:GetDescendants() do
    if part:IsA("LuaSourceContainer") or (part:IsA("BasePart") and Visual.isSnapNode(part.Name)) then part:Destroy()
    elseif part:IsA("BasePart") then part.Anchored=true; part.CanCollide=false; part.CanTouch=false; part.CanQuery=false end
+  end
+  if spec.tint then
+   local color=Color3.fromRGB(table.unpack(spec.tint))
+   for _,part in Visual.parts(clone) do part.Color=color end
   end
   Placement.pose(clone,template:GetScale(),spec)
   local folder=destination

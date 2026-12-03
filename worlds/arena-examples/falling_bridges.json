@@ -1,0 +1,426 @@
+{
+  "schemaVersion": 2,
+  "id": "falling_bridges",
+  "name": "Falling Bridges",
+  "description": "Two independently destructible crossings with timed restoration.",
+  "settings": {
+    "width": 220,
+    "depth": 170,
+    "ground": {
+      "material": "Sand",
+      "color": [
+        153,
+        134,
+        93
+      ]
+    },
+    "boundary": true
+  },
+  "objects": [
+    {
+      "id": "west_bank",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -72,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        4.0,
+        17.5
+      ],
+      "solid": true,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ]
+    },
+    {
+      "id": "east_bank",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        72,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        4.0,
+        17.5
+      ],
+      "solid": true,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ]
+    },
+    {
+      "id": "north_west",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -36,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North west deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "north_center",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North center deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "north_east",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        36,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North east deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_west",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -36,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South west deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_center",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South center deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_east",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        36,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South east deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "All",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "north_safety_net",
+      "name": "North ravine hazard",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        0,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        13.5,
+        1.2,
+        2.5
+      ],
+      "solid": false,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "contactEffects": {
+        "damage": "Destroy",
+        "force": "None",
+        "visual": "Flash"
+      }
+    },
+    {
+      "id": "south_safety_net",
+      "name": "South ravine hazard",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        0,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        13.5,
+        1.2,
+        2.5
+      ],
+      "solid": false,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "contactEffects": {
+        "damage": "Destroy",
+        "force": "None",
+        "visual": "Flash"
+      }
+    }
+  ],
+  "spawns": [],
+  "gameplay": {
+    "markers": [
+      {
+        "id": "alpha_spawn",
+        "kind": "TeamSpawnGroup",
+        "position": [
+          -72,
+          0,
+          0
+        ],
+        "heading": 0,
+        "properties": {
+          "spacing": 15,
+          "elevation": 20
+        },
+        "team": "alpha",
+        "capacity": 2
+      },
+      {
+        "id": "bravo_spawn",
+        "kind": "TeamSpawnGroup",
+        "position": [
+          72,
+          0,
+          0
+        ],
+        "heading": 0,
+        "properties": {
+          "spacing": 15,
+          "elevation": 20
+        },
+        "team": "bravo",
+        "capacity": 2
+      }
+    ]
+  }
+}

@@ -40,9 +40,10 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
   screens.InnovationLab=require(script.Parent.ShellInnovationLab)
  end
  context.join=function() session:join() end
- function self.playWorld(document,revision)
+ function self.playWorld(document,revision,sandbox)
   if session.mode~="Menu" then return false end
   self.playtest={document=document,revision=revision}
+  if sandbox and options.joinSandbox then return options.joinSandbox() end
   return session:join()
  end
  context.playWorld=self.playWorld

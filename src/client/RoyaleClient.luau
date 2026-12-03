@@ -44,6 +44,10 @@ function Client.start(inLab)
   table.clear(shifts)
   if reading and reading.mode=="OnFoot" then sprintRemote:FireServer(false,reading.revision)end
  end
+ function gameplay:canCycleTestTank()
+  local controls=battle.inputController
+  return sessionActive and controls.focused and not controls.menuOpen and not controls.textEntryActive and not controls.studioDemoOpen and not battle:isBunnyEditorOpen()
+ end
  function gameplay:setActive(enabled)
   sessionActive=enabled
   if not enabled then stopSprint()end
@@ -66,6 +70,12 @@ end
     royale=true,garageRequest=garageRequest,
     onHome=if startsAtHome then grounds.openHome else nil,
     integratedEditor=startsAtHome,
+    joinSandbox=if not inLab then function()
+     destination="WorldSandbox"
+     local joined=session:join()
+     destination=nil
+     return joined
+    end else nil,
     joinArenaTest=if not inLab then function()
      destination="ArenaEditorTest"
      local joined=session:join()
@@ -271,7 +281,26 @@ end
   request("Exit")
   return Enum.ContextActionResult.Sink
  end,false,3000,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
+ local worldSession=not inLab and network:FindFirstChild("BattleSession")
+ if worldSession then
+  worldSession.OnClientEvent:Connect(function(requestId,_,message)
+   if requestId~=0 or not shell then return end
+   local editor=shell.manager.screens.WorldEditor
+   if editor and editor.library then editor.library.status.Text=message end
+   shell.manager:get("Lobby"):setStatus(false,message)
+  end)
+ end
  request("Sync")
+ if startsAtHome and network:GetAttribute("WorldSandboxArrival")==true then
+  task.spawn(function()
+   local ok,result=pcall(worldRequest,"Bootstrap")
+   if ok and result.ok and result.launch and result.sandbox and session.mode=="Menu" then
+    ensureShell().playWorld(result.document,result.revision,true)
+   else
+    ensureShell().manager:get("Lobby"):setStatus(false,if ok and result.message then result.message else "Could not load the saved sandbox. Open World Editor and try again.")
+   end
+  end)
+ end
  if grounds then
   grounds.registerPrivate(function()
    if session.mode~="Menu" then return false,"Return to the menu first." end

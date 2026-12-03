@@ -24,8 +24,8 @@ function Scanner.identity(record)
 	local name=record.tankName or record.state.tankType or "Tank"
 	return owner.."."..name.."#"..tostring(record.id)
 end
-function Scanner.new(world,scene,affiliation)
-	return setmetatable({world=world,scene=scene,affiliation=affiliation,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
+function Scanner.new(world,scene,affiliation,assetHealth)
+	return setmetatable({world=world,scene=scene,affiliation=affiliation,assetHealth=assetHealth,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
 end
 function Scanner:execute(source,angle,time,hardware,observationTime)
  -- Range is explicit hardware data, independent of operating/acquisition performance.
@@ -121,7 +121,10 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
    affiliation=affiliation or (if source.teamId~=nil and source.teamId==record.teamId then "teammate" else "enemy")
   end
   local kind,objectId,objectName=objectInfo(hit.Instance)
+  local health,maximum
+  if not tank and objectId and self.assetHealth then health,maximum=self.assetHealth(source,hit.Instance,time) end
   table.insert(detections,Value.dictionary({type=if tank then "tank" else kind,distance=entry.distance,
+   asset_health=health or Value.Null,asset_max_health=maximum or Value.Null,
    object_id=if not tank and objectId then objectId else Value.Null,name=if not tank and objectName then objectName else Value.Null,
    relative_direction=Geometry.bearing(yaw,hit.Position-origin),world_direction=Geometry.worldBearing(hit.Position-origin),player=if tank then Scanner.identity(record) else Value.Null,relation=affiliation or Value.Null,
    point=Value.dictionary({x=hit.Position.X,y=hit.Position.Y,z=hit.Position.Z},true)},true))

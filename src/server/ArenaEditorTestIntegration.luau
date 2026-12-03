@@ -2,6 +2,7 @@ local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Components=require(Shared.VehicleComponents)
 local Hardware=require(Shared.BWChassis)
+local BusLimits=require(Shared.ArenaBusLimits)
 local Assemblies=require(Shared.VehicleAssemblies)
 local Programs=require(script.Parent.PlaygroundPrograms)
 local Compatibility=require(script.Parent.BWProgramCompatibility)
@@ -29,7 +30,7 @@ function Integration.install(options)
    options.installWorld(player,canonical,specs,settings,if reset then "ArenaTestReset" else "ArenaTest")
   end,
   restore=function() assert(options.restoreWorld()) end,
-  spawnClear=options.spawnClear,
+  spawnClear=options.spawnClear,resetRaceWorld=options.resetRaceWorld,
   spawn=function(matchId,run,round,slot,index,pose,life)
    local config=slot.tank
    local id=string.format("%s:%d:%d:%s",matchId,run,round,slot.id)
@@ -60,6 +61,14 @@ function Integration.install(options)
    if tank.promptConnection then tank.promptConnection:Disconnect() end
    options.removeTank(tank.id,tank)
   end,
+  possess=function(user,tank,manual)
+   local member=assert(royale.members[user],"Test participant left")
+   if tank then
+    royale:possessTestTank(member,tank,manual)
+   elseif member.tank then
+    royale:release(member,"No test tank is currently available.",false)
+   end
+  end,
   unseat=function(user)
    local member=royale.members[user]
    if member and member.tank then royale:release(member,"Resetting Arena round.",false,true) end
@@ -81,11 +90,11 @@ function Integration.install(options)
   if runtime and runtime.occupant then return nil,"Wait until the owned tank is vacant" end
   return options.resolveOwned(profile.record,tankId)
  end
- local function stock(model,kind)
+ local function stock(model,kind,rules)
   local assembly=Assemblies[model]
   if not assembly then return nil,"Select a supported stock tank" end
   local vehicle=Components.resolve(assembly)
-  local hardware=Hardware.default(vehicle.Computer.Tier,vehicle)
+  local hardware=BusLimits.fitStock(Hardware.default(vehicle.Computer.Tier,vehicle),rules)
   local source=if kind=="Bunny" then Programs[1].source else nil
   if source then
    local program=assert(Compatibility.parse(source))
@@ -96,10 +105,10 @@ function Integration.install(options)
  worlds.arenaHost=host
  worlds.arenaTests=Sessions.new({
   checkDeployment=Host.checkDeployment,
-  validateTanks=function(world,mode,teams,participants,maxPlayers)
+  validateTanks=function(world,mode,teams,participants,maxPlayers,rules)
    local vehicles={}
    for _,slot in participants do table.insert(vehicles,Components.resolve(Components.decodeAssembly(slot.tank.assembly))) end
-   return Host.checkDeployment(world,mode.id,teams,vehicles,maxPlayers)
+   return Host.checkDeployment(world,mode.id,teams,vehicles,maxPlayers,rules or mode.rules)
   end,
   validateWorld=function(document) return worlds:validate(document) end,
   ownsSource=function(actor,id,identity)
@@ -123,21 +132,22 @@ function Integration.install(options)
    end
    return choices
   end,
-  resolveTank=function(actor,slot,_,rules)
+  resolveTank=function(actor,slot,_,rules,testBehavior)
    local model=type(slot.tankId)=="string" and slot.tankId:match("^stock:(%a+)$")
-   local autoOnly=slot.kind=="Player" and rules.manual==false
+   local autoOnly=rules.manual==false and (testBehavior~=nil or slot.kind=="Player")
    if model=="Boomer" or model=="Rattler" then
-    local tank,reason=stock(model,if autoOnly then "Bunny" else slot.kind)
+    local tank,reason=stock(model,if testBehavior=="Bunny" or (autoOnly and not testBehavior) then "Bunny" else slot.kind,rules)
     if tank then tank.autoOnly=autoOnly end
     return tank,reason
    end
-   if slot.kind~="Player" then return nil,"Select a stocked test tank" end
+   if slot.kind~="Player" and not testBehavior then return nil,"Select a stocked test tank" end
    local resolved,reason=owned(actor,slot.tankId)
-   if not resolved or resolved.programError then return nil,reason or resolved.programError end
+   if not resolved or resolved.programError then return nil,reason or (resolved and resolved.programError) end
    return OwnedLoadout.snapshot(resolved,rules)
   end,
   newId=function() return "m_"..options.http:GenerateGUID(false) end,
   createHost=function(config) return host:create(config) end,
+  possessionHost=host,
  })
  local setup=table.clone(worlds.arenaTests.options)
  local resolve=setup.resolveTank

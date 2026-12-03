@@ -232,6 +232,28 @@ do
  ArenaService.roblox=original
  os.clock=baseClock
 end
+do
+ local now=os.clock()
+ local clock=os.clock
+ os.clock=function() return now+400 end
+ local sandbox=require("WorldEditorDocument").editorFresh()
+ sandbox.id="no_start_sandbox"
+ local saved=worlds.OnServerInvoke(second,"Save",{document=sandbox,revision=0})
+ check(saved.ok,"Playground saves a blank sandbox")
+ local launched=worlds.OnServerInvoke(second,"SandboxPlay",{id=sandbox.id,revision=saved.revision})
+ check(launched.ok and launched.launch,"Playground installs the sandbox without an Arena match: "..tostring(launched.message))
+ remote.OnServerEvent:Fire(second,"Join",900,nil,"WorldSandbox")
+ local sandboxTank
+ for _,part in arena:GetChildren() do
+  if part:GetAttribute("TankId")=="sandbox:"..second.UserId then sandboxTank=part;break end
+ end
+ check(controls[102].mode=="Tank" and controls[102].selected=="sandbox:102" and sandboxTank,
+  "Playground seats the owner directly in a temporary stock tank without loading Motor Pool")
+ remote.OnServerEvent:Fire(second,"Menu",901)
+ check(controls[102].mode=="Menu" and sandboxTank.destroyed and arena:GetAttribute("WorldId")==originalId,
+  "leaving a Playground sandbox removes the temporary tank and restores Training Grounds")
+ os.clock=clock
+end
 Simulation.step=step
 print("Training Grounds world isolation passed")
 end

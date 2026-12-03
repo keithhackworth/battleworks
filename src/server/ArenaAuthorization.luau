@@ -14,7 +14,7 @@ function Authorization.new(configuredIds)
   local developer=developers[actor]==true
   local owner=subject.source and subject.source.owner==actor
   if action=="editWorld" then return owner==true end
-  if action=="publishWorld" then return developer and owner==true end
+  if action=="publishWorld" or action=="publishGame" then return developer and owner==true end
   if action=="readDraft" and subject.source then return owner==true end
   return developer
  end,count

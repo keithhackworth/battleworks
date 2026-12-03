@@ -8,6 +8,9 @@ local Footprint=require(game.ReplicatedStorage.Shared.FootprintSupport)
 local Materials=require(game.ReplicatedStorage.Shared.TerrainMaterials)
 local Motion=require(game.ReplicatedStorage.Shared.WorldMotion)
 local VehicleMotion=require(game.ReplicatedStorage.Shared.VehicleMotion)
+local Shared=game.ReplicatedStorage.Shared
+local Placement=require(Shared.ModelPlacement)
+local Durability=require(Shared.AssetDurability)
 local Objects={}; Objects.__index=Objects
 local Document=require(game.ReplicatedStorage.Shared.WorldEditorDocument)
 local SoundBlocks=require(script.Parent.WorldSoundBlocks)
@@ -21,8 +24,8 @@ local function motionEnergyPerMass(state,linear,angular)
  return linear:Dot(linear)+angular.Y^2*state.yawInertia/state.motionMass
 end
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
-function Objects.new()
- return setmetatable({records={},placements={},regenerating={},moving={},activeMotion={},savedMotion=setmetatable({},{__mode="k"}),byPart={},seen=setmetatable({},{__mode="k"}),effects={}},Objects)
+function Objects.new(assets,builtins)
+ return setmetatable({records={},placements={},regenerating={},moving={},activeMotion={},savedMotion=setmetatable({},{__mode="k"}),byPart={},seen=setmetatable({},{__mode="k"}),effects=setmetatable({},{__mode="k"}),assets=assets,builtins=builtins},Objects)
 end
 function Objects:sync(record)
  local live=not record.destroyed
@@ -34,9 +37,17 @@ function Objects:sync(record)
    if record.motion then proxy:SetAttribute("CharacterMovingPlatform",proxy.CanCollide) end
   end
  end
- for part,transparency in record.visuals do part.Transparency=if live then transparency else 1 end
+ for part,transparency in record.visuals do
+  part.Transparency=if live or record.durability.behavior=="DisableSupport" then transparency else 1
+ end
+ if record.replacement then
+  record.replacement:PivotTo(record.model:GetPivot()*record.replacementOffset)
+  for part,transparency in record.replacementVisuals do part.Transparency=if live then 1 else transparency end
+ end
  record.model:SetAttribute("WorldObjectId",record.id)
- record.model:SetAttribute("Health",record.health); record.model:SetAttribute("MaxHealth",record.maxHealth)
+ local publicHealth=record.durability.visibility==nil
+ record.model:SetAttribute("Health",if publicHealth then record.health else nil)
+ record.model:SetAttribute("MaxHealth",if publicHealth then record.maxHealth else nil)
  record.model:SetAttribute("Destructible",record.destructible); record.model:SetAttribute("Destroyed",record.destroyed)
  record.model:SetAttribute("Solid",record.solid and live)
 end
@@ -64,6 +75,9 @@ function Objects:add(model,spec)
    self.sounds=self.sounds or SoundBlocks.new(self.placements)
    self.sounds:add(model,spec)
   end
+  if spec.transparent then
+   for _,part in Visual.parts(model) do part.Transparency=1 end
+  end
   return nil
  end
  assert(type(v.solid)=="boolean" and type(v.destructible)=="boolean" and finite(v.hp) and v.hp>=0,"Invalid world-object flags/health")
@@ -73,12 +87,15 @@ function Objects:add(model,spec)
  for _,n in {v.fractions.X,v.fractions.Y,v.fractions.Z} do assert(finite(n) and n>0 and n<=1,"Invalid trunk collider fraction") end
  assert(not self.records[spec.id],"Duplicate world-object ID")
  local bounds,size
- if spec.shape then bounds,size=model:GetPivot(),Vector3.new(table.unpack(spec.bounds))*spec.scale
+ if spec.shape then
+  local b=spec.bounds
+  local f=spec.stretch or {1,1,1}
+  bounds,size=model:GetPivot(),Vector3.new(b[1]*f[1],b[2]*f[2],b[3]*f[3])*spec.scale
  else bounds,size=Visual.measure(model) end
  local width,height,depth=size.X*v.fractions.X,size.Y*v.fractions.Y,size.Z*v.fractions.Z
  assert(width>0 and height>0 and depth>0,"Trunk collider has no volume")
  local visuals={}
- for _,part in model:GetDescendants() do if part:IsA("BasePart") then visuals[part]=part.Transparency or 0 end end
+ for _,part in model:GetDescendants() do if part:IsA("BasePart") then visuals[part]=if spec.transparent then 1 else (part.Transparency or 0) end end
  local proxies,bodies,geometries={},{},{}
  if v.fit=="faces" then
   if not spec.shape then Visual.checkFaceProfile(size,v,spec.stretch) end
@@ -116,10 +133,29 @@ function Objects:add(model,spec)
  end
  local material=Materials.withAssetTraction(Materials.fromMaterial((model.PrimaryPart or Visual.parts(model)[1]).Material),spec.traction)
  for _,geometry in geometries do geometry.material=material; geometry.assetId=spec.id end
- local record={id=spec.id,model=model,proxy=proxies[1],proxies=proxies,body=bodies[1],bodies=bodies,geometry=geometries[1],geometries=geometries,visuals=visuals,solid=ContactEffects.blocks({solid=v.solid,contactEffects=spec.contactEffects}),destructible=v.destructible,regenerates=v.regenerates~=false,regenerationDelay=v.regenerationDelay or Document.DefaultRegenerationDelay,maxHealth=v.hp,health=v.hp,destroyed=v.destructible and v.hp<=0}
+ local durability=v.durability or {}
+ Durability.validate(durability,v.hp)
+ local initial=durability.initialHealth or v.hp
+ local record={durability=durability,initialHealth=initial,id=spec.id,name=spec.name or spec.id,model=model,proxy=proxies[1],proxies=proxies,body=bodies[1],bodies=bodies,geometry=geometries[1],geometries=geometries,visuals=visuals,solid=ContactEffects.blocks({solid=v.solid,contactEffects=spec.contactEffects}),destructible=v.destructible,regenerates=v.regenerates~=false,regenerationDelay=v.regenerationDelay or Document.DefaultRegenerationDelay,maxHealth=v.hp,health=initial,destroyed=v.destructible and initial<=0}
+ if durability.replacement then
+  local replacement,reason=Placement.place(self.assets,{id=spec.id.."_wreck",template=durability.replacement,
+   asset=durability.replacement,position=spec.position,rotation=spec.rotation,scale=spec.scale},model,model,self.builtins)
+  assert(replacement,reason)
+  record.replacement=replacement
+  record.replacementOffset=model:GetPivot():ToObjectSpace(replacement:GetPivot())
+  record.replacementVisuals={}
+  for _,part in Visual.parts(replacement) do
+   record.replacementVisuals[part]=if spec.transparent then 1 else part.Transparency
+   part.CanQuery=false;part.CanCollide=false;part.CanTouch=false
+  end
+ end
  for _,proxy in proxies do self.byPart[proxy]=record end
  self.records[record.id]=record;self.placements[record.id].record=record
  self:addMotion(model,spec,record)
+ if durability.sources and table.find(durability.sources,"Collision") then
+  self.hasImpactAssets=true
+  for _,body in bodies do body.contactAsset=spec.id end
+ end
  if spec.contactEffects then
   self.contactRuntime=self.contactRuntime or ContactRuntime.new()
   self.contactRuntime:add(spec.id,model,bounds,size,spec.contactEffects,record)
@@ -444,6 +480,16 @@ function Objects:obstacles()
  for _,record in self.records do if liveSolid(record) then for _,body in record.bodies do table.insert(out,body) end end end
  return out
 end
+function Objects:sandboxHazards(bodies)
+ for _,asset in self.contactRuntime and self.contactRuntime.assets or {} do
+  local effect=asset.config
+  if effect.damage=="None" or (effect.damage~="Destroy" and effect.amount<=0)
+   or (asset.record and asset.record.destroyed) then continue end
+  local box=Geometry.planar(Geometry.fromBox(asset.model:GetPivot()*asset.relative,asset.half*2))
+  table.insert(bodies,{state={position=Vector3.new(box.x,box.y,box.z),yaw=box.yaw},
+   halfX=box.hx,halfZ=box.hz,bottom=box.bottom-box.y,top=box.top-box.y})
+ end
+end
 -- Intersect the descending heading with live upper faces, just above contact.
 -- Pick the first along the shot, rather than the highest object anywhere below.
 -- Geometry behind/above the shot, steep walls and destroyed props do not qualify.
@@ -470,19 +516,42 @@ function Objects:projectileGround(origin,direction,range,radius,baseline)
  end
  return ground
 end
-function Objects:impact(hit,damage,projectile)
+function Objects:impact(hit,damage,projectile,source,authorize)
  local record=hit and self.byPart[hit.Instance]
  if not record or record.destroyed or not record.destructible or not finite(damage) or damage<=0 then return nil end
  if projectile and self.seen[projectile] then return nil end
  if projectile then self.seen[projectile]=true end
+ source=source or "Projectile"
+ if (record.durability.sources and not table.find(record.durability.sources,source)) or (authorize and not authorize(record)) then
+  return nil,nil,nil,nil,nil,"Damage prohibited"
+ end
+ damage*=1-(record.durability.resistance or 0)/100
+ if damage<=0 then return nil,nil,nil,nil,nil,"Asset resists damage" end
  local before=record.health
  record.health=math.max(0,before-damage); record.destroyed=record.health<=0
  if record.destroyed and record.regenerates then self.regenerating[record]=record.regenerationDelay end
  -- Turn off queries/blocking before the next projectile in the same server tick.
  self:sync(record)
- return record,before,record.health,record.destroyed
+ local collapsed
+ if record.destroyed then
+  collapsed={}
+  local function release(parent)
+   for _,id in parent.durability.linked or {} do
+    local child=self.records[id]
+    if not child or child.destroyed or not child.destructible then continue end
+    local health=child.health
+    child.health=0;child.destroyed=true
+    if child.regenerates then self.regenerating[child]=child.regenerationDelay end
+    self:sync(child)
+    table.insert(collapsed,{record=child,before=health,parent=parent.id})
+    release(child)
+   end
+  end
+  release(record)
+ end
+ return record,before,record.health,record.destroyed,collapsed
 end
-function Objects:stepRegeneration(dt,blocked)
+function Objects:stepRegeneration(dt,blocked,restored)
  for record,remaining in self.regenerating do
   if not record.model.Parent then
    self.regenerating[record]=nil
@@ -490,22 +559,23 @@ function Objects:stepRegeneration(dt,blocked)
    remaining=math.max(0,remaining-dt)
    if remaining<=1e-6 and (not record.solid or not blocked or not blocked(record)) then
     self.regenerating[record]=nil
-    record.health=record.maxHealth;record.destroyed=false
+    record.health=record.durability.restoreHealth or record.maxHealth;record.destroyed=false
     self:sync(record)
+    if restored then restored(record) end
    else
     self.regenerating[record]=remaining
    end
   end
  end
 end
-function Objects:trackEffect(part) table.insert(self.effects,part) end
+function Objects:trackEffect(part) self.effects[part]=true end
 function Objects:reset()
  table.clear(self.regenerating)
  if self.contactRuntime then self.contactRuntime:reset() end
  for _,entry in self.moving do entry.clock=0;entry.spinClock=0;entry.spinAngle=0 end
- for _,part in self.effects do part:Destroy() end; table.clear(self.effects)
+ for part in self.effects do part:Destroy() end; table.clear(self.effects)
  for _,record in self.records do
-  record.health=record.maxHealth; record.destroyed=record.destructible and record.health<=0; self:sync(record)
+  record.health=record.initialHealth; record.destroyed=record.destructible and record.health<=0; self:sync(record)
  end
  self:stepMotion(0)
  if self.sounds then self.sounds:reset() end

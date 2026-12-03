@@ -5,7 +5,10 @@ local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
+local Authoring=require(Shared.WorldAuthoring)
+local WorldGame=require(Shared.WorldGameConfig)
 local Match=require(script.Parent.ArenaMatch)
+local Examples=require(script.Parent.ArenaExamples)
 local Setup={}
 
 function Setup.modes(service,actor,developer)
@@ -53,12 +56,37 @@ function Setup.world(service,options,actor,input)
   local _,draft=service:findWorldDraft(actor,actor,document.id,identity)
   metadata=draft and draft.value.metadata
  end
- return {document=document,metadata=Metadata.normalize(metadata,document),bodies=specs and MarkerValidation.collisionBoxes(document,specs)}
+ metadata=Metadata.normalize(metadata,document)
+ local example=Examples.bindings[document.id]
+ if example then
+  metadata.objectiveBindings=metadata.objectiveBindings or {}
+  if not metadata.objectiveBindings[document.id] then metadata.objectiveBindings[document.id]=Data.copy(example) end
+ end
+ return {document=document,metadata=metadata,bodies=specs and MarkerValidation.collisionBoxes(document,specs)}
+end
+
+local function resolveAuthored(service,options,input)
+ local document,game,issues=Authoring.resolve(input.authoring,input.gameId)
+ assert(game,"Choose a game to test")
+ local useful={}
+ for _,issue in issues do
+  if issue.code~="MissingOverrideTarget" and issue.code~="MissingExclusionTarget"
+   and issue.code~="MissingRequirement" and issue.code~="MissingBindingTarget" and issue.code~="IncompatibleBindingTarget" then
+   table.insert(useful,issue.code)
+  end
+ end
+ assert(#useful==0,"Review unresolved game references: "..table.concat(useful,", "))
+ local validated,specs=options.validateWorld(document)
+ local mode=service.registry:normalize(WorldGame.prepare(game),true)
+ local metadata=Metadata.normalize(nil,validated)
+ metadata.objectiveBindings={[mode.id]=game.bindings or {}}
+ return {mode=mode,teamNames=game.teamNames}, {document=validated,metadata=metadata,
+  bodies=specs and MarkerValidation.collisionBoxes(validated,specs)}
 end
 
 local function verifyDeployment(options,world,mode,format,check)
  if not check.eligible or not options.checkDeployment then return end
- local eligible,reason=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers)
+ local eligible,reason=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,check.rules)
  if not eligible then
   check.eligible=false
   table.insert(check.issues,reason)
@@ -66,18 +94,31 @@ local function verifyDeployment(options,world,mode,format,check)
 end
 
 function Setup.options(service,options,actor,developer,input)
- local modes=Setup.modes(service,actor,developer)
- if #modes==0 then return {} end
- local world=Setup.world(service,options,actor,input)
+ local modes,world
+ if input.authoring then
+  local entry
+  entry,world=resolveAuthored(service,options,input)
+  modes={entry}
+ else
+  modes=Setup.modes(service,actor,developer)
+  if #modes==0 then return {} end
+  world=Setup.world(service,options,actor,input)
+ end
  local choices={}
  for _,entry in modes do
   local mode=entry.mode
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
-  local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,formats={},rules={}}
+  local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,teamNames=entry.teamNames,formats={},rules={}}
   for _,format in Formats.ids(mode.formats) do
-   local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true})
+   local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true,authored=input.authoring~=nil})
    local shape=Formats.find(mode,format,descriptor)
    verifyDeployment(options,world,mode,shape,check)
+   if entry.teamNames then
+    for index,issue in check.issues do
+     check.issues[index]=issue:gsub("%f[%a](alpha)%f[%A]",function()return entry.teamNames.alpha or "Team A" end)
+      :gsub("%f[%a](bravo)%f[%A]",function()return entry.teamNames.bravo or "Team B" end)
+    end
+   end
    result.formats[format]={eligible=check.eligible,issues=check.issues,teams=shape.teams,minPlayers=shape.minPlayers,maxPlayers=shape.maxPlayers,defaults=check.rules}
   end
   for id,rule in descriptor.rules do
@@ -89,20 +130,45 @@ function Setup.options(service,options,actor,developer,input)
 end
 
 function Setup.editor(service,options,actor,developer,input)
- Data.keys(input,{document=true,mode=true,format=true,rules=true,participants=true})
- local entry=resolveMode(Setup.modes(service,actor,developer),input.mode)
+ Data.keys(input,{document=true,authoring=true,gameId=true,mode=true,format=true,rules=true,participants=true,testRoster=true})
+ local entry,world
+ if input.authoring then entry,world=resolveAuthored(service,options,input)
+ else entry=resolveMode(Setup.modes(service,actor,developer),input.mode) end
  local mode=entry.mode
  local runtime=assert(service.registry:runtime(mode.implementation,mode.implementationVersion),"Mode is authoring only")
  local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
  local format=assert(Formats.find(mode,input.format,descriptor),"Unknown team format")
- local world=Setup.world(service,options,actor,input)
- local compatibility=service:evaluate(mode,world.document.id,world,input.format,{editorTest=true,privateRules=input.rules})
+ world=world or Setup.world(service,options,actor,input)
+ local compatibility=service:evaluate(mode,world.document.id,world,input.format,{editorTest=true,authored=input.authoring~=nil,privateRules=input.rules})
  verifyDeployment(options,world,mode,format,compatibility)
  assert(compatibility.eligible,table.concat(compatibility.issues,"; "))
- Data.array(input.participants,1024)
+ local requested=input.participants
+ local testRoster=input.testRoster
+ if testRoster then
+  assert(developer,"Arena developer permission required")
+  Data.keys(testRoster,{tankId=true,behavior=true})
+  assert(type(testRoster.tankId)=="string" and (testRoster.behavior=="Idle" or testRoster.behavior=="Bunny"),"Choose a test tank and behavior")
+  assert(testRoster.behavior~="Bunny" or compatibility.rules.bunny~=false,"This game disables Bunny programs")
+  requested={}
+  local function fill(team,count)
+   for _=1,count do
+    local number=#requested+1
+    local slot={id="test_"..number,team=team,kind=if testRoster.behavior=="Bunny" then "Bunny" else "Stationary",tankId=testRoster.tankId}
+    if number==1 then slot.kind="Player";slot.userId=actor end
+    table.insert(requested,slot)
+   end
+  end
+  if format.maxPlayers then fill(nil,format.maxPlayers) else
+   local teams={}
+   for team in format.teams do table.insert(teams,team) end
+   table.sort(teams)
+   for _,team in teams do fill(team,format.teams[team]) end
+  end
+ end
+ Data.array(requested,1024)
  local participants={}
  local hostPresent=false
- for _,slot in input.participants do
+ for _,slot in requested do
   Data.keys(slot,{id=true,team=true,kind=true,userId=true,tankId=true})
   assert(if format.maxPlayers then slot.team==nil else format.teams[slot.team],"Unknown participant team")
   if slot.kind=="Player" then
@@ -111,7 +177,8 @@ function Setup.editor(service,options,actor,developer,input)
   else
    assert((slot.kind=="Bunny" or slot.kind=="Stationary") and not slot.userId,"Unsupported test participant")
   end
-  local tank,reason=options.resolveTank(actor,slot,mode,compatibility.rules)
+  local tank,reason=options.resolveTank(actor,slot,mode,compatibility.rules,testRoster and testRoster.behavior)
+  if testRoster and testRoster.behavior=="Bunny" then assert(tank and tank.source,reason or "Choose a tank with a compatible assigned Bunny program") end
   assert(tank,reason or "Tank configuration is unavailable")
   if runtime.validateTank then
    local valid,errorMessage=runtime.validateTank(tank,mode,compatibility.rules,slot)
@@ -121,11 +188,11 @@ function Setup.editor(service,options,actor,developer,input)
  end
  assert(hostPresent,"The editor host must be assigned a participant slot")
  if runtime.validateParticipants then
-  local valid,reason=runtime.validateParticipants(participants)
+  local valid,reason=runtime.validateParticipants(participants,compatibility.rules)
   assert(valid==true,reason or "Invalid mode participants")
  end
  if options.validateTanks then
-  local accepted,reason=options.validateTanks(world,mode,format.teams,participants,format.maxPlayers)
+  local accepted,reason=options.validateTanks(world,mode,format.teams,participants,format.maxPlayers,compatibility.rules)
   assert(accepted,reason or "The selected tanks cannot deploy")
  end
  local id=options.newId()
@@ -133,7 +200,8 @@ function Setup.editor(service,options,actor,developer,input)
   id=id,classification="EditorTest",hostUserId=actor,format=input.format,
   world={version=id,document=world.document,metadata=world.metadata},mode=mode,
   modeVersion=entry.version or entry.draftRevision,rules=compatibility.rules,objectives=compatibility.objectives,
-  teams=format.teams,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=participants,rewardEligible=false,
+  testPossession=testRoster~=nil,testBunny=testRoster~=nil and testRoster.behavior=="Bunny",
+  teams=format.teams,teamNames=entry.teamNames,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=participants,rewardEligible=false,
  }),runtime
 end
 return Setup

@@ -1,3 +1,4 @@
+local Durability=require(game.ReplicatedStorage.Shared.AssetDurability)
 local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Editor UI only. Picking, transactions and world geometry live elsewhere.
@@ -72,16 +73,43 @@ function View.new(context)
  end
  self.cameraSensitivity=row(make("TextBox",self.properties,{Name="CameraSensitivity",Size=UDim2.new(1,-8,0,28),Text="1",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
  self.selected=row(text(self.properties,"SelectedObject","Select a placed object to inspect it.",46));self.selected.Size=UDim2.new(1,-8,0,0);self.selected.AutomaticSize=Enum.AutomaticSize.Y
- self.instanceNameLabel=row(text(self.properties,"InstanceNameLabel","Instance name",20))
+ self.instanceNameLabel=row(text(self.properties,"InstanceNameLabel","Name",20))
  self.instanceName=row(make("TextBox",self.properties,{Name="InstanceName",Size=UDim2.new(1,-8,0,27),Text="",PlaceholderText="Optional name",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
- for _,spec in {{"x","Position X"},{"y","Height Y (lowest point)"},{"z","Position Z"},{"pitch","Tilt X / pitch (degrees)"},{"yaw","Yaw Y (degrees)"},{"roll","Tilt Z / roll (degrees)"},{"scale","Uniform scale"},{"sizeX","Local width (studs)"},{"sizeY","Local height (studs)"},{"sizeZ","Local length (studs)"},{"hp","Durability / HP"}} do
+ for _,spec in {{"x","Position X"},{"y","Height Y (lowest point)"},{"z","Position Z"},{"pitch","Tilt X / pitch (degrees)"},{"yaw","Yaw Y (degrees)"},{"roll","Tilt Z / roll (degrees)"},{"scale","Uniform scale"},{"sizeX","Local width (studs)"},{"sizeY","Local height (studs)"},{"sizeZ","Local length (studs)"},{"hp","Max HP"}} do
   self.fieldLabels[spec[1]]=row(text(self.properties,spec[1].."Label",spec[2],20))
   self.fields[spec[1]]=row(make("TextBox",self.properties,{Name=spec[1],Size=UDim2.new(1,-8,0,28),Text="",PlaceholderText="—",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=Color3.fromRGB(62,73,46),TextSize=14,Font=Enum.Font.Code}))
  end
+ self.assetTint=row(button(self.properties,"AssetTint","Asset Color"))
+ self.assetTint.Visible=false
+ self.blockColor=row(button(self.properties,"BlockColor","Color: Default"))
  self.solid=row(button(self.properties,"Collision","Collision: —"));self.destructible=row(button(self.properties,"Destructible","Destructible: —"))
  self.regenerates=row(button(self.properties,"Regenerates","Regenerates: On"))
  self.regenerationLabel=row(text(self.properties,"RegenerationLabel","Regeneration delay (seconds)",20))
  self.regenerationDelay=row(make("TextBox",self.properties,{Name="RegenerationDelay",Size=UDim2.new(1,-8,0,28),Text="5",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
+ self.durabilityToggle=row(button(self.properties,"DurabilityDetails","Advanced destruction settings"))
+ self.durabilityPreview=row(button(self.properties,"DestructionPreview","Preview destroyed"))
+ self.damageSources=row(button(self.properties,"DamageSources","Damage sources"))
+ self.damageSourceDefaults=row(button(self.properties,"DamageSourceDefaults","Use default sources"))
+ self.destructionBehavior=row(button(self.properties,"DestructionBehavior","When destroyed"))
+ self.behaviorChoices={}
+ self.behaviorLabels={Remove="Remove asset",DisableSupport="Keep model, remove collision",Replace="Show a replacement model",ReleaseSections="Remove asset and release linked sections"}
+ for _,kind in Durability.behaviors do self.behaviorChoices[kind]=row(button(self.properties,"Behavior_"..kind,self.behaviorLabels[kind])) end
+ self.sourceLabels={Projectile="Weapon projectiles",Collision="Physical collisions",Environment="Environmental hazards",Explosion="Explosions"}
+ self.startingHealthToggle=row(button(self.properties,"StartingHealthToggle","Set different starting HP"))
+ self.damageSourceChoices={}
+ for _,source in Durability.sources do
+  self.damageSourceChoices[source]=row(button(self.properties,"DamageSource_"..source,source))
+ end
+ self.durabilityFields={}
+ for _,item in {{"initialHealth","Starting HP"},{"resistance","Damage resistance (%)"},
+  {"replacement","Destroyed model catalog path"},
+  {"linked","Sections to release (stable instance IDs)"},{"visibility","Health visibility (Hidden, All, TeamA, TeamB, Nearby, Detected)"},
+  {"visibilityRange","Health visibility distance"},{"bunnyHealth","Bunny scanner health (true or false)"},
+  {"objective","Available to objectives (true or false)"},{"restoreHealth","Health after restoration"}} do
+  self.durabilityFields[item[1]]={label=row(text(self.properties,"DurabilityLabel_"..item[1],item[2],32)),
+   field=row(make("TextBox",self.properties,{Name="Durability_"..item[1],Size=UDim2.new(1,-8,0,28),Text="",
+    ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))}
+ end
  self.assetTractionLabel=row(text(self.properties,"AssetTractionLabel","Traction (% of pavement)",20))
  self.assetTraction=row(make("TextBox",self.properties,{Name="AssetTraction",Size=UDim2.new(1,-8,0,28),Text="",PlaceholderText="Use material default",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
  self.contactToggle=row(button(self.properties,"ContactEffects","Contact Effects: Off"))
@@ -162,6 +190,7 @@ function View.new(context)
  self.pinStatus.Position=UDim2.fromOffset(8,110)
  magnets.Size=UDim2.fromOffset(208,174)
  self.placeStart=button(toolbar,"PlaceStartingPosition","Place start zone  •  0/5",UDim2.fromOffset(172,32),UDim2.fromOffset(556,12));self.placeStart.BackgroundColor3=Color3.fromRGB(121,89,37)
+ self.soundBackdrop=make("TextButton",frame,{Name="SoundPickerBackdrop",Text="",BackgroundTransparency=1,Visible=false,Size=UDim2.fromScale(1,1),ZIndex=24})
  self.sfxPicker=make("Frame",frame,{Name="SoundPicker",Size=UDim2.fromScale(.56,.67),Position=UDim2.fromScale(.22,.15),BackgroundColor3=panel,Visible=false,Active=true,ZIndex=25})
  self.sfxTitle=text(self.sfxPicker,"Title","Sound Effects",30);self.sfxTitle.ZIndex=26
  self.sfxSearch=make("TextBox",self.sfxPicker,{Name="Search",Size=UDim2.new(1,-108,0,32),Position=UDim2.fromOffset(8,35),Text="",PlaceholderText="Search by name or category",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,ZIndex=26})
@@ -176,6 +205,7 @@ function View.new(context)
  self.paintBucket=button(frame,"PaintBucket","Paint Bucket",UDim2.fromOffset(132,24),UDim2.new(1,-140,1,-46))
  self.paintBucket.Visible=false
  self.hint=text(frame,"EditorHints","RMB orbit • MMB pan • WASD move • E/Q height while dragging • Wheel zoom • F reset",30);self.hint.Position=UDim2.new(0,12,1,-36);self.hint.Size=UDim2.new(1,-344,0,30)
+ self.jsonBackdrop=make("TextButton",frame,{Name="JsonBackdrop",Text="",BackgroundTransparency=1,Visible=false,Size=UDim2.fromScale(1,1),ZIndex=9})
  local overlay=make("Frame",frame,{Name="ExportOverlay",Position=UDim2.fromScale(.08,.12),Size=UDim2.fromScale(.84,.76),BackgroundColor3=Color3.fromRGB(30,36,24),Visible=false,Active=true,ZIndex=10});self.overlay=overlay
  local exportTitle=text(overlay,"ExportTitle","WORLD JSON  /  export or paste a backup to import",32);exportTitle.Position=UDim2.fromOffset(16,8);exportTitle.ZIndex=11
  self.name=make("TextBox",overlay,{Name="WorldName",Text="My BattleWorks World",PlaceholderText="World name",ClearTextOnFocus=false,Position=UDim2.fromOffset(16,48),Size=UDim2.new(.5,-24,0,30),TextColor3=ink,BackgroundColor3=Color3.fromRGB(62,73,46),Font=Enum.Font.Gotham,TextSize=14,ZIndex=11})
@@ -184,7 +214,8 @@ function View.new(context)
  self.generate=button(overlay,"GenerateJSON","Generate / Select JSON",UDim2.fromOffset(208,30),UDim2.fromOffset(16,86));self.generate.ZIndex=11
  self.import=button(overlay,"ImportJSON","Import JSON (replaces draft)",UDim2.fromOffset(226,30),UDim2.fromOffset(232,86));self.import.ZIndex=11
  self.closeExport=button(overlay,"CloseExport","Close",UDim2.fromOffset(72,30),UDim2.new(1,-88,1,-38));self.closeExport.ZIndex=11
- self.closeExport.Activated:Connect(function() overlay.Visible=false end)
+ self.closeExport.Activated:Connect(function() self:setJsonOpen(false) end)
+ self.jsonBackdrop.Activated:Connect(function() self:setJsonOpen(false) end)
  self.newWorld=button(toolbar,"NewWorld","New World")
  self.openWorld=button(toolbar,"OpenWorld","Open World")
  self.saveWorld=button(toolbar,"SaveWorld","Save")
@@ -271,6 +302,10 @@ function View:message(message, invalid)
  end
  self.status.TextColor3=if invalid then Skin.error else Skin.ink
 end
+function View:setJsonOpen(open)
+ self.overlay.Visible=open
+ self.jsonBackdrop.Visible=open
+end
 function View:isModal() return self.sfxPicker.Visible or self.overlay.Visible or (self.library and self.library.frame.Visible) end
 function View:isScene(point)
  return self.frame.Visible and not self:isModal() and rectContains(self.viewport,point) and not (self.left.Visible and rectContains(self.left,point))
@@ -334,9 +369,17 @@ function View:soundChoices(rows,choose,preview)
  end
 end
 function View:selection(entry,item)
+ local id=entry and entry.id
+ if id~=self.durabilitySelection then
+  self.durabilitySelection=id
+  self.damageSourcesExpanded,self.behaviorExpanded=false,false
+  self.pendingReplacementId,self.startingHealthId=nil,nil
+ end
  local focused=game:GetService("UserInputService"):GetFocusedTextBox()
  local nameable=entry~=nil and (item~=nil or entry.kind~=nil) and entry.slot==nil
  if nameable and focused~=self.instanceName then self.instanceName.Text=entry.name or "" end
+ self.blockColor.Visible=entry~=nil and Document.canSetTransparency(item)
+ self.blockColor.Text=if entry and entry.transparent then "Color: Transparent" else "Color: Default"
  local tractionVisible=entry~=nil and Document.canSetAssetTraction(item)
  self.assetTractionLabel.Visible=tractionVisible;self.assetTraction.Visible=tractionVisible
  if tractionVisible and focused~=self.assetTraction then
@@ -370,10 +413,44 @@ function View:selection(entry,item)
   end
  end
  local destructible=entry~=nil and entry.destructible==true
+ self.durabilityToggle.Visible=destructible
+ self.durabilityPreview.Visible=destructible and self.durabilityExpanded==true
+ local durability=if destructible then entry.durability or {} else {}
+ self.damageSources.Visible=destructible and self.durabilityExpanded==true
+ self.damageSources.Text="Damage sources · "..(if not durability.sources then "Default"
+  elseif #durability.sources==0 then "None" else tostring(#durability.sources).." selected")
+ local showSources=self.damageSources.Visible and self.damageSourcesExpanded==true
+ self.damageSourceDefaults.Visible=showSources
+ for source,button in self.damageSourceChoices do
+  button.Visible=showSources
+  local checked=not durability.sources or table.find(durability.sources,source)~=nil
+  button.Text=(if checked then "☑  " else "☐  ")..self.sourceLabels[source]
+ end
+ local extra=destructible and self.durabilityExpanded==true
+ local behavior=durability.behavior or "Remove"
+ self.destructionBehavior.Visible=extra
+ local replacementPending=entry and entry.id==self.pendingReplacementId
+ self.destructionBehavior.Text="When destroyed · "..self.behaviorLabels[if replacementPending then "Replace" else behavior]
+ for _,choice in self.behaviorChoices do choice.Visible=extra and self.behaviorExpanded==true end
+ self.startingHealthToggle.Visible=extra
+ local custom=durability.initialHealth~=nil or (entry and entry.id==self.startingHealthId)
+ self.startingHealthToggle.Text=if custom then "Use Max HP at start" else "Set different starting HP"
+ for key,row in self.durabilityFields do
+  local value=destructible and (entry.durability or {})[key]
+  local visible=extra and (key~="visibilityRange" or durability.visibility=="Nearby")
+   and (key~="replacement" or behavior=="Replace" or replacementPending)
+   and (key~="linked" or behavior=="ReleaseSections")
+   and (key~="initialHealth" or custom==true)
+   and (key~="restoreHealth" or entry.regenerates~=false)
+  row.label.Visible=visible;row.field.Visible=visible
+  if visible and focused~=row.field then
+   row.field.Text=if type(value)=="table" then table.concat(value,", ") elseif value~=nil then tostring(value) else ""
+  end
+ end
  local enabled=destructible and entry.regenerates~=false
  self.regenerates.Visible=destructible
  self.regenerates.Text=if enabled then "Regenerates: On" else "Regenerates: Off"
- self.regenerationDelay.Visible=destructible;self.regenerationLabel.Visible=destructible
+ self.regenerationDelay.Visible=enabled;self.regenerationLabel.Visible=enabled
  self.regenerationDelay.TextEditable=enabled
  if destructible and focused~=self.regenerationDelay then self.regenerationDelay.Text=tostring(entry.regenerationDelay or Document.DefaultRegenerationDelay) end
  if entry and (entry.slot or entry.kind) then
@@ -395,7 +472,7 @@ function View:selection(entry,item)
  local values=if entry then {x=entry.position[1],y=entry.position[2],z=entry.position[3],pitch=entry.rotation[1],yaw=entry.rotation[2],roll=entry.rotation[3],scale=entry.scale,hp=entry.hp} else {}
  for axis,key in {"sizeX","sizeY","sizeZ"} do
   local field=self.fields[key]
-  field.TextEditable=entry~=nil and Document.canResize(item,axis)
+  field.TextEditable=entry~=nil and Document.canResize(item,axis,entry)
   if entry then values[key]=entry.bounds[axis]*entry.scale*(entry.stretch and entry.stretch[axis] or 1) end
  end
  for key,field in self.fields do

@@ -1,0 +1,169 @@
+local Data=require("ArenaData")
+local Definitions=require("ArenaDefinitions")
+local Host=require("ArenaEditorHost")
+local Sessions=require("ArenaTestSessions")
+local Setup=require("ArenaMatchSetup")
+local Royale=require("BattleRoyale")
+local Match=require("ArenaMatch")
+local Config=require("BattleRoyaleConfig")
+local BW=require("BWController")
+local Markers=require("GameplayMarkers")
+
+local registry=Definitions.new()
+local mode=registry:editorModes()[1].mode
+local service={registry=registry}
+function service:listPublished() return {} end
+function service:listDrafts() return {} end
+function service:evaluate(definition,_,world)
+ local rules=Data.copy(definition.rules)
+ rules.respawn=true;rules.respawnDelay=0;rules.scoreLimit=100;rules.spawnProtection=0
+ rules.environmentKills=true;rules.environmentPoints=2
+ return {eligible=true,rules=rules,objectives=world.metadata.objectiveBindings and world.metadata.objectiveBindings[definition.id] or {},issues={}}
+end
+
+local now,created,removed=0,0,0
+local player={UserId=41}
+local member={player=player,inBattle=true,revision=1}
+local characters={seat=function() end,alive=function()return true end,restore=function()end}
+local royale=Royale.new({count=0,clock=function()return now end,characters=characters,
+ select=function()end,notify=function()end})
+royale.members[41]=member
+local host=Host.new({clock=function()return now end,checkAvailable=function()end,load=function()end,
+ restore=function()end,leave=function() member.tank=nil end,remove=function()removed+=1 end,
+ unseat=function() member.tank=nil end,
+ possess=function(_,tank,manual)
+  if tank then royale:possessTestTank(member,tank,manual) else member.tank=nil end
+ end,
+ spawn=function(matchId,_,_,slot,_,pose,life)
+  created+=1
+  local id=slot.id.."_"..life
+  return {id=id,arenaMatchId=matchId,arenaParticipant=slot.id,arenaTeam=slot.team,arenaLife=life,slot={epoch=0},
+   hitbox={SetAttribute=function()end},state={generation=0,health=100,tankName="Test Boomer",position=Vector3.new(pose.x,pose.y,pose.z)}}
+ end,
+ startBunny=function(tank)
+  tank.bw={status="running",instructions={},index=1,marker=created,stop=function(self) self.status="stopped" end}
+  tank.state.bwRunning=true
+  return true
+ end})
+local sessions=Sessions.new({possessionHost=host,createHost=function(config)return host:create(config)end,
+ validateWorld=function(document)return document end,
+ authorizeParticipant=function(actor,user)return actor==user end,
+ resolveTank=function(_,_,_,_,behavior)
+  return {name="Test Boomer",assembly={Weapon="weapon.cannon"},hardware={},source=behavior=="Bunny" and "stop()" or nil}
+ end,
+ newId=function()return "possession_match" end})
+local markers={}
+for index=1,6 do
+ local marker=Markers.new("TeamSpawn","start_"..index,index*8,0)
+ marker.team=if index<=3 then "alpha" else "bravo"
+ table.insert(markers,marker)
+end
+local input={document={id="test_world",objects={},settings={width=320,depth=320},gameplay={markers=markers}},
+ mode={id=mode.id,version=registry:editorModes()[1].version},format="three_vs_three",testRoster={tankId="stock:Boomer",behavior="Bunny"}}
+assert(not pcall(sessions.start,sessions,service,41,false,input),"nondevelopers cannot request the auto roster")
+local started=sessions:start(service,41,true,input)
+local match=assert(sessions.matches[started.id])
+assert(created==6 and started.possession.total==6 and not started.possession.ready)
+assert(not pcall(sessions.request,sessions,nil,41,true,"ArenaTestPossess",{matchId=started.id,direction=1}),"no cycling before admission")
+local first=assert(host:takeTank(41))
+royale:seatReplacement(member,first)
+assert(first.arenaManualOverride and not first.state.bwRunning)
+sessions:step(3)
+assert(match.state=="Active")
+local function cycle(direction)
+ return sessions:request(nil,41,true,"ArenaTestPossess",{matchId=started.id,direction=direction}).match
+end
+local inputEpoch=first.state.controlEpoch
+first.command={fire=true,throttle=1}
+first.state.health=71
+first.state.weaponCooldown=2
+first.state.ammunition=7
+local vm,position=first.bw,first.state.position
+for index=2,6 do
+ local view=cycle(1)
+ assert(view.possession.index==index and view.raceViewer=="test_"..index)
+ assert(view.possession.team==(if index<=3 then "alpha" else "bravo"))
+end
+assert(cycle(1).possession.index==1 and cycle(-1).possession.index==6 and cycle(1).possession.index==1)
+assert(royale:controlled(player,first.id,inputEpoch)==nil,"old input packet rejected after handoff")
+assert(first.state.health==71 and first.state.position==position and first.bw==vm)
+assert(first.state.weaponCooldown==2 and first.state.ammunition==7 and not first.command.fire)
+assert(created==6 and removed==0,"cycling does not spawn or remove a tank")
+assert(not pcall(sessions.request,sessions,nil,41,false,"ArenaTestPossess",{matchId=started.id,direction=1}))
+assert(not pcall(sessions.request,sessions,nil,99,true,"ArenaTestPossess",{matchId=started.id,direction=1}))
+assert(not pcall(sessions.request,sessions,nil,41,true,"ArenaTestPossess",{matchId="stale_match",direction=1}))
+assert(not pcall(sessions.request,sessions,nil,41,true,"ArenaTestPossess",{matchId=started.id,direction=0}))
+local invalid=Data.copy(match.config);invalid.classification="Private"
+assert(not pcall(Match.configuration,invalid))
+
+local dying=host.active.tanks.test_4
+dying.state.supportAsset="bridge"
+dying.state.lift=10
+sessions:supportDestroyed({dying},"bridge",{matchId=match.config.id,participant="test_1",team="alpha"},now)
+local collapse=assert(sessions:supportCause(dying,now,false))
+dying.state.health=0
+BW.stop(dying,"Test death")
+royale:destroyed(dying,nil,false,"Environment")
+match:emit({matchId=match.config.id,run=match.run,round=match.round,kind="TankDestroyed",participant="test_4",
+ details={life=1,targetTeam="bravo",attacker="test_1",attackerTeam="alpha",source="Environment",cause="Environment",collapse=collapse}})
+assert(match.scores.alpha==2,"environmental credit follows the participant, not the developer's seat")
+cycle(1);cycle(1)
+local deathView=cycle(1)
+assert(deathView.possession.index==4 and deathView.possession.dying and member.tank==dying)
+assert(not royale:controlled(player,dying.id,dying.state.controlEpoch),"dying tanks can be followed but cannot accept controls")
+sessions:step(.1)
+assert(created==6,"zero respawn delay cannot truncate death presentation")
+now=Config.TestDeathSequence
+assert(cycle(1).possession.index==5 and cycle(-1).possession.index==3,"finished wreck is skipped")
+sessions:step(.5)
+assert(member.tank~=dying and host.active.tanks.test_4.arenaLife==2)
+assert(cycle(1).possession.index==4 and not host:possession(41).dying,"respawned slot becomes selectable")
+assert(match.scores.alpha==2 and match.config.participants[1].userId==41 and not match.config.participants[4].userId)
+print("Developer roster, team-independent possession, preserved control state, death sequence, and authorization passed")
+
+sessions:request(nil,41,true,"ArenaTestReturn",{matchId=started.id})
+local world=Data.copy(input.document)
+world.schemaVersion=2;world.spawns={}
+local pads={}
+for index=1,3 do
+ local id="pad_"..index
+ table.insert(world.gameplay.markers,Markers.new("OccupancyZone",id,index*8,0))
+ table.insert(pads,id)
+end
+local authors={authoring={authoringVersion=1,global=world,games={{id="cooperative",name="Cooperative pads",
+ definition={formats={{teamSizes={3,1}}},goalOutcome="SharedMission",
+  objectiveRequirements={{id="pads",name="Pads",capability="OccupancyZone",cardinality="Many",minimum=3}},
+  goals={{id="hold",name="Hold pads",description="",kind="ZoneOccupancy",scope="TeamA",
+   objectives={"pads"},parameters={duration=1,condition="DistinctZones"},endsMatch=true}}},
+ bindings={pads=pads}}}},gameId="cooperative",format="teams_3_1",testRoster={tankId="stock:Boomer",behavior="Idle"}}
+local coop=sessions:start(service,41,true,authors)
+local mission=sessions.matches[coop.id]
+assert(#mission.config.participants==4 and mission.config.teams.alpha==3 and mission.config.teams.bravo==1,"cooperative slot sizes")
+royale:seatReplacement(member,assert(host:takeTank(41),tostring(coop.state).." "..tostring(mission.results and mission.results.reason)))
+sessions:step(3)
+assert(cycle(-1).possession.team=="bravo","cooperative reverse cycles to bravo")
+assert(#sessions:view(mission,41,true).goals==0,"opposing team goals remain hidden")
+assert(cycle(1).possession.team=="alpha","cooperative forward cycles to alpha")
+assert(#sessions:view(mission,41,true).goals==1,"cooperative alpha sees goal")
+cycle(-1)
+assert(not host.active.tanks.test_1.occupant and not host.active.tanks.test_1.bw,"idle tank has no control lease or interpreter")
+local fourth=host.active.tanks.test_4
+fourth.state.health=0
+royale:destroyed(fourth,nil,false,"Environment")
+sessions:occupancy(host.active.tanks,.6,10);sessions:flushEvents()
+sessions:occupancy(host.active.tanks,.5,10.5);sessions:flushEvents()
+assert(mission.pendingTestOutcome and not mission.results,"final objective waits for the dying tank")
+assert(cycle(1).possession.index==1 and cycle(-1).possession.dying)
+now+=Config.TestDeathSequence
+sessions:step(.1)
+assert(mission.results and mission.results.success,"simultaneous occupancy counts all parked test participants")
+
+local individual=Data.copy(authors)
+local game=individual.authoring.games[1]
+game.definition={formats={{teamSizes={},minPlayers=1,maxPlayers=3}},rules={raceEnabled=true}}
+require("WorldGameConfig").enableRace(game,true)
+game.bindings={}
+individual.format="individual_1_3"
+local solo=Setup.editor(service,sessions.options,41,true,individual)
+assert(next(solo.teams)==nil and #solo.participants==3 and solo.participants[1].userId==41)
+print("Asymmetric cooperative occupancy, team visibility, and individual test rosters passed")

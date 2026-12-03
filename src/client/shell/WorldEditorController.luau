@@ -1,3 +1,4 @@
+local Durability=require(game.ReplicatedStorage.Shared.AssetDurability)
 local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local Shapes=require(game.ReplicatedStorage.Shared.WorldShapes)
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
@@ -46,16 +47,23 @@ function Controller.new(context)
  self.toolWorkspaces={}
  self.catalogWorkspace={expanded={},browse={},search={},recent={}}
  self.brush={traction={},operation="Raise",sculpt="Raise",radius=26,strength=24,falloff=.65,elevation=0,depth=4}
- self.library=require(script.Parent.WorldLibrary).new(view.frame,context.worldRequest,function(document)
-  self:replaceDocument(document)
+ self.gameContexts=require(script.Parent.WorldEditorGameContexts).new(self)
+ self.library=require(script.Parent.WorldLibrary).new(view.frame,context.worldRequest,function(document,authoring)
+  self:replaceDocument(document,authoring)
   return self.state.document
  end,function() if self.active then
-  local draft=self.state.document
-  if context.playWorld then context.playWorld(draft,self.library.revisions[draft.id]) else context.join() end
+  local draft=self.gameContexts:global()
+  if context.playWorld then context.playWorld(draft,self.library.revisions[draft.id],true) else context.join() end
  end end)
+ self.library.gameContexts=self.gameContexts
+ self.gameContexts:watch(self.state)
  view.library=self.library
  view.arenaDialog=require(script.Parent.ArenaEditorDialog).new(view.frame,context.worldRequest)
+ self.gameEditor=require(script.Parent.WorldGameEditor).new(self.gameContexts)
  view.arenaDialog.onTestJoin=context.playArenaTest
+ view.arenaDialog.canCycleTestTank=function()
+  return context.gameplay and context.gameplay.canCycleTestTank and context.gameplay:canCycleTestTank()
+ end
  view.arenaDialog.onLocate=function(id)
   if not self.state:find(id) then return false end
   self.markersHidden=false
@@ -68,7 +76,28 @@ function Controller.new(context)
  view.arenaWorld.Visible=context.worldRequest~=nil
  arenaTrace("current WorldEditorController constructed","Games visible",view.gamesMenu.Visible,"world transport",context.worldRequest~=nil)
  self.library.onStatus=function(message) view:message(message) end
+ self.library.onSaveStatus=function(message,failed)
+  view.saveStatus.Text=if failed then "Save failed" else message
+  view.saveStatus.TextColor3=if failed then Color3.fromRGB(255,135,125) else Color3.fromRGB(214,215,188)
+  if failed then view:message(message,true) end
+ end
+ view.flushWorld=function(proceed,onFailure)
+  local focused=UIS:GetFocusedTextBox()
+  if focused then focused:ReleaseFocus() end
+  self:cancel()
+  self.library:flush(function(ok)
+   if not self.active then return end
+   if ok then proceed() elseif onFailure then onFailure() end
+  end)
+ end
  local function action(event,fn) view:on(event,function(...) if self.active then fn(...) end end) end
+ action(view.authoringContext.Activated,function() self:cancel();self.gameContexts:menu() end)
+ action(view.restoreInheritance.Activated,function() self.gameContexts:restoreMenu(self:selected()) end)
+ action(view.gameReadiness.Activated,function() self.gameEditor:open("Readiness") end)
+ action(view.gameObjectRules.Activated,function()
+  local selected=self:selected()
+  if selected then self.gameEditor:open("Selection",selected.id) end
+ end)
  for kind,control in view.shapeButtons do
   action(control.Activated,function()
    if kind=="Finish" then self:finishShape();return end
@@ -95,7 +124,7 @@ function Controller.new(context)
  end
  action(view.arenaWorld.Activated,function()
   self:cancel()
-  local document=self.state.document
+  local document=self.gameContexts:global()
   local saved=self.library.saved[document.id]
   view.arenaDialog:openWorld(document.id,not saved or not State.equal(document,saved))
  end)
@@ -248,22 +277,48 @@ function Controller.new(context)
  for axis,button in view.rotationAxes do action(button.Activated,function() self.rotationAxis=axis;self:setMode("Rotate") end) end
  action(view.undo.Activated,function() self:history(false) end);action(view.redo.Activated,function() self:history(true) end)
  action(view.newWorld.Activated,function()
-  if self:perform(function()
-   self.state.document=Document.editorFresh()
-   self.state.document.id="world_"..Http:GenerateGUID(false):gsub("-","")
-   self.state.selection={};self.state.pins={}
-  end,"New world. Undo restores the previous draft.") then self:frameWorld() end
+  local function create()
+   if #self.gameContexts.games>0 then
+    local draft=Document.editorFresh()
+    draft.id="world_"..Http:GenerateGUID(false):gsub("-","")
+    self:replaceDocument(draft)
+    self.library.autosaveWorlds[draft.id]=true
+    return
+   end
+   if self:perform(function()
+    self.state.document=Document.editorFresh()
+    self.state.document.id="world_"..Http:GenerateGUID(false):gsub("-","")
+    self.state.selection={};self.state.pins={}
+   end,"New world. Undo restores the previous draft.") then
+    self.library.autosaveWorlds[self.state.document.id]=true
+    self:frameWorld()
+   end
+  end
+  if #self.gameContexts.games>0 then
+   view:confirmExit(function() view.flushWorld(create) end,"Start a new world? This replaces the current draft and its in-session game edits.","New World")
+  else view.flushWorld(create) end
  end)
- action(view.openWorld.Activated,function() self:cancel();self.library:open(self.state.document,"open") end)
- action(view.openPlayground.Activated,function()
+ action(view.openWorld.Activated,function()
   self:cancel()
-  self.library:open(self.state.document,"playground")
+  local function open() self.library:open(self.gameContexts:global(),"open") end
+  if self.library:isAutosaved(self.gameContexts:global().id) then
+   view.flushWorld(open,function()
+    view:confirmExit(open,"Save failed. Opening a world will replace these unsaved edits. Use Save As first to keep a separate copy.","Open World")
+   end)
+  elseif self.library:hasUnsavedGames() then
+   view:confirmExit(open,"Opening another world replaces the current draft. Save its game edits first if you want to keep them.","Open World")
+  else open() end
  end)
- action(view.saveWorld.Activated,function() self:cancel();self.library:open(self.state.document,"save") end)
- action(view.saveAs.Activated,function() self:cancel();self.library:open(self.state.document,"copy") end)
+ action(view.openPlayground.Activated,function()
+  view.flushWorld(function() self.library:open(self.gameContexts:global(),"playground") end)
+ end)
+ action(view.saveWorld.Activated,function() self:cancel();self.library:open(self.gameContexts:global(),"save") end)
+ action(view.saveAs.Activated,function() self:cancel();self.library:open(self.gameContexts:global(),"copy") end)
  for axis,field in view.dimensions do action(field.FocusLost,function()
   local value=tonumber(field.Text)
-  if value~=self.state.document.settings[axis] then
+  local current=self.state.document.settings[axis]
+  if value==current then return end
+  local function resize()
    if self:perform(function()
     assert(value and value%1==0 and value>=25 and value<=2000,"Use a whole number from 25 to 2000 studs.")
     local settings=self.state.document.settings
@@ -274,6 +329,9 @@ function Controller.new(context)
     end
    end,"World resized. Undo restores the previous size and terrain.") then self:frameWorld() end
   end
+  if value and value>=25 and value<current and not self.gameContexts.active and #self.gameContexts.games>0 then
+   view:confirmExit(resize,"Reduce Global world bounds? Inherited games use the new bounds and may need adjustments.","Resize Global")
+  else resize() end
  end) end
  action(view.cameraSensitivity.FocusLost,function()
   local value=tonumber(view.cameraSensitivity.Text)
@@ -305,19 +363,18 @@ function Controller.new(context)
   local entry=self:selected();if not entry or entry.slot or entry.kind or not self.copiedScale then return end
   if self:perform(function() entry.scale=self.copiedScale end,"Applied copied scale.") then self.assetScales[entry.asset]=entry.scale end
  end)
- local function deleteSelected()
-  if not self:selected() then view:message("Select an object or starting zone, then click Delete.");return end
-  self:perform(function() self.state:delete() end,"Deleted selection. Undo restores it.")
- end
- action(view.delete.Activated,deleteSelected)
- action(view.deleteCommand.Activated,deleteSelected)
+ action(view.delete.Activated,function() self:deleteSelection() end)
+ action(view.deleteCommand.Activated,function() self:deleteSelection() end)
  self.markerKind="LegacyStart"
- action(view.markerType.Activated,function()
-  self:cancel()
-  self.markerKind=Markers.order[table.find(Markers.order,self.markerKind)%#Markers.order+1]
-  view.markerType.Text=Markers.types[self.markerKind].label
-  view.startPlacement.Text=if self.markerKind=="LegacyStart" then "Place Next Start Zone" else "Place Marker"
- end)
+ for kind,button in view.markerTypes do
+  view:setControlSelected(button,kind==self.markerKind)
+  action(button.Activated,function()
+   self:cancel()
+   self.markerKind=kind
+   for id,choice in view.markerTypes do view:setControlSelected(choice,id==kind) end
+   view.startPlacement.Text=if kind=="LegacyStart" then "Place Next Start Zone" else "Place "..Markers.types[kind].label
+  end)
+ end
  action(view.markerVisibility.Activated,function()
   self.markersHidden=not self.markersHidden
   self:refresh()
@@ -362,12 +419,13 @@ function Controller.new(context)
  local function placeStart()
   if self.markerKind~="LegacyStart" then
    self:cancel();self.markersHidden=false;self.placingMarker=self.markerKind;self:refresh()
-   view:message("Click terrain to place "..Markers.types[self.markerKind].label..".")
+   local surface=if Markers.types[self.markerKind].fields.elevation then "terrain or a solid asset top" else "terrain"
+   view:message("Click "..surface.." to place "..Markers.types[self.markerKind].label..".")
    return
   end
   if #self.state.document.spawns>=5 then view:message("All five starts are placed. Select a marked area to move or delete it.");return end
   if self.mode~="StartZones" then self:setMode("StartZones") end
-  self:cancel();self.markersHidden=false;self.placingStart=true;self:refresh();view:message("Click clear ground to place the next numbered starting area. Each area holds three tanks; keep centers 40 studs apart. Esc cancels.")
+  self:cancel();self.markersHidden=false;self.placingStart=true;self:refresh();view:message("Click terrain or a solid asset top to place the next numbered starting area. Each area holds three tanks; keep centers 40 studs apart. Esc cancels.")
  end
  action(view.startPlacement.Activated,placeStart)
  action(view.assetSelect.Activated,function()
@@ -449,6 +507,7 @@ function Controller.new(context)
  action(view.soundButtons.effect.Activated,function() self:openSoundPicker("effect") end)
  action(view.soundButtons.targets.Activated,function() self:openSoundPicker("targets") end)
  action(view.sfxClose.Activated,function() self:closeSoundPicker() end)
+ action(view.soundBackdrop.Activated,function() self:closeSoundPicker() end)
  action(view.sfxSearch:GetPropertyChangedSignal("Text"),function() if self.soundPicker then self:showSoundPicker() end end)
  action(view.soundButtons.preview.Activated,function()
   local entry=self:selected()
@@ -547,6 +606,100 @@ function Controller.new(context)
   action(row.field.FocusLost,function() self:updateMotionProperty(key,tonumber(row.field.Text)) end)
  end
  action(view.solid.Activated,function() local o=self:selected();if o and not o.slot and not o.sound then self:perform(function() o.solid=not o.solid end,"Collision updated.") end end)
+ action(view.durabilityToggle.Activated,function()
+  view.durabilityExpanded=not view.durabilityExpanded
+  if not view.durabilityExpanded then self.durabilityPreviewId,self.durabilityPreviewState=nil,nil end
+  self:refresh()
+ end)
+ action(view.durabilityPreview.Activated,function()
+  local entry=self:selected()
+  if not entry or not entry.destructible then return end
+  if self.durabilityPreviewId~=entry.id then
+   self.durabilityPreviewId,self.durabilityPreviewState=entry.id,"Damaged"
+  elseif self.durabilityPreviewState=="Damaged" then self.durabilityPreviewState="Destroyed"
+  else self.durabilityPreviewId,self.durabilityPreviewState=nil,nil end
+  self:refresh()
+ end)
+ action(view.damageSources.Activated,function()
+  view.damageSourcesExpanded=not view.damageSourcesExpanded
+  self:refresh()
+ end)
+ local function setDamageSources(source)
+  local entry=self:selected()
+  if not entry or not entry.destructible then return end
+  self:perform(function()
+   local settings=entry.durability or {}
+   if source then
+    local chosen=table.clone(settings.sources or Durability.sources)
+    local index=table.find(chosen,source)
+    if index then table.remove(chosen,index) else table.insert(chosen,source) end
+    settings.sources=chosen
+   else settings.sources=nil end
+   entry.durability=if next(settings) then settings else nil
+  end,"Damage sources updated.")
+ end
+ action(view.damageSourceDefaults.Activated,function() setDamageSources(nil) end)
+ for source,choice in view.damageSourceChoices do
+  action(choice.Activated,function() setDamageSources(source) end)
+ end
+ action(view.destructionBehavior.Activated,function() view.behaviorExpanded=not view.behaviorExpanded;self:refresh() end)
+ for kind,choice in view.behaviorChoices do
+  action(choice.Activated,function()
+   local entry=self:selected()
+   if not entry or not entry.destructible then return end
+   view.behaviorExpanded=false
+   view.pendingReplacementId=nil
+   if kind=="Replace" and not (entry.durability and entry.durability.replacement) then
+    view.pendingReplacementId=entry.id
+    self:refresh();return
+   end
+   self:perform(function()
+    local settings=entry.durability or {}
+    settings.behavior=if kind=="Remove" then nil else kind
+    if kind~="Replace" then settings.replacement=nil end
+    entry.durability=if next(settings) then settings else nil
+   end,"Destruction behavior updated.")
+  end)
+ end
+ action(view.startingHealthToggle.Activated,function()
+  local entry=self:selected()
+  if not entry or not entry.destructible then return end
+  if entry.durability and entry.durability.initialHealth then
+   view.startingHealthId=nil
+   self:perform(function()
+    entry.durability.initialHealth=nil
+    if not next(entry.durability) then entry.durability=nil end
+   end,"Starting health uses Max HP.")
+  else
+   view.startingHealthId=if view.startingHealthId==entry.id then nil else entry.id
+   self:refresh()
+  end
+ end)
+ for key,row in view.durabilityFields do
+  action(row.field.FocusLost,function()
+   local entry=self:selected()
+   if not entry or not entry.destructible or not row.field.Visible then return end
+   local text=row.field.Text:match("^%s*(.-)%s*$")
+   local value
+   if text~="" then
+    if key=="linked" then
+     value={}
+     for token in text:gmatch("[^,%s]+") do table.insert(value,token) end
+    elseif key=="bunnyHealth" or key=="objective" then
+     if text=="true" then value=true elseif text=="false" then value=false end
+    elseif key=="initialHealth" or key=="resistance" or key=="visibilityRange" or key=="restoreHealth" then
+     value=tonumber(text)
+    else value=text end
+    if value==nil then self:refresh();view:message("Enter a valid destruction setting.",true);return end
+   end
+   self:perform(function()
+    entry.durability=entry.durability or {}
+    entry.durability[key]=if key=="initialHealth" and value==entry.hp then nil else value
+    if key=="replacement" then entry.durability.behavior=if value then "Replace" else nil end
+    if not next(entry.durability) then entry.durability=nil end
+   end,"Destruction settings updated.")
+  end)
+ end
  action(view.regenerates.Activated,function()
   local entry=self:selected()
   if entry and entry.destructible then
@@ -564,6 +717,25 @@ function Controller.new(context)
   end
   name=if name=="" then nil else name
   if entry.name~=name then self:perform(function() entry.name=name end,"Instance name updated.") end
+ end)
+ action(view.assetTint.Activated,function()
+  local entry=self:selected()
+  local game=self.gameContexts.active
+  if not game or not entry or not Document.canTint(self.catalog.byPath[entry.asset]) then return end
+  local record=self.scene and self.scene.models[entry.id]
+  local first=record and Visual.parts(record.model)[1]
+  local color=if entry.tint then Color3.fromRGB(table.unpack(entry.tint)) else (first and first.Color or Color3.new(1,1,1))
+  view:openShapeColor(color,function(hex)
+   if self.gameContexts.active~=game or self:selected()~=entry then return end
+   local tint={tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16)}
+   self:perform(function() entry.tint=tint end,"Game asset color updated.")
+  end)
+ end)
+ action(view.blockColor.Activated,function()
+  local entry=self:selected()
+  if entry and Document.canSetTransparency(self.catalog.byPath[entry.asset]) then
+   self:perform(function() entry.transparent=if entry.transparent then nil else true end,"Block color updated.")
+  end
  end)
  action(view.contactToggle.Activated,function()
   local entry=self:selected()
@@ -623,18 +795,20 @@ function Controller.new(context)
  action(view.destructible.Activated,function() local o=self:selected();if o and not o.slot and not o.sound then self:perform(function() o.destructible=not o.destructible end,"Destructibility updated.") end end)
  action(view.export.Activated,function()
   self:cancel();view.name.Text=self.state.document.name;view.worldId.Text=self.state.document.id
-  view.overlay.Visible=true;self:export()
+  view:setJsonOpen(true);self:export()
  end)
  action(view.importMenu.Activated,function()
   self:cancel();view.name.Text=self.state.document.name;view.worldId.Text=self.state.document.id
-  view.json.Text="";view.overlay.Visible=true;view.json:CaptureFocus()
+  view.json.Text="";view:setJsonOpen(true);view.json:CaptureFocus()
  end)
  action(view.generate.Activated,function() self:export() end)
  action(view.import.Activated,function() self:import() end)
  action(view.worlds.Activated,function()
   self:cancel()
-  view.arenaDialog:openTest(State.copy(self.state.document),function() self.library:open(self.state.document,"test") end,function(dialog)
-   local document=self.state.document
+  local focused=game:GetService("UserInputService"):GetFocusedTextBox()
+  if focused then focused:ReleaseFocus() end
+  view.arenaDialog:openTest(State.copy(self.gameContexts:global()),function() self.library:open(self.gameContexts:global(),"test") end,function(dialog)
+   local document=self.gameContexts:global()
    local saved=self.library.saved[document.id]
    local revision=self.library.revisions[document.id]
    if not revision or not saved or not State.equal(document,saved) then
@@ -645,7 +819,7 @@ function Controller.new(context)
     dialog:hide()
     require(script.Parent.Parent.UI.WorldEditorAccess).openPrivateLobby()
    end)
-  end)
+  end,self.gameEditor:testInput())
  end)
  return self
 end
@@ -719,12 +893,12 @@ function Controller:openSoundPicker(mode)
  if not entry or (if mode=="contact" then not entry.contactEffects else not entry.sound) then return end
  self:stopCamera()
  self.soundPicker={mode=mode,id=entry.id}
- self.view.sfxPicker.Visible=true
+ self.view.sfxPicker.Visible=true;self.view.soundBackdrop.Visible=true
  self.view.sfxSearch.Text=""
  self:showSoundPicker()
 end
 function Controller:closeSoundPicker()
- self.soundPicker=nil;self.view.sfxPicker.Visible=false
+ self.soundPicker=nil;self.view.sfxPicker.Visible=false;self.view.soundBackdrop.Visible=false
  self.view:soundChoices({},function()end)
  self:stopSoundPreview()
 end
@@ -869,9 +1043,10 @@ function Controller:toggleAttachment()
  self:cancel();self.attaching=entry.id
  self.view:message("Click or tap the parent asset. The Sound Block keeps its current offset.")
 end
-function Controller:replaceDocument(document)
+function Controller:replaceDocument(document,authoring)
  self:cancel()
  local previous=self.state:snapshot()
+ local preserveHistory=not self.gameContexts.active and #self.gameContexts.games==0 and not authoring
  document=Document.numberStarts(State.copy(document))
  local candidate
  local ok,reason=pcall(function()
@@ -885,11 +1060,17 @@ function Controller:replaceDocument(document)
  end
  if self.scene then self.scene:destroy() end
  self.scene=candidate;self.state=State.new(document);self.state.snap=false
- self.state:record(previous)
+ self.gameContexts:reset(authoring)
+ if preserveHistory then self.state:record(previous) end
  self.view.name.Text=document.name;self.view.worldId.Text=document.id
  self:frameWorld();self:refresh();self:updateGrid();self:setMode(self.mode)
 end
-function Controller:import()
+function Controller:import(confirmed)
+ if self.gameContexts.active then self.view:message("Switch to Global to import a world.",true);return end
+ if #self.gameContexts.games>0 and not confirmed then
+  self.view:confirmExit(function()self:import(true)end,"Import replaces the world draft and its in-session game configurations.","Import World")
+  return
+ end
  local ok,reason=pcall(function()
   assert(#self.view.json.Text<=260000,"Import exceeds 260 KB")
   local document=Http:JSONDecode(self.view.json.Text)
@@ -900,7 +1081,7 @@ function Controller:import()
   self.library.revisions[document.id]=nil
   self.library.saved[document.id]=nil
   self.state.saved=nil
-  self.view.overlay.Visible=false
+  self.view:setJsonOpen(false)
  end)
  local message=tostring(reason):gsub("^.-:%d+:%s*","")
  self.view:message(if ok then "Imported backup. Use My Worlds / Save to make it durable; change World ID for a separate copy." else "Import blocked: "..message,not ok)
@@ -1191,6 +1372,12 @@ function Controller:refresh()
   self.scene:sync(self.state.document,self.catalog)
  end
  local selected=self:selected();self.view:selection(selected,selected and self.catalog.byPath[selected.asset]);self:refreshSound(selected)
+ self.gameContexts:display();self.gameContexts:selection(selected)
+ self.gameEditor:refresh(selected)
+ self.view.assetTint.Visible=self.gameContexts.active~=nil and selected~=nil and Document.canTint(self.catalog.byPath[selected.asset])
+ if not selected or selected.id~=self.durabilityPreviewId then self.durabilityPreviewId=nil end
+ if self.scene then self.scene:previewDestruction(self.durabilityPreviewId,self.durabilityPreviewState,self.catalog) end
+ self.view.durabilityPreview.Text=if not self.durabilityPreviewId then "Preview damaged" elseif self.durabilityPreviewState=="Damaged" then "Preview destroyed" else "Restore preview"
  for key,record in self.view.markerFields do
   local definition=selected and Markers.types[selected.kind]
   if UIS:GetFocusedTextBox()~=record.field then
@@ -1278,14 +1465,46 @@ end
 function Controller:perform(fn,message)
  self:cancel()
  local before=self.state:snapshot();local past,future=table.clone(self.state.past),table.clone(self.state.future)
- local ok,err=pcall(function() fn();self:reconcilePins(before.document);self:reconcileAttachments(before.document);Document.export(self.state.document,self.catalog) end)
+ local ok,err=pcall(function()
+  fn()
+  if self.gameContexts.active then assert(State.equal(before.document.settings,self.state.document.settings),"Edit world settings in Global.") end
+  self:reconcilePins(before.document);self:reconcileAttachments(before.document);Document.export(self.state.document,self.catalog)
+ end)
  if not ok then self.state:restore(before);self.state.past=past;self.state.future=future
  elseif self.state.past[#self.state.past]==past[#past] then self.state:record(before) end
  self:refresh();self.view:message(if ok then message else tostring(err),not ok)
  return ok
 end
-function Controller:history(redo)
+function Controller:deleteSelection(confirmed)
+ if not self:selected() then self.view:message("Select an object or starting zone first.");return end
  self:cancel()
+ if not confirmed and not self.gameContexts.active and #self.gameContexts.games>0 then
+  self.view:confirmExit(function()self:deleteSelection(true)end,
+   "Delete from Global? This removes the selection from inherited games and may leave missing references.","Delete from Global")
+  return
+ end
+ self:perform(function() self.state:delete() end,if self.gameContexts.active then "Removed from this game. Undo restores it." else "Deleted selection. Undo restores it.")
+end
+function Controller:history(redo,confirmed)
+ self:cancel()
+ if not confirmed and not self.gameContexts.active and #self.gameContexts.games>0 then
+  local history=if redo then self.state.future else self.state.past
+  local snapshot=history[#history]
+  if snapshot and snapshot.document then
+   local target=State.new(snapshot.document)
+   local destructive=false
+   local world=self.state.document
+   for _,list in {world.objects,world.spawns,Markers.list(world)} do
+    for _,entry in list do if not target:find(entry.id) then destructive=true;break end end
+    if destructive then break end
+   end
+   local old,new=world.settings,snapshot.document.settings
+   if destructive or new.width<old.width or new.depth<old.depth then
+    self.view:confirmExit(function()self:history(redo,true)end,"This Global history step removes content inherited by games.","Apply History")
+    return
+   end
+  end
+ end
  local changed=if redo then self.state:redo() else self.state:undo()
  self:refresh();self.view:message(if changed then (if redo then "Redone." else "Undone.") else "No more history.")
 end
@@ -1394,6 +1613,7 @@ function Controller:setEdgeSnap(enabled)
  self.view:message(if enabled then self.view.pinStatus.Text else "Edge snapping is off.")
 end
 function Controller:setMode(mode)
+ if mode=="Terrain" and self.gameContexts.active then self.view:message("Switch to Global to edit the terrain.");return end
  local nextTool=assert(tools[mode],"Unknown World Editor tool")
  if tools[self.mode].fit then self.toolWorkspaces[self.mode]={edgeSnap=self.edgeSnap} end
  local workspace=self.toolWorkspaces[mode]
@@ -1444,10 +1664,51 @@ function Controller:pointer(mouse,motion)
  if not self.scene then return nil,nil,nil,mouse end
  local origin,direction=Math.ray(self.scene.camera.CFrame,self.view.viewport.AbsoluteSize,mouse-self.view.viewport.AbsolutePosition,self.scene.camera.FieldOfView)
  local settings=self.state.document.settings
- local followsTerrain=self.mode=="Terrain" or motion or self.placingStart or self.placingMarker or self.drawingShape
+ local movingMarker=self.gesture and self.gesture.kind=="StartMove" and self.gesture.surface
+ local followsTerrain=movingMarker or self.mode=="Terrain" or motion or self.placingStart or self.placingMarker or self.drawingShape
  local point=if followsTerrain and settings.terrain then Heightfield.pick(settings.terrain,settings.width,settings.depth,origin,direction) else Math.ground(origin,direction)
+ if self.placingStart or self.placingMarker then
+  local support,onAsset=self.scene:markerSupport(origin,direction,point,function(value)return self.state:snapValue(value) end)
+  self.placementElevation=support and support.Y or nil
+  self.markerSupportBlocked=onAsset and not support
+  if onAsset then point=support end
+ end
  if followsTerrain and point and (math.abs(point.X)>settings.width/2 or math.abs(point.Z)>settings.depth/2) then point=nil end
  return point,origin,direction,mouse
+end
+function Controller:rotateMarker(entry,gesture,origin,direction)
+ local point=Math.ground(origin,direction,gesture.pivot.Y)
+ if not point then return end
+ local offset=point-gesture.pivot
+ if offset.Magnitude<.5 then return end
+ local previous=(gesture.lastPoint or gesture.start)-gesture.pivot
+ local delta=math.atan2(previous.X*offset.Z-previous.Z*offset.X,previous.X*offset.X+previous.Z*offset.Z)
+ gesture.lastPoint=point
+ gesture.rotation=(gesture.rotation or 0)+math.deg(delta)
+ local angle=if self.state.snap then math.round(gesture.rotation/15)*15 else gesture.rotation
+ entry.heading=(gesture.base.heading+angle)%360
+end
+function Controller:moveSurfaceMarker(entry,gesture,terrain,origin,direction)
+ local base,grab=gesture.base.position,gesture.start
+ local function coordinates(point)
+  local x=if gesture.axis=="MoveZ" then base[1] else self.state:snapValue(point.X+base[1]-grab.X)
+  local z=if gesture.axis=="MoveX" then base[3] else self.state:snapValue(point.Z+base[3]-grab.Z)
+  return x,z
+ end
+ local support,onAsset=self.scene:markerSupport(origin,direction,terrain,nil,coordinates)
+ if onAsset and not support then
+  self.view:message("No fitted support at the snapped point. Move farther onto the asset or turn off grid snapping.",true)
+  return
+ end
+ local point=support or terrain
+ if not point then return end
+ local x,z
+ if support then x,z=support.X,support.Z else x,z=coordinates(point) end
+ local settings=self.state.document.settings
+ if math.abs(x)>settings.width/2 or math.abs(z)>settings.depth/2 then return end
+ entry.position={x,0,z}
+ if entry.slot then entry.elevation=support and support.Y or nil
+ else entry.properties.elevation=support and support.Y or nil end
 end
 function Controller:paintTerrain(point,dt)
  local stroke=self.terrainStroke
@@ -1526,12 +1787,13 @@ function Controller:place(point)
   return
  end
  if self.placingMarker and point then
-  local kind=self.placingMarker
-  self:perform(function() self.state:addMarker(kind,point) end,"Marker placed. Drag to move or edit its heading and properties.")
+  local kind,elevation=self.placingMarker,self.placementElevation
+  self:perform(function() self.state:addMarker(kind,point,elevation) end,"Marker placed. Drag to move or edit its heading and properties.")
   return
  end
  if self.placingStart and point then
-  self:perform(function()self.state:addStart(point)end,"Starting area placed. Drag it to move; set yaw to change facing.")
+  local elevation=self.placementElevation
+  self:perform(function()self.state:addStart(point,elevation)end,"Starting area placed. Drag it to move; set yaw to change facing.")
   return
  end
  if not self.placing or not point then return end
@@ -1563,7 +1825,7 @@ function Controller:cancel()
   self.state:restore(self.gesture.before);self.gesture=nil
   if self.scene then self.scene.draggingSnap=false;self.scene:sync(self.state.document,self.catalog) end
  end
- self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
+ self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.placementElevation=nil;self.markerSupportBlocked=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
  self.snapPreview=nil
  if self.scene then self.scene:snapFeedback(nil);self.scene:clearEdgeTargets();self.scene:setSnap(self.edgeSnap,self.state.pins,self.snapSide) end
  if self.scene then self.scene:clearGhost();self.scene:startPreview(nil) end
@@ -1660,7 +1922,7 @@ function Controller:beginSnap(endpoint,entry,choice,pixel)
  local side=if pin then pin.side or 0 else self.snapSide or 0
  local opposite=Snap.opposite(endpoint)
  local item=self.catalog.byPath[entry.asset]
- if self.fitMode=="Stretch" and not Document.canResize(item,Snap.axis(entry,endpoint)) then
+ if self.fitMode=="Stretch" and not Document.canResize(item,Snap.axis(entry,endpoint),entry) then
   self.view:message("This local axis cannot be stretched. Select Scale to fit uniformly.");return
  end
  local ends,box=Snap.ends(entry,side,item.collider)
@@ -1727,6 +1989,10 @@ function Controller:begin(input,processed)
  local mousePoint=if touch then Math.guiPoint(Vector2.new(input.Position.X,input.Position.Y),game:GetService("GuiService"):GetInsetArea(Enum.ScreenInsets.None).Min) else nil
  local point,origin,direction,mouse=self:pointer(mousePoint,self.motionDraft~=nil)
  if not origin or not direction or not self.view:isScene(mouse) then return end
+ if (self.placingStart or self.placingMarker) and self.markerSupportBlocked and (touch or input.UserInputType==Enum.UserInputType.MouseButton1) then
+  self.view:message("No fitted support at the snapped point. Try nearer the center of the asset or turn off grid snapping.",true)
+  return
+ end
  if processed and not touch then return end
  if input.UserInputType~=Enum.UserInputType.MouseButton1 and not touch then return end
  if self.attaching then
@@ -1834,8 +2100,21 @@ function Controller:begin(input,processed)
  end
  local entry=self:selected()
  if entry and (entry.slot or entry.kind) then
+  if self.mode=="Rotate" and handle=="Rotate" then
+   local record=self.scene.spawnModels[entry.id]
+   if not record then return end
+   local pivot=Visual.measure(record.model).Position
+   local start=Math.ground(origin,direction,pivot.Y)
+   if start then
+    self.gesture={kind="MarkerRotate",id=entry.id,before=self.state:snapshot(),base=State.copy(entry),start=start,pivot=pivot}
+   else self.view:message("Orbit the camera slightly to face the rotation ring, then drag again.") end
+   return
+  end
   local start=Math.ground(origin,direction)
-  if (id or handle) and start and (self.mode=="Move" or self.mode=="StartZones") then self.gesture={kind="StartMove",id=entry.id,before=self.state:snapshot(),base=State.copy(entry),start=start,axis=handle} end
+  if (id or handle) and start and (self.mode=="Move" or self.mode=="StartZones") then
+   self.gesture={kind="StartMove",id=entry.id,before=self.state:snapshot(),base=State.copy(entry),
+    start=grabPoint or start,axis=handle,surface=true}
+  end
   return
  end
  if entry and handle and handle:match("^Snap[ABCD]$") then self:beginSnap(handle:sub(-1),entry,choice,pixel);return end
@@ -1881,7 +2160,7 @@ function Controller:key(input,processed)
  elseif control and input.KeyCode==Enum.KeyCode.Z then self:history(shift)
  elseif control and input.KeyCode==Enum.KeyCode.Y then self:history(true)
  elseif control and input.KeyCode==Enum.KeyCode.D then self:duplicateSelection()
- elseif input.KeyCode==Enum.KeyCode.Delete or input.KeyCode==Enum.KeyCode.Backspace then self:perform(function() self.state:delete() end,"Deleted selection.")
+ elseif input.KeyCode==Enum.KeyCode.Delete or input.KeyCode==Enum.KeyCode.Backspace then self:deleteSelection()
  elseif input.KeyCode==Enum.KeyCode.One then self:setMode("Move") elseif input.KeyCode==Enum.KeyCode.Two then self:setMode("Rotate")
  elseif input.KeyCode==Enum.KeyCode.Three then self:setMode("Scale")
  elseif input.KeyCode==Enum.KeyCode.Four then self:setEdgeSnap(not self.edgeSnap)
@@ -1965,11 +2244,13 @@ function Controller:step(dt)
   return
  end
  if self.placingMarker and point and self.view:isScene(mouse) then
-  scene:startPreview(Markers.new(self.placingMarker,"preview",self.state:snapValue(point.X),self.state:snapValue(point.Z)),true)
+  local marker=Markers.new(self.placingMarker,"preview",self.state:snapValue(point.X),self.state:snapValue(point.Z))
+  marker.properties.elevation=self.placementElevation
+  scene:startPreview(marker,true)
  elseif self.placingStart and point and self.view:isScene(mouse) then
   local used={};for _,p in self.state.document.spawns do used[p.slot]=true end
   local slot=1;while used[slot] do slot+=1 end
-  local spawn={id="start_"..slot,slot=slot,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},heading=0}
+  local spawn={id="start_"..slot,slot=slot,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},heading=0,elevation=self.placementElevation}
   local draft=State.copy(self.state.document);table.insert(draft.spawns,spawn)
   local valid,reason=pcall(Document.export,draft,self.catalog)
   scene:startPreview(spawn,valid);self.view:message(if valid then "Click to place player "..slot.." starting area • three tanks" else tostring(reason))
@@ -1978,7 +2259,14 @@ function Controller:step(dt)
   local g=self.gesture;local entry=self.state:find(g.id)
   self.snapPreview=nil
   if g.kind=="StartMove" then
-   if point then entry.position={if g.axis=="MoveZ" then g.base.position[1] else self.state:snapValue(g.base.position[1]+point.X-g.start.X),0,if g.axis=="MoveX" then g.base.position[3] else self.state:snapValue(g.base.position[3]+point.Z-g.start.Z)} end
+   if g.surface and overScene and origin and direction then
+    self:moveSurfaceMarker(entry,g,point,origin,direction)
+   elseif not g.surface and point then
+    entry.position={if g.axis=="MoveZ" then g.base.position[1] else self.state:snapValue(g.base.position[1]+point.X-g.start.X),0,
+     if g.axis=="MoveX" then g.base.position[3] else self.state:snapValue(g.base.position[3]+point.Z-g.start.Z)}
+   end
+  elseif g.kind=="MarkerRotate" then
+   if overScene then self:rotateMarker(entry,g,origin,direction) end
   elseif g.kind=="PaintSoundTrail" then
    if g.penDown then self:paintSoundTrail(g,entry,pixel,overScene) end
   elseif g.kind=="SoundSurfaceMove" then
@@ -2057,11 +2345,11 @@ function Controller:step(dt)
  end
 end
 function Controller:export()
- local document=State.copy(self.state.document)
+ local document=State.copy(self.gameContexts:global())
  document.id=self.view.worldId.Text;document.name=self.view.name.Text
  local ok,result=pcall(function() return Http:JSONEncode(Document.export(document,self.catalog)) end)
  if not ok then self.view.json.Text="Export blocked: "..tostring(result);return end
- self.state.document.id=document.id;self.state.document.name=document.name
+ self.gameContexts:global().id=document.id;self.gameContexts:global().name=document.name
  self.view.json.Text=result;self.view.json:CaptureFocus();self.view.json.SelectionStart=1;self.view.json.CursorPosition=(utf8.len(result) or #result)+1
  self.view:message("JSON export is optional. Use My Worlds / Save & Play to save and launch directly in the game.")
 end
@@ -2093,13 +2381,14 @@ function Controller:enter(playtest)
  self.context.gameplay:setActive(false)
  self:loadSounds()
  releaseEditorCursor()
- if playtest and playtest.document then
+ if playtest and playtest.document and not (self.gameContexts:global().id==playtest.document.id and self.library.revisions[playtest.document.id]==playtest.revision) then
   local draft=Document.numberStarts(State.copy(playtest.document))
   self.state=State.new(draft);self.state.snap=false
+  self.gameContexts:reset()
   self.library.revisions[draft.id]=playtest.revision
   self.library.saved[draft.id]=State.copy(playtest.document)
  end
- self.active=true;self.paused=false;self.windowUnfocused=false;self.frame.Visible=true;self.view.overlay.Visible=false
+ self.active=true;self.gameContexts:display();self.paused=false;self.windowUnfocused=false;self.frame.Visible=true;self.view:setJsonOpen(false)
  self:refreshArenaPermissions()
  game:GetService("GuiService").SelectedObject=nil
  local function openScene()
@@ -2111,7 +2400,7 @@ function Controller:enter(playtest)
   self.scene=Scene.new(self.view.viewport,self.context.editorAssets,self.state.document)
   self:frameWorld();self:refresh();self:updateGrid();self:setMode(self.mode)
   if playtest and playtest.openPlayground and self.state.document.id~="playground" then
-   self.library:open(self.state.document,"playground")
+   self.library:open(self.gameContexts:global(),"playground")
   end
   return true
  end
@@ -2210,13 +2499,19 @@ function Controller:confirmLeave(proceed)
   workspace:confirm(function() dialog:hide(true);self:confirmLeave(proceed) end)
   return
  end
- local document=self.state.document
- local saved=self.library.saved[document.id] or self.state.saved
- if not State.equal(document,saved) then
+ local focused=UIS:GetFocusedTextBox()
+ if focused then focused:ReleaseFocus() end
+ self:cancel()
+ local document=self.gameContexts:global()
+ local saved=self.library.saved[document.id] or self.gameContexts.globalState.saved
+ if self.library:isAutosaved(document.id) then
+  self.library:flush(function(ok)
+   if ok then proceed()
+   elseif self.active then self.view:confirmExit(proceed,"Save failed. You can leave and keep this draft for this session.","Leave Editor") end
+  end)
+ elseif not State.equal(document,saved) or self.library:hasUnsavedGames() then
   self.view:confirmExit(proceed)
- else
-  proceed()
- end
+ else proceed() end
 end
 function Controller:exit()
  self.arenaPermissionCheck=nil

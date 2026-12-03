@@ -120,5 +120,113 @@ players.PlayerRemoving:Fire(first);advance(4)
 check(not snapshots[boomerId] and not snapshots[rattlerId],"disconnect removes every owned tank from saved-world battle")
 players.PlayerAdded:Fire(first)
 check(#worlds.OnServerInvoke(first,"List").worlds==0,"Studio session saves cleaned when their owner disconnects")
+do
+ local sandbox=require("WorldEditorDocument").editorFresh()
+ sandbox.id="bridge_sandbox"
+ local function block(id,x,y,z)
+  return {id=id,type="builtin.block",asset="Builtin/BW_block",position={x,y,z},rotation={0,0,0},scale=1,
+   bounds={8,5,8},solid=true,destructible=false,hp=100}
+ end
+ local left,right,bridge=block("left_platform",-32,12,-10),block("right_platform",32,12,-10),block("deck",0,12,-10)
+ left.scale=4;right.scale=4;bridge.scale=4;bridge.destructible=true;bridge.hp=25;bridge.regenerates=true;bridge.regenerationDelay=2
+ sandbox.objects={left,right,bridge}
+ local savedSandbox=worlds.OnServerInvoke(first,"Save",{document=sandbox,revision=0})
+ check(savedSandbox.ok,"blank sandbox composition saves without any Arena setup: "..tostring(savedSandbox.message))
+ local previous=arena:GetAttribute("WorldId")
+ local play=worlds.OnServerInvoke(first,"SandboxPlay",{id=sandbox.id,revision=1})
+ check(play.ok and play.launch,"sandbox launches the acknowledged world: "..tostring(play.message))
+ local deck=arena:FindFirstChild("WorldScenery"):FindFirstChild("deck")
+ local proxy=deck:FindFirstChild("WorldObstacleHitbox")
+ session.OnServerEvent:Fire(first,"Enter",1);advance(4)
+ local stock=snapshots[boomerId]
+ local tankCount=0
+ for _,part in arena:GetChildren() do if part.Name=="TankHitbox" and not part.destroyed and part:GetAttribute("OwnerId")==first.UserId then tankCount+=1 end end
+ check(stock and stock.position.Y==0 and stock.position.X==0 and stock.position.Z==0 and tankCount==1,
+  "one temporary stock tank spawns on dry ground beneath the elevated deck")
+ local raycast=workspace.Spherecast
+ workspace.Spherecast=function(_,origin,radius,delta,params)
+  local source=params.FilterDescendantsInstances[1]
+  if source and source:GetAttribute("TankId")==boomerId and proxy.CanQuery then
+   return {Instance=proxy,Position=origin+delta.Unit*.01,Distance=.01}
+  end
+ end
+ command.throttle=0;command.steer=0;command.turretY=0
+ tick(false) -- A new tank requires release before its first trigger pull.
+ for _=1,60 do
+  tick(true)
+  if deck:GetAttribute("Destroyed") then break end
+ end
+ workspace.Spherecast=raycast
+ check(deck:GetAttribute("Destroyed") and deck:GetAttribute("Health")==0 and not proxy.CanQuery,
+  "stock cannon uses the production projectile impact and removes the deck collider")
+ tick(false);advance(135)
+ check(not deck:GetAttribute("Destroyed") and deck:GetAttribute("Health")==25 and proxy.CanQuery,
+  "production regeneration restores the deck and collider")
+ local reloaded=worlds.OnServerInvoke(first,"Load",sandbox.id)
+ check(reloaded.ok and reloaded.revision==1 and #reloaded.document.spawns==0 and reloaded.document.objects[3].hp==25,
+  "temporary test spawn and destruction never change the saved revision")
+ session.OnServerEvent:Fire(first,"Leave",2);advance(4)
+ check(arena:GetAttribute("WorldId")==previous and deck.destroyed,"leaving sandbox restores the previous battlefield and clears test geometry")
+ local enclosed=require("WorldEditorDocument").editorFresh()
+ enclosed.id="unsafe_sandbox";enclosed.settings.width=25;enclosed.settings.depth=25
+ local obstruction=block("obstruction",0,0,0);obstruction.scale=3
+ enclosed.objects={obstruction}
+ check(worlds.OnServerInvoke(first,"Save",{document=enclosed,revision=0}).ok,"a world with no safe start remains saveable")
+ local denied=worlds.OnServerInvoke(first,"SandboxPlay",{id=enclosed.id,revision=1})
+ check(not denied.ok and denied.message:find("No safe tank start",1,true) and arena:GetAttribute("WorldId")==previous,
+  "unsafe sandbox fails before replacing the running battlefield")
+end
+do
+ advance(60)
+ local sharedWorld=worlds.OnServerInvoke(first,"Load","bridge_sandbox")
+ local save=worlds.OnServerInvoke(first,"SaveAuthoring",{
+  id="bridge_sandbox",worldRevision=sharedWorld.revision,revision=0,requestId="scope_first",
+  document={authoringVersion=1,global=sharedWorld.document,games={
+   {id="game_a",name="Game A",category="Bridges",overrides={{id="deck",properties={{path="tint",op="set",value={25,75,125}}}}}},
+   {id="game_b",name="Game B",category="Racing",exclusions={"deck"}},
+  }},
+ })
+ check(save.ok and save.revision==1,"server persists both game configurations next to the legacy revision: "..tostring(save.message))
+ sharedWorld.document.objects[3].scale=5
+ local update=worlds.OnServerInvoke(first,"Save",{document=sharedWorld.document,revision=sharedWorld.revision})
+ check(update.ok and update.revision==2,"Global can be edited through its existing revision API")
+ local opened=worlds.OnServerInvoke(first,"LoadEditing","bridge_sandbox")
+ local resolve=require("WorldAuthoring").resolve
+ local a=opened.ok and resolve(opened.authoring.document,"game_a")
+ local b=opened.ok and resolve(opened.authoring.document,"game_b")
+ check(a and #a.objects==3 and a.objects[3].tint[2]==75 and a.objects[3].scale==5
+  and b and #b.objects==2 and not opened.document.objects[3].tint,
+  "reopen applies saved game overrides to the current Global without altering the legacy world")
+ check(not worlds.OnServerInvoke(second,"LoadEditing","bridge_sandbox").ok,"owner scope also protects game configurations")
+ local authoring=opened.authoring.document
+ authoring.games[2].exclusions={}
+ advance(60)
+ local restored=worlds.OnServerInvoke(first,"SaveAuthoring",{
+  id="bridge_sandbox",worldRevision=2,revision=1,requestId="scope_restore",document=authoring,
+ })
+ check(restored.ok and restored.revision==2 and resolve(restored.document,"game_b").objects[3].scale==5,
+  "restoring an exclusion persists the current inherited bridge")
+end
+do
+ advance(60)
+ local opened=worlds.OnServerInvoke(first,"LoadEditing","bridge_sandbox")
+ local data=opened.authoring.document
+ local game=data.games[1]
+ game.definition={objectiveRequirements={{id="bonus_zone",name="Scoring zone",capability="ScoringZone",cardinality="Many"}},
+  goals={{id="bonus",kind="ZoneEntryScoring",name="Zone points",description="",scope="Everyone",parameters={recipient="Individual"},endsMatch=false,
+   objectives={"bonus_zone"}}}}
+ local saved=worlds.OnServerInvoke(first,"SaveAuthoring",{id="bridge_sandbox",worldRevision=opened.revision,revision=opened.authoring.revision,
+  requestId="scope_incomplete",document=data})
+ check(saved.ok,"incomplete competitive rules save through the production sidecar: "..tostring(saved.message))
+ local launched=worlds.OnServerInvoke(first,"SandboxPlay",{id="bridge_sandbox",revision=opened.revision,gameId=game.id,gameRevision=saved.revision})
+ local deck=arena:FindFirstChild("WorldScenery"):FindFirstChild("deck"):FindFirstChild("Geometry")
+ check(launched.ok and launched.launch,"incomplete authored game can launch its own sandbox: "..tostring(launched.message))
+ check(deck and deck.Color:ToHex()=="194B7D","sandbox renders the selected game tint rather than the Global asset")
+ session.OnServerEvent:Fire(first,"Enter",3);advance(4)
+ session.OnServerEvent:Fire(first,"Leave",4);advance(4)
+ advance(60)
+ local stale=worlds.OnServerInvoke(first,"SandboxPlay",{id="bridge_sandbox",revision=opened.revision,gameId=game.id,gameRevision=saved.revision-1})
+ check(not stale.ok and stale.message:find("Game configuration changed",1,true),"sandbox rejects a stale game revision")
+end
 print(string.format("Player worlds production server integration passed: %d assertions",count))
 end -- server fixture

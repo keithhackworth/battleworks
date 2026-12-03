@@ -96,6 +96,7 @@ function Handbook.commands()
   {"get_tank_direction","world_direction, the unchanged get_facing_direction convention: 0 north/-Z, 90 east/+X."},
   {"get_drivetrain_type","drivetrain_type Tracked/Wheeled plus canonical drivetrain_id and mobility_id; no implicit pivot capability."},
   {"get_bus_configuration","tier, zero-based buses array, devices keyed by real names with bus ID, percent allocation and effective performance."},
+  {"get_race_state","Arena race authorization, timing, laps, attempts, and the course data permitted by the game mode."},
   {"get_tank_state","coordinates, chassis, turret, motion, weapon/readiness/ammo, health, equipment, bus, scanners and simulation metadata."},
  }
  for _,entry in reads do
@@ -216,7 +217,7 @@ timestamp: actual server simulation time of acquisition, NOT submission or the m
 range: effective distance of this radar, in studs.
 cone_degrees: effective total cone angle.
 count: number of visible detections.
-detections: immutable nearest-first array. Access its first entry with detections[0], not [1].
+detections: immutable nearest-first array. Access its first entry with detections[0], not [1]. An authorized Arena asset detection may include asset_health and asset_max_health (HP). These fields are null when health is unavailable to the program.
 
 EACH DETECTION
 .type: "tank", "object" (tree, rock, log or practice target), or "wall" (structural cover).
@@ -467,7 +468,9 @@ Completion means the requested travel/rotation was achieved, not that the tank i
 The debug speed HUD shows measured world speed against the allocation-limited drive target, rated engine speed, yaw rate and sliding/contact state. Physical surface regions can be configured independently from visible map terrain. The test arena now defaults to IceWind: parked tanks gently drift eastward (about1 stud/sec), with visibly icy ground. Powered grip exceeds the test wind, so driving/reversing can pull away from downwind walls. Uniform wind eases its push as downwind drift builds; it does not clamp faster movement. Rivers, buoyancy and general prop physics remain deferred. The internal force/impulse API is server-only and is not a new BW command.]])
  -- Each command has exactly one detailed home, plus a visible index at the
  -- top of that topic. Registry-only coverage is not enough: render every entry.
- add("selfstate","Own state","Own state and hardware introspection",renderCommands(commands,{"get_weapon_speed","get_current_coordinates","get_weapon_type","is_weapon_ready","get_turret_direction","get_tank_direction","get_drivetrain_type","get_bus_configuration","get_tank_state"})..[[
+ add("selfstate","Own state","Own state and hardware introspection",renderCommands(commands,{"get_weapon_speed","get_current_coordinates","get_weapon_type","is_weapon_ready","get_turret_direction","get_tank_direction","get_drivetrain_type","get_bus_configuration","get_tank_state","get_race_state"})..[[
+
+In a race, poll get_race_state().authorized before issuing movement. Optional route, gate, and bounds fields are null when withheld. Outside Arena racing the command fails with raceUnavailable.
 
 Snapshots use immutable dictionaries and zero-based arrays. Assign s = get_tank_state() on its own source line, then read s.coordinates.x or s.weapon.readiness.ready. Check s.scanner_count before reading s.scanners[0].cone_degrees.
 No field read repeats introspection charges. One CPU cycle costs your tier's ticks/cycle. A two-cycle snapshot can wait for credit; it reads AFTER that wait. Ordinary print does not waive this fee.
@@ -487,7 +490,7 @@ turn_command_left(20)
 A top-level CONST or const can name an existing built-in command without executing it. Calls expand to that command at compile time, preserving positional/named arguments, validation, return values, device queues and CPU costs. The declaration has no runtime fee. Alias chains are allowed after their target alias is declared.
 
 Aliases are immutable and are not runtime function values. They cannot be assigned, passed as ordinary arguments, stored in arrays, shadowed or declared inside functions/branches. Runtime hardware-dependent choice belongs in an ordinary BW function. steer_left(20) sets a wheel angle; turn_left(20) requests a chassis heading change. Declaring one as an alias for the other does not make their physical meanings identical.]])
- local membership={selfstate={"get_weapon_speed","get_current_coordinates","get_weapon_type","is_weapon_ready","get_turret_direction","get_tank_direction","get_drivetrain_type","get_bus_configuration","get_tank_state"},movement={"forward","back","steer_left","steer_right","steer_center","stop","turn_left","turn_right"},turret={"turret_left","turret_right","turret_up","turret_down","aim_at"},weapon={"fire"},radar={"Scanner"},
+ local membership={selfstate={"get_weapon_speed","get_current_coordinates","get_weapon_type","is_weapon_ready","get_turret_direction","get_tank_direction","get_drivetrain_type","get_bus_configuration","get_tank_state","get_race_state"},movement={"forward","back","steer_left","steer_right","steer_center","stop","turn_left","turn_right"},turret={"turret_left","turret_right","turret_up","turret_down","aim_at"},weapon={"fire"},radar={"Scanner"},
   clock={"get_facing_direction","get_clock","wait_for_clock","wait_for","variable_has_changed"},queues={"command_status","clear_queue","abort_command"},examples={"print"}}
  local byName={}; for _,entry in commands do byName[entry.name]=entry end
  local directory={"COMMAND DIRECTORY (choose a topic tab)"}

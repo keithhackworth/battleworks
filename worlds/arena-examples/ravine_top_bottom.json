@@ -1,0 +1,519 @@
+{
+  "schemaVersion": 2,
+  "id": "ravine_top_bottom",
+  "name": "Ravine Top/Bottom",
+  "description": "Two independently destructible crossings with timed restoration.",
+  "settings": {
+    "width": 220,
+    "depth": 170,
+    "ground": {
+      "material": "Sand",
+      "color": [
+        153,
+        134,
+        93
+      ]
+    },
+    "boundary": true
+  },
+  "objects": [
+    {
+      "id": "west_bank",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -72,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        4.0,
+        17.5
+      ],
+      "solid": true,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ]
+    },
+    {
+      "id": "east_bank",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        72,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        4.0,
+        17.5
+      ],
+      "solid": true,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ]
+    },
+    {
+      "id": "north_west",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -36,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North west deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "north_center",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North center deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "north_east",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        36,
+        18,
+        -30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "North east deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_west",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        -36,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South west deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_center",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South center deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "south_east",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        36,
+        18,
+        30
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        4.5,
+        0.4,
+        2.5
+      ],
+      "solid": true,
+      "destructible": true,
+      "hp": 75,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "South east deck",
+      "regenerates": true,
+      "regenerationDelay": 25,
+      "durability": {
+        "visibility": "TeamA",
+        "bunnyHealth": true,
+        "sources": [
+          "Projectile"
+        ],
+        "objective": true
+      }
+    },
+    {
+      "id": "reset_north",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        0,
+        -66
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        8.125,
+        0.4,
+        0.875
+      ],
+      "solid": false,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "Crossing-team redeployment hazard",
+      "contactEffects": {
+        "damage": "Destroy",
+        "force": "None",
+        "teams": [
+          "alpha"
+        ],
+        "visual": "Flash"
+      }
+    },
+    {
+      "id": "reset_south",
+      "type": "builtin.block",
+      "asset": "Builtin/BW_block",
+      "position": [
+        0,
+        0,
+        66
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 1,
+      "stretch": [
+        8.125,
+        0.4,
+        0.875
+      ],
+      "solid": false,
+      "destructible": false,
+      "hp": 100,
+      "bounds": [
+        8,
+        5,
+        8
+      ],
+      "name": "Crossing-team redeployment hazard",
+      "contactEffects": {
+        "damage": "Destroy",
+        "force": "None",
+        "teams": [
+          "alpha"
+        ],
+        "visual": "Flash"
+      }
+    }
+  ],
+  "spawns": [],
+  "gameplay": {
+    "markers": [
+      {
+        "id": "alpha_spawn",
+        "kind": "TeamSpawnGroup",
+        "position": [
+          -72,
+          0,
+          0
+        ],
+        "heading": 0,
+        "properties": {
+          "spacing": 15,
+          "elevation": 20
+        },
+        "team": "alpha",
+        "capacity": 2
+      },
+      {
+        "id": "bravo_spawn",
+        "kind": "TeamSpawnGroup",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "heading": 0,
+        "properties": {
+          "spacing": 15
+        },
+        "team": "bravo",
+        "capacity": 2
+      },
+      {
+        "id": "north_gate_a",
+        "kind": "RaceCheckpoint",
+        "position": [
+          -63,
+          0,
+          -30
+        ],
+        "heading": 0,
+        "properties": {
+          "sequence": 1,
+          "width": 8,
+          "depth": 18,
+          "height": 10,
+          "elevation": 20
+        },
+        "group": "north"
+      },
+      {
+        "id": "north_gate_b",
+        "kind": "RaceCheckpoint",
+        "position": [
+          63,
+          0,
+          -30
+        ],
+        "heading": 0,
+        "properties": {
+          "sequence": 2,
+          "width": 8,
+          "depth": 18,
+          "height": 10,
+          "elevation": 20
+        },
+        "group": "north"
+      },
+      {
+        "id": "south_gate_a",
+        "kind": "RaceCheckpoint",
+        "position": [
+          -63,
+          0,
+          30
+        ],
+        "heading": 0,
+        "properties": {
+          "sequence": 1,
+          "width": 8,
+          "depth": 18,
+          "height": 10,
+          "elevation": 20
+        },
+        "group": "south"
+      },
+      {
+        "id": "south_gate_b",
+        "kind": "RaceCheckpoint",
+        "position": [
+          63,
+          0,
+          30
+        ],
+        "heading": 0,
+        "properties": {
+          "sequence": 2,
+          "width": 8,
+          "depth": 18,
+          "height": 10,
+          "elevation": 20
+        },
+        "group": "south"
+      },
+      {
+        "id": "ravine_floor",
+        "kind": "ScoringZone",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "heading": 0,
+        "properties": {
+          "width": 108,
+          "depth": 140,
+          "height": 10,
+          "bottomOffset": 0
+        }
+      }
+    ]
+  }
+}

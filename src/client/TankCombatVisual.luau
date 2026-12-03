@@ -120,8 +120,8 @@ local function beginWreck(renderer,state,anchors,animate)
 	for _,p in renderer.model:GetChildren() do if isPart(p) and not detached[p] then table.insert(death.body,p) end end
 	renderer.death=death
 end
-local function animateWreck(renderer,dt)
-	local death=renderer.death; death.age+=math.max(0,dt)
+local function animateWreck(renderer,dt,limit)
+	local death=renderer.death; death.age=math.min(death.age+math.max(0,dt),limit or math.huge)
 	local collapse=death.collapse
 	local age=math.max(0,death.age-(if collapse then 0.35 else 0))
 	if collapse then
@@ -162,7 +162,7 @@ function Visual.update(renderer,state,part,anchors,dt)
 			beginWreck(renderer,state,anchors,animate)
 			if animate and not renderer.death.collapse then explosion(renderer,state,part) end
 		end
-		animateWreck(renderer,dt)
+		animateWreck(renderer,dt,state.editorDeathSequence)
 		-- The grey wreck stays solid/readable; the firing-only swell stays hidden.
 		for _,p in renderer.model:GetChildren() do if isPart(p) then p.Transparency=0 end end
 		for _,p in {renderer.barrelBulge,renderer.muzzleSwell,renderer.coughBore} do if p then p.Transparency=1 end end

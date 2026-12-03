@@ -33,7 +33,7 @@ function Builder.build(arena,data,floor)
  end
  if settings then TerrainSurface.new(folder,settings,true):all() end
  for _,spawn in data.startPositions or {} do if spawn.slot then
-  local height=if settings then Heightfield.sample(settings.terrain,settings.width,settings.depth,spawn.position[1],spawn.position[3]) else 0
+  local height=spawn.elevation or (if settings then Heightfield.sample(settings.terrain,settings.width,settings.depth,spawn.position[1],spawn.position[3]) else 0)
   StartingAreas.make(folder,spawn,false,height)
  end end
 	for _,zone in data.zones do

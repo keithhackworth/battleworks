@@ -198,6 +198,37 @@ do
   objects:stepMotion(0)
   return native,record
  end
+ do
+  local objects=Objects.new()
+  local durability={initialHealth=50,resistance=50,visibility="TeamA",sources={"Projectile"},
+   behavior="ReleaseSections",linked={"linked"},restoreHealth=75}
+  local function section(id,x,settings,points)
+   return asset(objects,id,Vector3.new(x,4,0),Vector3.new(12,2,12),points,5,0,{
+    solid=true,destructible=true,hp=100,regenerates=true,regenerationDelay=.3,
+    durability=settings,fractions=Vector3.one})
+  end
+  local native,bridge=section("moving",0,durability,{{0,0,0},{10,0,0}})
+  local _,linked=section("linked",30)
+  local _,independent=section("independent",55)
+  objects:stepMotion(.2)
+  local start=bridge.motion.clock
+  check(native.attributes.Health==nil and bridge.health==50,"authored initial HP stays server scoped")
+  check(objects:impact({Instance=bridge.proxy},100,{},"Environment")==nil,"per-asset source policy denies damage")
+  check(objects:impact({Instance=bridge.proxy},100,{},"Projectile",function()return false end)==nil,
+   "server policy denies damage without destroying a projectile target")
+  objects:impact({Instance=bridge.proxy},20,{})
+  check(bridge.health==40,"resistance reduces applied damage")
+  local _,_,_,destroyed,collapsed=objects:impact({Instance=bridge.proxy},80,{})
+  check(destroyed and #collapsed==1 and collapsed[1].record==linked,"linked destruction emits exactly one record per section")
+  check(not bridge.proxy.CanQuery and not linked.proxy.CanQuery and independent.proxy.CanQuery
+   and #objects:obstacles()==1,"only destroyed sections lose authoritative support")
+  objects:stepMotion(.2);objects:stepRegeneration(.3,function()return true end)
+  check(bridge.destroyed and bridge.motion.clock==start,"occupied moving section waits and preserves its phase")
+  objects:stepRegeneration(.1,function()return false end);objects:stepMotion(.2)
+  check(bridge.health==75 and bridge.proxy.CanQuery and bridge.motion.clock>start,"restored moving section resumes its motion")
+  objects:reset()
+  check(bridge.health==50 and bridge.motion.clock==0,"rematch restores initial HP and path phase")
+ end
  local function simulate(objects,env,states,frames,commands,obstacle)
   local rejected=0
   for _=1,frames do
@@ -219,6 +250,20 @@ do
    for _,body in bodies do Sim.reconcileGround(body.state,env,body.carryVelocity~=nil) end
   end
   return rejected
+ end
+ do
+  local bridge,valley=world()
+  local collider={solid=true,destructible=true,hp=75,regenerates=false,fractions=Vector3.one}
+  local _,damaged=asset(bridge,"target_deck",Vector3.new(0,18,-20),Vector3.new(30,2,28),nil,nil,nil,collider)
+  local _,intact=asset(bridge,"adjacent_deck",Vector3.new(0,18,20),Vector3.new(30,2,28),nil,nil,nil,collider)
+  local falling=Sim.new(Vector3.new(0,20,-20),"Boomer")
+  local supported=Sim.new(Vector3.new(0,20,20),"Rattler")
+  simulate(bridge,valley,{falling,supported},10)
+  check(falling.supportAsset==damaged.id and supported.supportAsset==intact.id,"both independently fitted deck sections support tanks")
+  bridge:impact({Instance=damaged.proxy},75,{})
+  simulate(bridge,valley,{falling,supported},30)
+  check(falling.position.Y<19 and math.abs(supported.position.Y-20)<.05,
+   "destroyed support lets the tank fall through while its neighbor remains supported")
  end
  local ferry,water=world()
  local deck=asset(ferry,"ferry",Vector3.zero,Vector3.new(30,1,28),{{0,0,0},{20,0,0}},10,.5)

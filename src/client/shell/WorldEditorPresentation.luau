@@ -84,7 +84,13 @@ function Presentation.install(view, context, ui)
 	footerHazard.ImageTransparency = 0.08
 	local statusWell = Skin.inset(footer, "StatusWell")
 	local hintWell = Skin.inset(footer, "ContextWell")
-	local statusFlow = scrolling(statusWell, "StatusMessages", UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0))
+	view.saveStatus=text(hintWell,"SaveStatus","",16)
+ view.saveStatus.TextTruncate=Enum.TextTruncate.AtEnd
+ view.saveStatus.TextSize=11
+ view.gameReadiness=button(hintWell,"GameReadiness","Game setup",UDim2.fromScale(.54,1),UDim2.fromOffset(0,0))
+ view.gameReadiness.Visible=false
+ Skin.button(view,view.gameReadiness,{size=11})
+ local statusFlow = scrolling(statusWell, "StatusMessages", UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0))
 	statusFlow.BackgroundTransparency = 1
 	statusFlow.ScrollBarThickness = 2
 	view.status.Parent = statusFlow
@@ -104,6 +110,7 @@ function Presentation.install(view, context, ui)
 	view.selected.Parent = inspector
 	view.instanceNameLabel.Parent = inspector
 	view.instanceName.Parent = inspector
+	make("UIPadding",view.instanceName,{PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)})
 	view.selected.AutomaticSize = Enum.AutomaticSize.None
 	view.selected.TextSize = 12
 	local groups = {}
@@ -123,11 +130,21 @@ function Presentation.install(view, context, ui)
 	end
 	for _, name in ipairs({"x", "y", "z", "scale", "sizeX", "sizeY", "sizeZ"}) do field("Placement", name) end
 	for _, name in ipairs({"pitch", "yaw", "roll"}) do field("Rotation", name) end
+	view.assetTint.Parent=groups.Placement
+	view.blockColor.Parent=groups.Placement
 	field("Physics", "hp")
 	put(groups.Physics, {view.fieldLabels.hp, view.fields.hp, view.regenerates, view.regenerationLabel,
 		view.regenerationDelay, view.assetTractionLabel, view.assetTraction, view.influences})
  view.contactToggle.Parent=groups.Physics
  for _,row in view.contactButtons do row.control.Parent=groups.Physics end
+ view.durabilityToggle.Parent=groups.Physics;view.durabilityPreview.Parent=groups.Physics
+ view.destructionBehavior.Parent=groups.Physics;view.startingHealthToggle.Parent=groups.Physics
+ for _,choice in view.behaviorChoices do choice.Parent=groups.Physics end
+ Skin.button(view,view.destructionBehavior,{dropdown=true})
+ Skin.button(view,view.damageSources,{dropdown=true})
+ view.damageSources.Parent=groups.Physics;view.damageSourceDefaults.Parent=groups.Physics
+ for _,choice in view.damageSourceChoices do choice.Parent=groups.Physics end
+ for _,row in view.durabilityFields do row.label.Parent=groups.Physics;row.field.Parent=groups.Physics end
  for _,row in view.contactFields do row.label.Parent=groups.Physics;row.field.Parent=groups.Physics end
 	for _, row in pairs(view.soundFields) do row.label.Parent, row.field.Parent = groups.Sound, groups.Sound end
 	for _, row in pairs(view.spinFields) do row.label.Parent, row.field.Parent = groups.Motion, groups.Motion end
@@ -178,8 +195,13 @@ function Presentation.install(view, context, ui)
 	end
 	local materialHeight = 50
 	view.startPlacement = button(quick, "PlaceStart", "Place start zone")
-	view.markerType = button(quick, "MarkerType", "Numbered start")
-	quickGroups.Start = {view.markerType, view.startPlacement}
+	view.markerTypes = {}
+	quickGroups.Start = {view.startPlacement}
+	for _, kind in Markers.order do
+		local choice = button(quick, "MarkerType_" .. kind, Markers.types[kind].label)
+		view.markerTypes[kind] = choice
+		table.insert(quickGroups.Start, choice)
+	end
 
 	local contextPanels, actionGrids, subPanels, subGrids = {}, {}, {}, {}
 	local sectionHeaders = {}
@@ -222,10 +244,12 @@ function Presentation.install(view, context, ui)
 	local menuShield = shield("EditorMenuBackdrop", 5)
 	menuShield.BackgroundTransparency = 1
 	local dropdowns, dropdownCounts = {}, {}
-	local menuNames = {"File", "World", "View", "Games", "Test"}
+	local menuNames = {"File", "World", "View", "Games", "Context", "Test"}
 	local menuButtons = {}
+	local objectMenu
 	local function closeDropdown()
 		menuShield.Visible = false
+		if objectMenu then objectMenu.Visible=false end
 		for _, dropdown in pairs(dropdowns) do dropdown.Visible = false end
 	end
 	local closeMenu = make("TextButton", menuShield, {Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1)})
@@ -259,6 +283,7 @@ function Presentation.install(view, context, ui)
 		view.frameWorld, view.focusSelected, view.scaleVisibility, view.markerVisibility, view.traversability, view.inspect})
 	view.arenaGames = button(toolbar, "ArenaGameManager", "Game Mode Manager")
 	dropdown("Games", {view.arenaGames})
+	view.authoringDropdown=dropdown("Context", {})
 	for _, name in ipairs(menuNames) do
 		local control = if name == "Test" then view.worlds else button(toolbar, name:gsub(" ", ""), name)
 		menuButtons[name] = control
@@ -268,7 +293,7 @@ function Presentation.install(view, context, ui)
 			control.TextColor3 = dark
 			control.BackgroundColor3 = gold
 			view:on(control.Activated, closeDropdown)
-		elseif dropdowns[name] then
+		elseif dropdowns[name] and name~="Context" then
 			view:on(control.Activated, function()
 				local wasOpen = dropdowns[name].Visible
 				closeDropdown()
@@ -276,10 +301,36 @@ function Presentation.install(view, context, ui)
 			end)
 		end
 		local menuIcons = {File = "folder", World = "world", View = "view", Games = "world", Test = "play"}
-		Skin.button(view, control, {icon = menuIcons[name], side = true, dropdown = dropdowns[name] ~= nil, gold = name == "Test", size = 13})
+		Skin.button(view, control, {icon = menuIcons[name], side = name~="Context", dropdown = dropdowns[name] ~= nil, gold = name == "Test", size = 13})
 	end
 
 	view.fileMenu = menuButtons.File
+	view.authoringContext = menuButtons.Context
+	view.authoringContext.Text = "Global"
+	view.authoringContext.TextTruncate = Enum.TextTruncate.AtEnd
+ local authoringStyle={on=function(_,signal,callback) return signal:Connect(callback) end}
+ function view:showAuthoringChoices(choices)
+  local dropdown=self.authoringDropdown
+  local wasOpen=dropdown.Visible
+  closeDropdown()
+  if wasOpen then return end
+  Skin.release(authoringStyle)
+  for _,row in dropdown:GetChildren() do if row:IsA("GuiObject") then row:Destroy() end end
+  for index,choice in choices do
+   local row=if choice.action then button(dropdown,"ContextChoice",choice.text) else text(dropdown,"ContextNotice",choice.text,44)
+   row.LayoutOrder=index
+   row.Size=UDim2.new(1,-4,0,if choice.action then 31 else 44)
+   if choice.action then
+    Skin.button(authoringStyle,row,{size=13})
+    row.TextTruncate=Enum.TextTruncate.AtEnd
+    row.Activated:Connect(function() closeDropdown();choice.action() end)
+   else row.TextWrapped=true end
+  end
+  dropdownCounts.Context=#choices
+  dropdown.Visible=true
+  menuShield.Visible=true
+  self:layout()
+ end
 	view.gamesMenu = menuButtons.Games
 	view.gamesMenu.Visible = false
 	function view:setArenaDeveloper(authorized)
@@ -288,6 +339,7 @@ function Presentation.install(view, context, ui)
 	end
 
 	local settingsShield = shield("WorldSettingsModal", 18)
+	local settingsOutside=make("TextButton",settingsShield,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
 	local settings = panel(settingsShield, "WorldSettings")
 	settings.AnchorPoint = Vector2.new(0.5, 0.5)
 	settings.Position = UDim2.fromScale(0.5, 0.5)
@@ -346,9 +398,15 @@ function Presentation.install(view, context, ui)
 	settingsList.Size = UDim2.new(1,0,1,-42)
 	settings.Size = UDim2.fromScale(0.84,0.85)
 	view:on(settingsClose.Activated, function() materialPicker.Visible = false; settingsShield.Visible = false end)
-	view:on(menuButtons.World.Activated, function() closeDropdown(); settingsShield.Visible = true end)
+	view:on(settingsOutside.Activated,function() materialPicker.Visible=false;settingsShield.Visible=false end)
+	view:on(menuButtons.World.Activated, function()
+  closeDropdown()
+  if view.activeGame then view:message("Switch to Global to edit World Settings.");return end
+  if view.flushWorld then view.flushWorld(function() settingsShield.Visible=true end) else settingsShield.Visible=true end
+ end)
 
 	local leaveShield = shield("LeaveEditorModal", 27)
+	local leaveOutside=make("TextButton",leaveShield,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
 	local leavePanel = panel(leaveShield, "LeaveEditor")
 	leavePanel.AnchorPoint = Vector2.new(0.5, 0.5)
 	leavePanel.Position = UDim2.fromScale(0.5, 0.5)
@@ -360,14 +418,17 @@ function Presentation.install(view, context, ui)
 	local leave = button(leavePanel, "Leave", "Leave Editor", UDim2.new(0.48,-12,0,32), UDim2.new(0.52,0,0,81))
 	local exitAction
 	view:on(stay.Activated, function() exitAction = nil; leaveShield.Visible = false end)
+	view:on(leaveOutside.Activated,function() exitAction=nil;leaveShield.Visible=false end)
 	view:on(leave.Activated, function()
 		local action = exitAction
 		exitAction = nil
 		leaveShield.Visible = false
 		if action then action() end
 	end)
-	function view:confirmExit(action)
-		exitAction = action
+	function view:confirmExit(action,message,caption)
+  leaveText.Text=message or "Unsaved changes. Save from File before leaving, or keep this draft for this session."
+  leave.Text=caption or "Leave Editor"
+  exitAction = action
 		leaveShield.Visible = true
 	end
 
@@ -390,6 +451,7 @@ function Presentation.install(view, context, ui)
  local swatch=make("Frame",view.shapeColor,{Name="CurrentColor",BorderSizePixel=0,
   Position=UDim2.fromOffset(6,4),Size=UDim2.fromOffset(15,15),BackgroundColor3=Color3.fromRGB(118,126,82)})
  local colorShield=shield("ShapeColorPicker",25)
+ local colorOutside=make("TextButton",colorShield,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
  local pickerBody=scrolling(colorShield,"ShapeColorControls",UDim2.new(.9,0,0,214),UDim2.fromScale(.5,.5))
  pickerBody.AnchorPoint=Vector2.new(.5,.5)
  make("UISizeConstraint",pickerBody,{MaxSize=Vector2.new(330,214)})
@@ -400,18 +462,25 @@ function Presentation.install(view, context, ui)
  cancelColor.Position=UDim2.new(1,-76,0,3)
  cancelColor.Size=UDim2.fromOffset(72,23)
  Skin.button(view,cancelColor,{size=12})
+ local applyColor
  local picker=require(script.Parent.TankColorPicker).new(pickerCard,pickerBody,function(event, callback)
   view:on(event,callback)
  end,function() end,32,function(_,hex)
   colorShield.Visible=false
-  if view.applyShapeColor then view.applyShapeColor(hex:sub(2)) end
+  local apply=applyColor or view.applyShapeColor
+  applyColor=nil
+  if apply then apply(hex:sub(2)) end
  end)
  local function closeColor()
   picker:close()
+  applyColor=nil
   colorShield.Visible=false
  end
  view:on(cancelColor.Activated,closeColor)
- function view:openShapeColor(color)
+ view:on(colorOutside.Activated,closeColor)
+ function view:openShapeColor(color,apply)
+  applyColor=apply
+  pickerTitle.Text=if apply then "Asset Color" else "Shape Color"
   colorShield.Visible=true
   picker:open("shape",color:ToHex())
  end
@@ -447,18 +516,28 @@ function Presentation.install(view, context, ui)
 		self.assetSelect.TextTransparency = if self.assetSelect.Interactable then 0 else 0.5
 	end
 
-	local objectMenu = panel(menuShield, "ObjectContextMenu")
+	objectMenu = panel(menuShield, "ObjectContextMenu")
 	objectMenu.Visible = false
 	objectMenu.ZIndex = 3
 	view.delete.Parent = objectMenu
-	view.delete.Size = UDim2.new(1, 0, 1, 0)
+	view.delete.Size = UDim2.new(1, 0, 0, 30)
 	view.delete.Position = UDim2.fromOffset(0, 0)
 	view:on(view.delete.Activated, function() objectMenu.Visible = false; closeDropdown() end)
 	view.objectActions = button(inspector, "ObjectActions", "Object actions")
+ view.restoreInheritance=button(objectMenu,"RestoreInheritance","Restore Global values",UDim2.new(1,0,0,30),UDim2.fromOffset(0,32))
+ view.restoreInheritance.Visible=false
+ view.gameObjectRules=button(objectMenu,"GameObjectRules","Gameplay rules",UDim2.new(1,0,0,30),UDim2.fromOffset(0,32))
+ view.gameObjectRules.Visible=false
+ view:on(view.gameObjectRules.Activated,closeDropdown)
+ Skin.button(view,view.gameObjectRules)
+ view:on(view.restoreInheritance.Activated,closeDropdown)
 	view:on(view.objectActions.Activated, function()
 		closeDropdown()
 		local at = view.objectActions.AbsolutePosition - frame.AbsolutePosition
-		area(objectMenu, at.X, at.Y + 26, view.objectActions.AbsoluteSize.X, 31)
+		local offset=32
+  if view.restoreInheritance.Visible then offset+=32 end
+  view.gameObjectRules.Position=UDim2.fromOffset(0,offset)
+  area(objectMenu, at.X, at.Y + 26, view.objectActions.AbsoluteSize.X, offset+(if view.gameObjectRules.Visible then 31 else 0))
 		objectMenu.Visible = true
 		menuShield.Visible = true
 	end)
@@ -478,6 +557,7 @@ function Presentation.install(view, context, ui)
 		return false
 	end
 	function view:resetPresentation()
+		Skin.release(authoringStyle)
 		closeColor()
 		self.previewedAsset = nil
 		clearPreview()
@@ -627,6 +707,7 @@ function Presentation.install(view, context, ui)
 		Skin.button(view, control)
 	end
 	Skin.button(view, view.objectActions, {dropdown = true})
+	Skin.button(view, view.restoreInheritance)
 	for _, control in pairs(view.fields) do Skin.field(view, control) end
 	for _, control in pairs(view.brushFields) do Skin.field(view, control) end
 	for _, control in pairs(view.tunnelFields) do Skin.field(view, control) end
@@ -661,8 +742,8 @@ function Presentation.install(view, context, ui)
 		area(view.selected, 9, content, w - 18, 34)
 		area(view.objectActions, 9, content + 37, w - 18, 25)
 		local nameHeight = if view.instanceName.Visible then 29 else 0
-		area(view.instanceNameLabel, 9, content + 65, 74, 25)
-		area(view.instanceName, 84, content + 65, w - 93, 25)
+		area(view.instanceNameLabel, 9, content + 65, 51, 25)
+		area(view.instanceName, 63, content + 65, w - 72, 25)
 		area(view.startDetails, 9, content + 64 + nameHeight, w - 18, 39)
 		local fieldsTop = content + nameHeight + (if start then 105 else 65)
 		for _, group in pairs(groups) do area(group, 4, fieldsTop, w - 8, h - fieldsTop - 4) end
@@ -757,6 +838,7 @@ function Presentation.install(view, context, ui)
 			local visible = start and definition and definition.fields and definition.fields[key] ~= nil
 			record.field.Visible = visible==true
 			record.label.Visible = visible==true
+			if visible then record.label.Text=definition.fields[key].label end
 		end
 		self.brushPanel.Visible = current == "Terrain"
 		self.startDetails.Visible = start
@@ -806,7 +888,7 @@ function Presentation.install(view, context, ui)
 		local center = math.max(0, w - left - right)
 		area(toolbar, 0, 0, w, top)
 		local offset = 5
-		local menuWidth = if compact then math.clamp(math.floor((w - 34) / 5), 43, 81) else 96
+		local menuWidth = if compact then math.clamp(math.floor((w - 40) / #menuNames), 26, 81) else 96
 		for _, name in ipairs(menuNames) do
 			local control = menuButtons[name]
 			local x = if name == "Test" then w - menuWidth - 5 else offset
@@ -896,6 +978,9 @@ function Presentation.install(view, context, ui)
 		area(hintWell, contextX, contextY, contextWidth, contextHeight)
 		self.status.TextSize = 12
 		area(statusFlow, 0, 1, messageWidth, messageHeight - 2)
+		area(self.saveStatus,contextWidth*.55,if separateWells then 6 else 0,contextWidth*.45-4,13)
+		area(hintFlow,0,0,contextWidth*.55,contextHeight)
+		area(self.gameReadiness,0,0,contextWidth*.54,contextHeight)
 		area(self.status, 6, if separateWells then 6 else 0, messageWidth - 16, 16)
 		area(self.hint, 6, if separateWells then 6 else 0, contextWidth - 16, 13)
 		self.hint.TextSize = if separateWells then 11 else 10

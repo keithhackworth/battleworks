@@ -249,6 +249,10 @@ RunService:BindToRenderStep("BattleWorksFrame", Enum.RenderPriority.Camera.Value
 	profileEnd()
 end)
 
+function self:isBunnyEditorOpen()
+ return ide.gui.Enabled and ide.frame.Visible
+end
+
 function self:setActive(enabled)
  if active==enabled then return end
  active=enabled

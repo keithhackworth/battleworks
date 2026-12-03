@@ -36,7 +36,7 @@ end
 function Selection:resolve(reference,format,mode,world)
  local service=self.options.service()
  assert(world and mode,"The pinned Arena content is unavailable")
- local definition=service.registry:normalize(mode.value)
+ local definition=service.registry:normalize(mode.value,reference.game~=nil)
  local implementation=service.registry:get(definition.implementation,definition.implementationVersion)
  local runtime=assert(service.registry:runtime(definition.implementation,definition.implementationVersion),"The game mode is authoring only")
  local shape=assert(Formats.find(definition,format,implementation),"Unsupported format")
@@ -44,14 +44,39 @@ function Selection:resolve(reference,format,mode,world)
  assert(#order==2 and #slots==Queue.formats[format] and shape.teams[order[1]]==shape.teams[order[2]],
   "Unsupported public team shape")
  local document,specs=self.options.setup.validateWorld(Data.copy(world.value.document))
- local battlefield={document=document,metadata=world.value.metadata,bodies=MarkerValidation.collisionBoxes(document,specs)}
- local result=service:evaluate(definition,reference.world,battlefield,format)
+ local battlefield={document=document,metadata=world.value.metadata,bodies=specs and MarkerValidation.collisionBoxes(document,specs)}
+ local result=service:evaluate(definition,reference.world,battlefield,format,{authored=reference.game~=nil})
  assert(result.eligible and result.playable,table.concat(result.issues,"; "))
  if self.options.setup.checkDeployment then
-  local ok,reason=self.options.setup.checkDeployment(battlefield,definition.id,shape.teams)
+  local ok,reason=self.options.setup.checkDeployment(battlefield,definition.id,shape.teams,nil,shape.maxPlayers,result.rules)
   assert(ok,reason)
  end
  return {mode=definition,world=battlefield,teams=shape.teams,slots=slots,order=order,checked=result,runtime=runtime}
+end
+
+-- Both inputs originate from the same immutable record.
+function Selection:snapshots(reference,active)
+ if reference.game then
+  local service=self.options.service()
+  local snapshot=if active then self:published("game",reference.game,reference.modeVersion)
+   else service:getPublished("game",reference.game,reference.modeVersion)
+  if snapshot then return {value=snapshot.value.mode},snapshot,snapshot.value.teamNames end
+  return nil,nil
+ end
+ local read=if active then function(kind,id,version) return self:published(kind,id,version) end
+  else function(kind,id,version) return self.options.service():getPublished(kind,id,version) end
+ return read("mode",reference.mode,reference.modeVersion),read("world",reference.world,reference.worldVersion)
+end
+
+function Selection:active(reference)
+ local service=self.options.service()
+ if reference.game then
+  local pointer=service.catalog:getPointer("game",reference.game)
+  return service.authoredRotation==true and pointer and pointer.active
+ end
+ local mode=service.catalog:getPointer("mode",reference.mode)
+ local world=service.catalog:getPointer("world",reference.world)
+ return mode and mode.active and world and world.active
 end
 
 function Selection.describe(name,value)
@@ -60,13 +85,38 @@ end
 
 function Selection:eligible(format,selected,firstOnly)
  local service=self.options.service()
+ local modes={}
+ if selected and selected.game or (not selected and service.authoredRotation==true) then
+  if service.authoredRotation~=true then return modes end
+  local pointers=if selected then {{id=selected.id,version=selected.version,active=true}} else sorted(service:listPublished("game"))
+  for _,pointer in pointers do
+   if not pointer.active or (pointer.summary and not table.find(pointer.summary.formats,format)) then continue end
+   local snapshot=self:published("game",pointer.id,pointer.version)
+   if not snapshot then continue end
+   local value=snapshot.value
+   local reference={game=pointer.id,mode=value.mode.id,world=value.document.id,modeVersion=snapshot.version,worldVersion=snapshot.version}
+   if self.options.playlistAllows and not self.options.playlistAllows(format,reference) then continue end
+   local ok,resolved=pcall(self.resolve,self,reference,format,{value=value.mode},snapshot)
+   if ok then
+    local display=Selection.describe(value.mode.name,value.mode)
+    display.worldName=value.document.name
+    display.category=value.category
+    display.formats=Formats.ids(value.mode.formats)
+    local rules=resolved.checked.rules
+    display.rules={equipment=rules.equipment,weapons=rules.weapons,weaponDamage=rules.weaponDamage,duration=rules.duration,scoreLimit=rules.scoreLimit}
+    table.insert(modes,{id=pointer.id,game=true,version=snapshot.version,display=display,
+     worlds={{reference=reference}},slots=resolved.slots,required=true})
+    if firstOnly then return modes end
+   end
+  end
+  if selected then return modes end
+ end
  local worlds={}
  for _,pointer in sorted(service:listPublished("world")) do
   if not pointer.active or not table.find(pointer.summary and pointer.summary.formats or {},format) then continue end
   local snapshot=service:getPublished("world",pointer.id,pointer.version)
   if snapshot then table.insert(worlds,{pointer=pointer,snapshot=snapshot}) end
  end
- local modes={}
  for _,pointer in if selected then {{id=selected.id,version=selected.version,active=true}} else sorted(service:listPublished("mode")) do
   if not pointer.active or (pointer.summary and not table.find(pointer.summary.formats or {},format)) then continue end
   local snapshot=if selected then self:published("mode",pointer.id,pointer.version) else service:getPublished("mode",pointer.id,pointer.version)

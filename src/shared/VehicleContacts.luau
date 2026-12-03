@@ -253,6 +253,7 @@ end
 local function eachPair(bodies,statics,lists,dt,sweep,correction,visit,stats)
  for i,a in bodies do
   for j=i+1,#bodies do
+   if a.ignoreVehicles or bodies[j].ignoreVehicles then continue end
    if stats then stats.pairVisits+=1 end
    visit(a,bodies[j])
   end

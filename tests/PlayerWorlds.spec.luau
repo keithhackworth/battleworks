@@ -175,4 +175,47 @@ do
  local played=playground:request(alice,"PlaygroundEnter")
  check(played.ok and played.teleporting and teleported.info.playground and teleported.info.revision==1,"Play Saved Playground uses the existing launch flow in Playground mode")
 end
+do
+ local sandboxOptions=options(false,false)
+ sandboxOptions.store=Store.new(nil,true,function()return "json" end)
+ local source=Service.new(sandboxOptions)
+ local draft=require("WorldEditorDocument").editorFresh()
+ draft.id="blank_sandbox"
+ local save=source:request(alice,"Save",{document=draft,revision=0})
+ check(save.ok and #save.document.spawns==0,"sandbox world needs no authored deployment or Arena data")
+ local launch=source:request(alice,"SandboxPlay",{id=draft.id,revision=1})
+ check(launch.ok and launch.teleporting and teleported.info.sandbox and teleported.info.revision==1,
+  "sandbox travel uses the pinned saved revision")
+ local visitor={UserId=alice.UserId,GetJoinData=function()return {SourcePlaceId=55,TeleportData=teleported.info} end}
+ local destinationOptions=table.clone(sandboxOptions)
+ destinationOptions.reserved=true
+ destinationOptions.install=function(_,document,_,settings,action)
+  check(document.id==draft.id and #settings.spawns==0 and action=="SandboxPlay","destination selects sandbox installation without mutating authored starts")
+ end
+ local reserved=Service.new(destinationOptions)
+ reserved:register(visitor)
+ local arrived=reserved:request(visitor,"Bootstrap")
+ check(arrived.ok and arrived.sandbox and arrived.revision==1 and reserved:canEnter(visitor),
+  "reserved bootstrap admits the sandbox owner without competitive validation")
+end
+do
+ local fallback=options(false,false)
+ fallback.store=store
+ fallback.authoring={load=function()error("Authoring DataStore unavailable")end}
+ local service=Service.new(fallback)
+ local opened=service:request(alice,"LoadEditing","forest")
+ check(opened.ok and opened.authoringUnavailable and opened.revision==2 and opened.document.id=="forest",
+  "a sidecar read failure leaves the legacy Global save editable and reports game data unavailable")
+end
+do
+ local auto=Service.new(options(true,false))
+ local doc=require("WorldEditorDocument").editorFresh()
+ doc.id="ack_recovery"
+ local saved=auto:request(alice,"Save",{document=doc,revision=0,requestId="first"})
+ local replay=auto:request(alice,"Save",{document=doc,revision=0,requestId="first"})
+ check(saved.ok and replay.ok and replay.revision==saved.revision,"verified committed Global content acknowledges a replay at the original revision")
+ doc.name="Conflicting draft"
+ check(not auto:request(alice,"Save",{document=doc,revision=0,requestId="different"}).ok,
+  "different Global content never overwrites the committed revision")
+end
 print(string.format("Player world validation, persistence and isolation passed: %d assertions",count))

@@ -1,10 +1,13 @@
+local BusLimits=require(game.ReplicatedStorage.Shared.ArenaBusLimits)
 local Destruction=require(script.Parent.ArenaDestruction)
+local DamagePolicy=require(game.ReplicatedStorage.Shared.ArenaDamagePolicy)
 local Deathmatch={}
 local function player(ctx,id) return ctx.state.participants[id] end
 local function time(ctx) return ctx.view().roundTime end
 
 function Deathmatch.validateRules(rules)
  if not rules.manual and not rules.bunny then return false,"Allow at least one control method" end
+ if rules.raceEnabled then return true end
  if rules.duration==0 and rules.respawn and rules.scoreLimit==0 then
   return false,"Set a time limit, configure a score limit, or disable respawns for elimination"
  end
@@ -17,25 +20,33 @@ function Deathmatch.validateTank(tank,_,rules,slot)
  local weapon=tank.assembly.Weapon
  if rules.equipment=="CannonOnly" and weapon~="weapon.cannon" then return false,"This match requires a cannon" end
  if rules.equipment=="GatlingOnly" and weapon~="weapon.gatling" then return false,"This match requires a Gatling weapon" end
- return true
+ return BusLimits.validate(tank.hardware,rules)
 end
 
-function Deathmatch.validateParticipants(participants)
+function Deathmatch.validateParticipants(participants,rules)
+ if rules and rules.raceEnabled then return #participants>0 end
  local teams={}
- for _,slot in participants do teams[slot.team]=true end
+ for _,slot in participants do if slot.team then teams[slot.team]=true end end
  local first=next(teams)
  return (first~=nil and next(teams,first)~=nil),"Assign participants to at least two teams"
 end
 
 function Deathmatch.initialize(ctx)
- assert(Deathmatch.validateParticipants(ctx.config.participants))
+ assert(Deathmatch.validateParticipants(ctx.config.participants,ctx.config.rules))
  ctx.state.participants={}
  for _,slot in ctx.config.participants do
   ctx.state.participants[slot.id]={id=slot.id,team=slot.team,label=slot.id.." / "..(slot.tank.name or slot.id),life=1,alive=true,protection=0,stats={
    kills=0,deaths=0,friendlyDestructions=0,environmentalDeaths=0,environmentalKills=0,selfDestructions=0,damageDealt=0,damageReceived=0,respawns=0,
   }}
  end
- ctx.present({objective="Destroy opposing tanks"})
+ ctx.present({objective=if ctx.config.rules.raceEnabled then "Follow the race course" else "Destroy opposing tanks"})
+end
+
+function Deathmatch.raceRespawned(ctx,id)
+ local participant=player(ctx,id)
+ participant.life+=1
+ participant.alive=true
+ participant.protection=0
 end
 
 function Deathmatch.countdown() return 3 end
@@ -61,10 +72,15 @@ function Deathmatch.canDamage(ctx,attacker,victim)
  if not a or not b or not b.alive then return false end
  local reason
  if b.protection>time(ctx) then reason="Spawn protection"
- elseif attacker~=victim then
-  local relationship=ctx.relationship(a.team,b.team)
-  if relationship=="Neutral" then reason="Neutral participant"
-  elseif relationship=="Allied" and not ctx.config.rules.friendlyFire then reason="Friendly fire disabled" end
+ else
+  local relationship=if not a.team and not b.team then "Hostile" else ctx.relationship(a.team,b.team)
+  local category=if attacker==victim then "Self" elseif relationship=="Allied" then "Friendly" else "Opponents"
+  local policy=DamagePolicy.permits(DamagePolicy.choice(ctx.config,a.team,"projectileTanks"),category)
+  if policy==false then reason="Projectile damage policy"
+  elseif policy==nil and attacker~=victim then
+   if relationship=="Neutral" then reason="Neutral participant"
+   elseif relationship=="Allied" and not ctx.config.rules.friendlyFire then reason="Friendly fire disabled" end
+  end
  end
  if reason then
   ctx.note("IgnoredCombat",{attacker=attacker,participant=victim,reason=reason})
@@ -96,9 +112,11 @@ function Deathmatch.event(ctx,event)
   return
  end
  local selfDamage=details.attacker==event.participant
- local relationship=attacker and ctx.relationship(attacker.team,p.team)
+ local relationship=attacker and (if not attacker.team and not p.team then "Hostile" else ctx.relationship(attacker.team,p.team))
  local friendly=relationship=="Allied" and not selfDamage
- if details.cause=="Weapon" and (relationship=="Neutral" or (friendly and not ctx.config.rules.friendlyFire)) then
+ local explicit=attacker and DamagePolicy.permits(DamagePolicy.choice(ctx.config,attacker.team,"projectileTanks"),
+  if selfDamage then "Self" elseif friendly then "Friendly" else "Opponents")
+ if details.cause=="Weapon" and explicit~=true and (relationship=="Neutral" or (friendly and not ctx.config.rules.friendlyFire)) then
   ctx.note("IgnoredCombat",{participant=event.participant,reason=if relationship=="Neutral" then "Neutral participant" else "Friendly fire disabled"})
   return
  end
@@ -110,6 +128,11 @@ function Deathmatch.event(ctx,event)
   return
  end
  local classification,credit=Destruction.resolve(ctx,ctx.state.participants,p,details)
+ if credit and credit.environmental and ctx.environmentalCreditSuppressed
+  and ctx.environmentalCreditSuppressed(event.participant,details.life or p.life) then
+  ctx.note("EnvironmentalCreditSuppressed",{participant=event.participant,life=details.life})
+  credit=nil
+ end
  p.lastAttacker=nil
  p.alive=false
  if p.protection>0 then ctx.note("SpawnProtection",{participant=event.participant,active=false,reason="Destroyed"}) end
@@ -128,13 +151,14 @@ function Deathmatch.event(ctx,event)
   end
   ctx.goalEvent(credit)
  end
- if ctx.config.rules.respawn then
+ if ctx.config.rules.respawn and not ctx.config.rules.raceEnabled then
   p.respawnAt=time(ctx)+ctx.config.rules.respawnDelay
   ctx.status(event.participant,"Awaiting respawn")
  else ctx.status(event.participant,"Eliminated") end
 end
 
 function Deathmatch.step(ctx)
+ if ctx.config.rules.raceEnabled then return end
  local now=time(ctx)
  local stats,status={},{ }
  for id,p in ctx.state.participants do

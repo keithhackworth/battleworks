@@ -1,6 +1,6 @@
 local Data=require(script.Parent.ArenaData)
 local Objectives={}
-Objectives.capabilities={Destructible="Destroy Asset",Destination="Destination zone",Checkpoint="Race checkpoint",Finish="Race finish",ScoringZone="Scoring zone"}
+Objectives.capabilities={Destructible="Destroy Asset",Destination="Destination zone",Checkpoint="Race checkpoint",Finish="Race finish",ScoringZone="Scoring zone",OccupancyZone="Occupancy zone"}
 Objectives.cardinalities={One="Single target",Many="Multiple targets",Ordered="Ordered targets",Route="In This Order",Group="Target group"}
 
 function Objectives.checkpointKey(id,group)
@@ -59,6 +59,13 @@ function Objectives.bindings(value)
  end
 end
 
+function Objectives.destructibleIssue(object)
+ local eligibility=(object.durability or {}).objective
+ if not object.destructible then return "Enable Destructible in Physics." end
+ if eligibility==false then return "Set Available to objectives to true in Destruction settings." end
+ if not object.solid and eligibility~=true then return "Enable Collision in Physics, or set Available to objectives to true." end
+end
+
 function Objectives.candidates(document,mode)
  local candidates={}
  local groups={}
@@ -72,13 +79,13 @@ function Objectives.candidates(document,mode)
   end
  end
  for _,object in document.objects do
-  if object.solid and object.destructible then
+  if not Objectives.destructibleIssue(object) then
    candidates[object.id]={id=object.id,name=object.name or object.asset or object.type,capability="Destructible",group=groups[object.id] or nil}
   end
  end
  for _,marker in document.gameplay and document.gameplay.markers or {} do
   if marker.modeId and marker.modeId~=mode then continue end
-  local capability=({ObjectiveZone="Destination",RaceCheckpoint="Checkpoint",RaceFinish="Finish",ScoringZone="ScoringZone"})[marker.kind]
+  local capability=({ObjectiveZone="Destination",RaceCheckpoint="Checkpoint",RaceFinish="Finish",ScoringZone="ScoringZone",OccupancyZone="OccupancyZone"})[marker.kind]
   if capability then
    candidates[marker.id]={id=marker.id,name=marker.name or (marker.group or "Marker").." • "..marker.id,capability=capability,
     group=marker.group,sequence=marker.properties and marker.properties.sequence,

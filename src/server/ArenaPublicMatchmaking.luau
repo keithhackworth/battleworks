@@ -73,7 +73,7 @@ function Public:advance(state,id)
   if phase=="SelectMode" then
    local candidates={}
    for _,mode in self.selection:eligible(lobby.format) do
-    table.insert(candidates,{id=mode.id,version=mode.version,display=mode.display})
+    table.insert(candidates,{id=mode.id,version=mode.version,game=mode.game,display=mode.display})
    end
    if #candidates==1 then
     update={phase="SelectWorld",duration=50,selection=candidates[1],modeSkipped=true}
@@ -88,7 +88,7 @@ function Public:advance(state,id)
    if mode then
     if #mode.worlds==1 or mode.required then
      update={phase="Pin",duration=50,selection=mode.worlds[1].reference,
-      worldSkipped=if mode.required then "This game mode requires this world." else "Only one world is eligible."}
+      worldSkipped=if mode.game then "This published game includes its world." elseif mode.required then "This game mode requires this world." else "Only one world is eligible."}
     else
      local candidates=self.selection:worldCandidates(mode.worlds,lobby.format,selected,self.random)
      if #candidates==1 then
@@ -101,8 +101,7 @@ function Public:advance(state,id)
    end
   elseif phase=="Pin" then
    local reference=lobby.selection or self:display(lobby.ballot.id)[lobby.winner].reference
-   local mode=self.selection:published("mode",reference.mode,reference.modeVersion)
-   local world=self.selection:published("world",reference.world,reference.worldVersion)
+   local mode,world=self.selection:snapshots(reference,true)
    local ok,resolved=pcall(self.selection.resolve,self.selection,reference,lobby.format,mode,world)
    if ok and (not self.options.playlistAllows or self.options.playlistAllows(lobby.format,reference)) then
     local labels={}
@@ -113,10 +112,7 @@ function Public:advance(state,id)
      instructions=resolved.mode.instructions,rules=resolved.checked.rules,ruleLabels=labels,
     },7200)
     -- Check rotation again after snapshot writes, before committing the pin.
-    local catalog=self.options.service().catalog
-    local modePointer=catalog:getPointer("mode",reference.mode)
-    local worldPointer=catalog:getPointer("world",reference.world)
-    if modePointer and modePointer.active and worldPointer and worldPointer.active then
+    if self.selection:active(reference) then
      update={phase="Prepare",duration=self.options.preparation,selection=reference,presentation=presentation,
       teams=resolved.slots,worldSkipped=lobby.worldSkipped}
     end
@@ -131,10 +127,11 @@ function Public:advance(state,id)
 end
 
 function Public:resolvePinned(lobby)
- local service=self.options.service()
  local ref=lobby.selection
- return self.selection:resolve(ref,lobby.format,service:getPublished("mode",ref.mode,ref.modeVersion),
-  service:getPublished("world",ref.world,ref.worldVersion))
+ local mode,world,teamNames=self.selection:snapshots(ref,false)
+ local resolved=self.selection:resolve(ref,lobby.format,mode,world)
+ resolved.teamNames=teamNames
+ return resolved
 end
 
 function Public:owns(actor)
@@ -201,14 +198,15 @@ function Public:deploy(state,id,lobby)
    table.insert(slots,slot)
   end
   assert(#slots==Queue.formats[lobby.format],"Lobby is incomplete")
-  if resolved.runtime.validateParticipants then assert(resolved.runtime.validateParticipants(slots)) end
+  if resolved.runtime.validateParticipants then assert(resolved.runtime.validateParticipants(slots,resolved.checked.rules)) end
   if self.options.setup.validateTanks then
    assert(self.options.setup.validateTanks(resolved.world,resolved.mode,resolved.teams,slots))
   end
   table.sort(keys)
   table.sort(slots,function(a,b)return a.id<b.id end)
   local config=Match.configuration({id=id,hostUserId=slots[1].userId,classification="Casual",format=lobby.format,rewardEligible=false,
-   participants=slots,teams=resolved.teams,teamOrder=resolved.order,mode=resolved.mode,modeVersion=lobby.selection.modeVersion,
+   publicationId=lobby.selection.game,
+   participants=slots,teamNames=resolved.teamNames,teams=resolved.teams,teamOrder=resolved.order,mode=resolved.mode,modeVersion=lobby.selection.modeVersion,
    world={version=lobby.selection.worldVersion,document=resolved.world.document,metadata=resolved.world.metadata},
    rules=resolved.checked.rules,objectives=resolved.checked.objectives})
   return transport:provision(config,keys,{place=self.options.place,public=true,format=lobby.format},

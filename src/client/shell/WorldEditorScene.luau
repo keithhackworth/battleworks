@@ -5,6 +5,7 @@ local Placement=require(Shared.ModelPlacement)
 local Paths=require(Shared.AssetPaths)
 local Math=require(Shared.WorldEditorMath)
 local Snap=require(Shared.WorldEditorSnap)
+local Geometry=require(Shared.WorldObjectGeometry)
 local AudioFill=require(Shared.AudioSurfaceFill)
 local Visual=require(Shared.AssetGeometry)
 local StartingAreas=require(Shared.StartingAreas)
@@ -170,7 +171,7 @@ function Scene.new(viewport,assets,document)
  local root=Instance.new("Folder");root.Name="Objects";root.Parent=world
  local gizmos=Instance.new("Folder");gizmos.Name="Anchors";gizmos.Parent=world
  local snapGizmos=Instance.new("Folder");snapGizmos.Name="SnapHandles";snapGizmos.Parent=world
- local self=setmetatable({world=world,camera=camera,root=root,gizmos=gizmos,snapGizmos=snapGizmos,models={},assets=assets,document=document,mode="Move",wire={},snapEnds={},snapLabels={},soundMarkers={},markerBadges={},viewport=viewport},Scene)
+ local self=setmetatable({world=world,camera=camera,root=root,gizmos=gizmos,snapGizmos=snapGizmos,models={},assets=assets,document=document,mode="Move",wire={},snapEnds={},snapLabels={},soundMarkers={},markerBadges={},durabilityBadges={},viewport=viewport},Scene)
  for _,endpoint in {"A","B","C","D"} do
   local p=part(snapGizmos,"Snap"..endpoint,Vector3.new(2,2,2),CFrame.new(),if endpoint=="A" then Color3.fromRGB(80,215,255) else Color3.fromRGB(255,183,92),1)
   p.Shape=Enum.PartType.Ball;p.Material=Enum.Material.Neon;p:SetAttribute("EditorHandle","Snap"..endpoint);self.snapEnds[endpoint]=p
@@ -186,11 +187,12 @@ function Scene:template(item) return self.assets and Paths.resolve(self.assets:F
 function Scene:make(entry,item,parent)
  local template=not entry.shape and self:template(item)
  if not entry.shape and not template then return nil,"Native template unavailable: "..item.model end
- local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,template=item.model,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
+ local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,tint=entry.tint,template=item.model,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
  if model then
   model:SetAttribute("EditorObjectId",entry.id)
   for _,p in model:GetDescendants() do if p:IsA("BasePart") then
    p.CanQuery=Visual.visible(p)
+   if entry.transparent then p.LocalTransparencyModifier=.65 end
    if Audio.isAsset(entry.asset) then
     p.Color=Color3.fromRGB(66,167,247);p.Transparency=.5
    end
@@ -266,8 +268,10 @@ function Scene:sync(document,catalog,preview)
  for _,entry in document.objects do
   retained[entry.id]=true
   local record=self.models[entry.id]
-  local shapeColor=entry.shape and table.concat(entry.shape.color,",")
-  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor) then
+  local color=if entry.shape then entry.shape.color else entry.tint
+  local shapeColor=color and table.concat(color,",")
+  local stretchKey=if entry.stretch then table.concat(entry.stretch,",") else ""
+  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor or record.transparent~=entry.transparent or (entry.shape and record.stretchKey~=stretchKey)) then
    if record.badge then record.badge:Destroy();self.soundMarkers[entry.id]=nil end
    if record.trailFolder then record.trailFolder:Destroy() end
    if record.traversalMarker then record.traversalMarker:Destroy() end
@@ -276,7 +280,7 @@ function Scene:sync(document,catalog,preview)
   end
   if not record then
    local item=catalog.byPath[entry.asset];local model,err=self:make(entry,item)
-   assert(model,err);record={model=model,scale=if entry.shape then 1 else self:template(item):GetScale(),shapeColor=shapeColor};self.models[entry.id]=record
+   assert(model,err);record={model=model,scale=if entry.shape then 1 else self:template(item):GetScale(),shapeColor=shapeColor,transparent=entry.transparent};self.models[entry.id]=record
   end
   record.entry=entry;record.item=catalog.byPath[entry.asset]
   if Audio.isAsset(entry.asset) then
@@ -300,7 +304,6 @@ function Scene:sync(document,catalog,preview)
   if previewParent and entry.attachment and entry.attachment.parent==previewParent.id then
    entry=table.clone(entry);Attachment.apply(previewParent,entry)
   end
-  local stretchKey=if entry.stretch then table.concat(entry.stretch,",") else ""
   if record.stretchKey~=stretchKey or record.x~=entry.position[1] or record.y~=entry.position[2] or record.z~=entry.position[3] or record.pitch~=entry.rotation[1] or record.yaw~=entry.rotation[2] or record.roll~=entry.rotation[3] or record.objectScale~=entry.scale then
    local pose={position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,
     stretch=entry.stretch,resizeAxes=record.item.resizeAxes,bounds=entry.bounds}
@@ -329,7 +332,7 @@ function Scene:sync(document,catalog,preview)
  local starts={}
  for _,spawn in document.spawns do if spawn.slot and not self.markersHidden then
   starts[spawn.id]=true
-  local height=Heightfield.sample(settings.terrain,settings.width,settings.depth,spawn.position[1],spawn.position[3])
+  local height=spawn.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,spawn.position[1],spawn.position[3])
   local key=table.concat(spawn.position,",")..":"..spawn.heading..":"..spawn.slot..":"..height
   local old=self.spawnModels[spawn.id]
   if not old or old.key~=key then
@@ -345,7 +348,7 @@ function Scene:sync(document,catalog,preview)
    starts[marker.id]=true
    local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
    local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
-   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth"} do table.insert(key,marker.properties[name] or 0) end
+   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth","bottomOffset"} do table.insert(key,marker.properties[name] or 0) end
    key=table.concat(key,":")
    local old=self.spawnModels[marker.id]
    if not old or old.key~=key then
@@ -361,6 +364,8 @@ function Scene:sync(document,catalog,preview)
     end
     badge.Text=Markers.label(marker)
     self.spawnModels[marker.id]=record
+   else
+    old.entry=marker
    end
   end
  end
@@ -368,6 +373,112 @@ function Scene:sync(document,catalog,preview)
   if starts[id] then continue end
   record.model:Destroy();self.spawnModels[id]=nil
   if self.markerBadges[id] then self.markerBadges[id]:Destroy();self.markerBadges[id]=nil end
+ end
+ self:syncCheckpointPaths()
+ self:syncDurabilityLabels()
+end
+function Scene:syncDurabilityLabels()
+ local linked={}
+ for id,record in self.models do
+  if record.entry.destructible then
+   for _,member in (record.entry.durability or {}).linked or {} do linked[member]=linked[member] or id end
+  end
+ end
+ for id,badge in self.durabilityBadges do
+  local record=self.models[id]
+  if self.markersHidden or not record or not record.entry.destructible then
+   badge:Destroy()
+   self.durabilityBadges[id]=nil
+  end
+ end
+ if self.markersHidden then return end
+ for id,record in self.models do
+  if not record.entry.destructible then continue end
+  local badge=self.durabilityBadges[id]
+  if not badge then
+   badge=Instance.new("TextLabel");badge.Name="DestructibleAssetLabel";badge.AnchorPoint=Vector2.new(.5,1)
+   badge.Size=UDim2.fromOffset(170,20);badge.TextSize=12;badge.Font=Enum.Font.GothamBold
+   badge.BackgroundColor3=Color3.fromRGB(55,35,27);badge.TextColor3=Color3.fromRGB(255,210,174)
+   badge.BackgroundTransparency=.2;badge.BorderSizePixel=0;badge.ZIndex=4;badge.Parent=self.viewport
+   self.durabilityBadges[id]=badge
+  end
+  badge.Text=if linked[id] then "Linked to "..linked[id] elseif #((record.entry.durability or {}).linked or {})>0 then "Releases linked sections" else "Destructible · "..record.entry.hp.." HP"
+ end
+end
+
+function Scene:previewDestruction(id,state,catalog)
+ if self.durabilityPreviewModel then self.durabilityPreviewModel:Destroy();self.durabilityPreviewModel=nil end
+ if self.durabilityPreviewParts then
+  for part,transparency in self.durabilityPreviewParts do
+   if part.Parent then part.LocalTransparencyModifier=transparency end
+  end
+ end
+ self.durabilityPreviewParts=nil
+ local record=id and self.models[id]
+ if not record or not record.entry.destructible then return end
+ local durability=record.entry.durability or {}
+ if state=="Destroyed" and durability.replacement then
+  local item=catalog.byPath[durability.replacement]
+  if item then
+   local entry=table.clone(record.entry)
+   entry.asset=durability.replacement;entry.stretch=nil;entry.shape=nil
+   local preview=self:make(entry,item)
+   if preview then
+    self.durabilityPreviewModel=preview
+    for _,part in preview:GetDescendants() do if part:IsA("BasePart") then part.CanQuery=false end end
+   end
+  end
+ end
+ local parts={}
+ for _,part in record.model:GetDescendants() do
+  if part:IsA("BasePart") then
+   parts[part]=part.LocalTransparencyModifier or 0
+   part.LocalTransparencyModifier=if state=="Damaged" then .3 elseif durability.behavior=="DisableSupport" then 0 else 1
+  end
+ end
+ self.durabilityPreviewParts=parts
+end
+function Scene:syncCheckpointPaths()
+ local ordered={}
+ for id,record in self.spawnModels do
+  local marker=record.entry
+  if marker.kind=="RaceCheckpoint" or marker.kind=="RaceFinish" then
+   table.insert(ordered,{id=id,key=(marker.modeId or "").."/"..(marker.group or "main"),sequence=marker.properties.sequence or 513,
+    position=Vector3.new(record.x or marker.position[1],record.height+1.5,record.z or marker.position[3])})
+  end
+ end
+ table.sort(ordered,function(a,b)
+  if a.key~=b.key then return a.key<b.key end
+  if a.sequence~=b.sequence then return a.sequence<b.sequence end
+  return a.id<b.id
+ end)
+ local signature={}
+ for _,stage in ordered do table.insert(signature,stage.key.."/"..stage.sequence.."/"..stage.id.."/"..tostring(stage.position)) end
+ local key=table.concat(signature,";")
+ if key==self.checkpointPathKey then return end
+ self.checkpointPathKey=key
+ if self.checkpointPaths then self.checkpointPaths:Destroy();self.checkpointPaths=nil end
+ if #ordered<2 then return end
+ local folder=Instance.new("Folder");folder.Name="CheckpointTraversal";folder.Parent=self.root
+ self.checkpointPaths=folder
+ local color=Color3.fromRGB(247,186,59)
+ local previous
+ for _,stage in ordered do
+  if previous and previous.key==stage.key then
+   if previous.sequence==stage.sequence then continue end
+   local delta=stage.position-previous.position
+   if delta.Magnitude>.1 then
+    local frame=CFrame.lookAt((previous.position+stage.position)/2,stage.position)
+    part(folder,"CheckpointConnection",Vector3.new(.24,.24,delta.Magnitude),frame,color,.25)
+    local head=CFrame.lookAt(previous.position+delta*.72,stage.position)
+    for _,side in {-1,1} do
+     local tail=head:PointToWorldSpace(Vector3.new(side*.8,0,1.4))
+     part(folder,"CheckpointDirection",Vector3.new(.24,.24,(tail-head.Position).Magnitude),
+      CFrame.lookAt((tail+head.Position)/2,head.Position),color,.1)
+    end
+   end
+  end
+  previous=stage
  end
 end
 function Scene:markStructure(record,traction)
@@ -470,6 +581,12 @@ function Scene:updateMarkerLabels()
   badge.Visible=pixel~=nil and pixel.X>=0 and pixel.X<=size.X and pixel.Y>=0 and pixel.Y<=size.Y
   if badge.Visible then badge.Position=UDim2.fromOffset(pixel.X,pixel.Y) end
  end
+ for id,badge in self.durabilityBadges do
+  local point=self.models[id].model:GetPivot().Position+Vector3.new(0,2,0)
+  local pixel=Math.project(self.camera.CFrame,size,point,self.camera.FieldOfView)
+  badge.Visible=pixel~=nil and pixel.X>=0 and pixel.X<=size.X and pixel.Y>=0 and pixel.Y<=size.Y
+  if badge.Visible then badge.Position=UDim2.fromOffset(pixel.X,pixel.Y) end
+ end
 end
 function Scene:updateTankScale(view,offset,distance)
  local size=self.viewport.AbsoluteSize
@@ -530,7 +647,7 @@ function Scene:startPreview(spawn,valid)
  if not spawn then if self.startGhost then self.startGhost:Destroy();self.startGhost=nil end;return end
  local settings=self.document.settings
  local x,z=spawn.position[1],spawn.position[3]
- local position=Vector3.new(x,Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z),z)
+ local position=Vector3.new(x,spawn.elevation or (spawn.properties and spawn.properties.elevation) or Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z),z)
  if self.startGhost and self.startGhostSlot==(spawn.slot or spawn.kind) and self.startGhostValid==valid then
   self.startGhost:PivotTo(CFrame.new(position-self.startGhostPosition)*self.startGhost:GetPivot())
   self.startGhostPosition=position
@@ -554,9 +671,10 @@ function Scene:clearGhost()
  if self.ghostModel then self.ghostModel:Destroy() end
  self.ghostModel=nil;self.ghostPath=nil
 end
-function Scene:setMode(mode,rotationAxis)
+function Scene:setMode(mode,rotationAxis,markerRotation)
  self.mode=mode
- self.rotationAxis=rotationAxis or "Yaw"
+ self.requestedRotationAxis=rotationAxis or "Yaw"
+ self.rotationAxis=if markerRotation then "Yaw" else self.requestedRotationAxis
  for _,p in self.gizmos:GetChildren() do p:Destroy() end
  self.anchors={}
  local function anchor(code,color)
@@ -582,11 +700,15 @@ end
 function Scene:selection(id,distance)
  local record=id and (self.models[id] or self.spawnModels[id])
  if record and record.soundHidden then record=nil end
+ if self.mode=="Rotate" then
+  local axis=if record and record.spawn then "Yaw" else self.requestedRotationAxis
+  if self.rotationAxis~=axis then self:setMode("Rotate",self.requestedRotationAxis,record and record.spawn) end
+ end
  local size=math.clamp(distance*.012,1,3)
  for _,p in self.gizmos:GetChildren() do
-  local enabled=record~=nil and (not record.spawn or (self.mode=="Move" and p.Name~="MoveY"))
+  local enabled=record~=nil and (not record.spawn or (self.mode=="Move" and p.Name~="MoveY") or self.mode=="Rotate")
   local axis=Math.resizeAxis(p.Name)
-  if axis then enabled=enabled and Document.canResize(record.item,axis) end
+  if axis then enabled=enabled and Document.canResize(record.item,axis,record.entry) end
   p.Transparency=if enabled then 0 else 1;p.CanQuery=enabled
  end
  for endpoint,p in self.snapEnds do p.Transparency=1;p.CanQuery=false;self.snapLabels[endpoint].Visible=false end
@@ -659,6 +781,65 @@ function Scene:collisionSnap(record,hitOnly)
   record.snapGeometry.edges=sourceEdges(record,profile)
  end
  return record.snapGeometry
+end
+function Scene:markerSupport(origin,direction,terrain,snap,coordinates)
+ local nearest=if terrain then (terrain-origin).Magnitude else 5000
+ local settings=self.document.settings
+ local colliders,models={},{}
+ for _,record in self.models do
+  local entry,profile=record.entry,record.item and record.item.collider
+  if not profile or not ContactEffects.blocks(entry) then continue end
+  if profile.fit=="faces" then
+   colliders[record]=self:collisionSnap(record,true).faces
+  else
+   local box=Geometry.from(entry.position,entry.rotation,Snap.bounds(entry),entry.scale,
+    {profile.widthFraction,profile.heightFraction,profile.depthFraction})
+   colliders[record]=Geometry.cells(box,profile.boxes)
+  end
+  if record.model then models[record.model]=record end
+ end
+ local function fittedPoint(record,point)
+  local x,z
+  if coordinates then x,z=coordinates(point) else x,z=snap(point.X),snap(point.Z) end
+  local y=Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z)+.05
+  local found=false
+  for _,face in colliders[record] do
+   if not Snap.isSupportFace(face) then continue end
+   local height=Geometry.support(face,x,z,math.huge)
+   if height and height>y then y=height;found=true end
+  end
+  if found then return Vector3.new(x,y,z) end
+ end
+ if self.world and next(models) then
+  local include={}
+  for model in models do table.insert(include,model) end
+  local params=RaycastParams.new()
+  params.FilterType=Enum.RaycastFilterType.Include
+  params.FilterDescendantsInstances=include
+  params.RespectCanCollide=false
+  local hit=self.world:Raycast(origin,direction*nearest,params)
+  local instance=hit and hit.Instance
+  while instance and instance~=self.world do
+   local record=models[instance]
+   if record then return fittedPoint(record,hit.Position),true end
+   instance=instance.Parent
+  end
+ end
+ local selected,point
+ for record,faces in colliders do
+  for _,face in faces do
+   if not Snap.isSupportFace(face) then continue end
+   local divisor=face.up:Dot(direction)
+   if divisor>=-1e-8 then continue end
+   local top=if face.vertices then face.vertices[1] else face.position+face.up*face.size.Y/2
+   local distance=(top-origin):Dot(face.up)/divisor
+   if distance<0 or distance>=nearest then continue end
+   local hit=origin+direction*distance
+   if not Geometry.support(face,hit.X,hit.Z,hit.Y+.05) then continue end
+   selected,point,nearest=record,hit,distance
+  end
+ end
+ if selected then return fittedPoint(selected,point),true end
 end
 function Scene:nearbySnap(entry,point)
  local record=self.models[entry.id]
@@ -842,6 +1023,7 @@ function Scene:pick(origin,direction,pixel,viewportSize)
 end
 function Scene:destroy()
  for _,badge in self.markerBadges do badge:Destroy() end
+ for _,badge in self.durabilityBadges do badge:Destroy() end
  for _,record in self.models do if record.badge then record.badge:Destroy() end end
  if self.tankScale then self.tankScale:Destroy() end
  if self.terrain then self.terrain:destroy() end

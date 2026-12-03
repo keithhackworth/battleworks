@@ -200,6 +200,12 @@ try {
     ['ArenaPhaseSixB'],
     ['OwnedLoadout'],
     ['AssetContactEffects'],
+    ['ArenaPhaseSevenA'],
+    ['ArenaPhaseSevenB'],
+    ['ArenaPhaseSevenC'],
+    ['WorldAuthoring'],
+    ['WorldGameAuthoring'],
+    ['ArenaTestPossession'],
   ];
   if (groupIndex === null) {
     state.destroy(); state = null;
@@ -222,7 +228,16 @@ try {
     if (!group) throw new Error('Invalid test group');
     let tests = '';
     for (const suite of group) {
-      if(suite==='RoyaleTeamClientIntegration'){
+      if(suite==='ArenaPhaseSevenB'||suite==='ArenaPhaseSevenC'||suite==='WorldAuthoring'||suite==='WorldGameAuthoring'){
+        const lua = value => value === null ? 'nil' : Array.isArray(value) ? '{' + value.map(lua).join(',') + '}' :
+          typeof value === 'object' ? '{' + Object.entries(value).map(([key, item]) => '[' + JSON.stringify(key) + ']=' + lua(item)).join(',') + '}' :
+          JSON.stringify(value);
+        const bridges = ['falling_bridges','ravine_top_bottom'];
+        const races = ['tank_circuit_race','downhill_time_trial'];
+        const ids = (suite==='WorldAuthoring'||suite==='WorldGameAuthoring') ? [...bridges, ...races] : suite==='ArenaPhaseSevenB' ? bridges : races;
+        const examples = await Promise.all(ids.map(id => readFile('worlds/arena-examples/'+id+'.json','utf8').then(JSON.parse)));
+        tests += '\ndo\nlocal examples=' + lua(examples) + '\n' + await readFile('tests/'+suite+'.spec.luau','utf8') + '\nend\n';
+      } else if(suite==='RoyaleTeamClientIntegration'){
         const source=await readFile('tests/RoyaleClientIntegration.spec.luau','utf8');
         tests+='\ndo\n'+source.replace('IsStudio=function() return false end','IsStudio=function() return true end')+'\nend\n';
       } else if(suite==='TankInspectionPreview'){

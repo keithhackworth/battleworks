@@ -1,0 +1,286 @@
+local Data=require("ArenaData")
+local Definitions=require("ArenaDefinitions")
+local Config=require("WorldGameConfig")
+local Authoring=require("WorldAuthoring")
+local Examples=require("ArenaExamples")
+local Setup=require("ArenaMatchSetup")
+local Compatibility=require("ArenaCompatibility")
+local Match=require("ArenaMatch")
+local Markers=require("GameplayMarkers")
+local Formats=require("ArenaFormats")
+local registry=Definitions.new()
+local schema=registry:describe()[1]
+local service={registry=registry}
+function service:evaluate(...) return Compatibility.evaluate(registry,...) end
+local options={validateWorld=function(doc)return doc end,authorizeParticipant=function(actor,id)return actor==id end,
+ resolveTank=function()return {assembly={Weapon="weapon.cannon"},hardware={}} end,newId=function() return "world_game_fixture" end}
+
+local function fixture(index,category)
+ local mode=Examples.modes[index]
+ local game={id=mode.id,name=mode.name,category=category,definition={formats=Data.copy(mode.formats),
+  rules=Data.copy(mode.rules),objectiveRequirements=Data.copy(mode.objectiveRequirements),goals=Data.copy(mode.goals)},
+  bindings=Data.copy(Examples.bindings[mode.id])}
+ return {authoring={authoringVersion=1,global=Data.copy(examples[index]),games={game}},gameId=game.id},game
+end
+
+local function setup(input,participants)
+ local modes=Setup.options(service,options,1,false,input)
+ assert(#modes==1)
+ local format=Formats.ids(input.authoring.games[1].definition.formats)[1]
+ local status=modes[1].formats[format]
+ assert(status.eligible,table.concat(status.issues,"; "))
+ local launch=Data.copy(input)
+ launch.format=format;launch.participants=participants
+ local pinned,runtime=Setup.editor(service,options,1,false,launch)
+ local match=Match.new(pinned,runtime,{cleanup=function() end})
+ assert(match:start() and match:step(3))
+ return match
+end
+
+local bridge,pieces=fixture(1,"Bridges")
+pieces.teamNames={alpha="Crossers",bravo="Defenders"}
+local teams={{id="pilot",kind="Player",team="alpha",userId=1,tankId="stock:Boomer"},
+ {id="guard",kind="Stationary",team="bravo",tankId="stock:Boomer"}}
+local match=setup(bridge,teams)
+assert(match.config.rules.environmentKills and #match.config.mode.objectiveRequirements==0)
+assert(match:view(1).teamNames.alpha=="Crossers" and match.config.rewardEligible==false)
+pieces.category="Racing"
+local renamed=setup(bridge,teams)
+assert(renamed.config.rules.environmentKills and not renamed.config.rules.raceEnabled,
+ "category does not select rules or runtime")
+assert(Config.readiness(bridge.authoring.global,pieces,schema).ready)
+
+local race,course=fixture(3,"Combat")
+local individuals={{id="pilot",kind="Player",userId=1,tankId="stock:Boomer"}}
+local circuit=setup(race,individuals)
+assert(circuit.race and circuit.config.rules.raceLaps==2 and not circuit.config.rules.weapons)
+assert(Config.readiness(race.authoring.global,course,schema).ready)
+
+-- A single configuration can use the race state and zone scoring runtime.
+local zone=Markers.new("ScoringZone","bonus_zone",0,0)
+zone.name="Bonus zone"
+course.definition.goals={{id="bonus",name="Course bonus",description="",kind="ZoneEntryScoring",scope="Everyone",
+ endsMatch=false,parameters={recipient="Individual",enteringTeam="AnyTeam",points=3},objectives={"bonuses"}},{id="destruction_points",name="Tank destruction scoring",description="",kind="DestructionPoints",scope="EachTeam",endsMatch=false,parameters={}}}
+Config.requirement(course,"bonuses","Bonus zones","ScoringZone","Many")
+local missing=Config.readiness(race.authoring.global,course,schema)
+assert(not missing.ready and #missing.missing>0 and #missing.invalid==0,"missing targets are normal incomplete authoring")
+assert(Authoring.load(race.authoring).games[1].definition.goals[1].id=="bonus","unbound goal is saveable")
+local unavailable=Setup.options(service,options,1,false,race)[1]
+assert(not unavailable.formats.individual_1_2.eligible,"competitive test rejects missing bindings")
+course.additions={markers={zone}}
+course.bindings.bonuses={"bonus_zone"}
+local effective,resolved=Authoring.resolve(race.authoring,course.id)
+assert(Config.readiness(effective,resolved,schema).ready)
+local mixed=setup(race,individuals)
+assert(mixed.race and mixed.config.mode.goals[2].scope=="EachParticipant")
+mixed:emit({matchId=mixed.config.id,run=mixed.run,round=mixed.round,kind="ZoneEntered",participant="pilot",details={goal="bonus",contact=1,deployment=1}})
+assert(mixed.scores.pilot==3 or mixed.individualScores.pilot==3,"existing scoring runtime combines with circuit race")
+course.definition.rules.raceLaps=-1
+assert(#Config.readiness(effective,course,schema).invalid>0,"invalid values are distinct from incomplete bindings")
+assert(not pcall(Config.validateValues,course,schema))
+print("World game authoring bridge, circuit, mixed gameplay, categories, and incomplete drafts passed")
+
+local Catalog=require("ArenaCatalog")
+local Service=require("ArenaService")
+local Selection=require("ArenaSelection")
+local Public=require("ArenaPublicMatchmaking")
+local Private=require("ArenaPrivateLobby")
+local Host=require("ArenaEditorHost")
+local serial=0
+local function id()
+ serial+=1
+ return "fixture_"..serial
+end
+
+-- Give the race its own marker layer in the same Global world.
+bridge,pieces=fixture(1,"Bridges")
+race,course=fixture(3,"Racing")
+pieces.definition.rules.equipment="CannonOnly"
+local drafts=bridge.authoring
+drafts.global.gameplay.sourceIdentity="fixture_world"
+drafts.global.name="Shared arena"
+course.additions={markers=race.authoring.global.gameplay.markers}
+course.definition.goals={{id="tank_points",name="Destruction points",description="",kind="DestructionPoints",
+ scope="EachTeam",endsMatch=false,parameters={}}}
+table.insert(drafts.games,course)
+local deck
+for _,object in drafts.global.objects do
+ if object.destructible then deck=object;break end
+end
+assert(deck)
+pieces.overrides={{id=deck.id,properties={{path="name",op="set",value="Published bridge deck"}}}}
+course.exclusions={}
+for _,object in drafts.global.objects do table.insert(course.exclusions,object.id) end
+local worldRevision,gameRevision=1,1
+local official=Service.new({
+ catalog=Catalog.new(Catalog.memory(),id),registry=registry,authorize=Service.developerPolicy({[1]=true}),
+ loadWorld=function() return Data.copy(drafts.global),{} end,
+ loadGameSource=function(owner,world,globalRev,gameRev)
+  assert(owner==1 and world==drafts.global.id and globalRev==worldRevision and gameRev==gameRevision,"stale revisions")
+  return Data.copy(drafts),drafts.global.gameplay.sourceIdentity
+ end,
+ validateWorld=function(document) return document end,checkDeployment=Host.checkDeployment,
+})
+local function publish(game,previous)
+ return official:gamePublication(1,{worldId=drafts.global.id,worldRevision=worldRevision,gameRevision=gameRevision,
+  gameId=game.id,publicationRevision=previous or 0},true)
+end
+local bridges=publish(pieces)
+local firstRace=publish(course)
+assert(bridges.id~=firstRace.id and bridges.version~=firstRace.version)
+local function read(pointer)
+ return assert(official:getPublished("game",pointer.id,pointer.version)).value
+end
+local function contains(document,target)
+ for _,object in document.objects do if object.id==target then return true end end
+ return false
+end
+assert(contains(read(bridges).document,deck.id) and not contains(read(firstRace).document,deck.id))
+local authoredDeck
+for _,object in read(bridges).document.objects do if object.id==deck.id then authoredDeck=object end end
+assert(authoredDeck.name=="Published bridge deck" and authoredDeck.name~=deck.name)
+assert(read(firstRace).mode.rules.raceEnabled and not read(firstRace).mode.rules.weapons)
+assert(read(firstRace).metadata.objectiveBindings[course.id][course.definition.rules.raceRoute])
+assert(read(bridges).mode.rules.environmentKills and not read(bridges).mode.rules.raceEnabled)
+drafts.global.name="Updated shared arena"
+worldRevision+=1
+assert(read(bridges).document.name=="Shared arena" and read(firstRace).document.name=="Shared arena")
+local newRace=publish(course,firstRace.revision)
+assert(newRace.id==firstRace.id and newRace.version~=firstRace.version and read(newRace).document.name==drafts.global.name)
+assert(official.catalog:getPointer("game",bridges.id).version==bridges.version)
+assert(not pcall(publish,course,firstRace.revision),"stale pointer cannot replace newer publication")
+local finish=course.definition.rules.raceFinish
+course.bindings[finish]=nil
+gameRevision+=1
+assert(not pcall(publish,course,newRace.revision),"incomplete competitive game cannot be published")
+assert(not pcall(official.gamePublication,official,1,{worldId=drafts.global.id,worldRevision=1,gameRevision=1,
+ gameId=course.id,publicationRevision=newRace.revision},true),"stale source cannot be published")
+assert(official.catalog:getPointer("game",newRace.id).version==newRace.version)
+
+-- The private workflow resolves the same immutable pair, including historical
+-- versions chosen before republishing.
+local setupOptions={validateWorld=function(document) return document end,checkDeployment=Host.checkDeployment}
+local private=Private.new({setup=setupOptions,worlds={store={list=function() return {} end}}})
+local room={host=1,world={kind="Game",id=firstRace.id,version=firstRace.version},
+ mode={id=course.id,version=firstRace.version},format="individual_1_2"}
+local privateConfig=private:selection(official,room,{})
+assert(privateConfig.version==firstRace.version and privateConfig.world.document.name=="Shared arena")
+assert(privateConfig.checked.rules.raceLaps==2 and not privateConfig.checked.rules.weapons)
+assert(#private:choices(official,room).modes==1)
+
+-- A legacy mode/world pairing stays eligible beside a world-game publication.
+local legacyMode=Data.copy(read(bridges).mode)
+legacyMode.id="legacy_bridges"
+official.catalog:publish("mode",legacyMode.id,0,1,1,legacyMode,{formats={"one_vs_one"}})
+local legacyWorld=read(bridges)
+official.catalog:publish("world","legacy_field",0,1,1,{document=legacyWorld.document,metadata=legacyWorld.metadata},{formats={"one_vs_one"}})
+local selection=Selection.new({service=function()return official end,setup=setupOptions})
+local candidates=selection:eligible("one_vs_one")
+assert(#candidates==2)
+local paired
+for _,candidate in candidates do if candidate.game then paired=candidate end end
+assert(paired and paired.display.worldName=="Shared arena" and paired.display.category=="Bridges")
+local reference=paired.worlds[1].reference
+local public=setmetatable({selection=selection,options={service=function()return official end}},Public)
+local output=public:resolvePinned({selection=reference,format="one_vs_one"})
+assert(output.mode.id==pieces.id and contains(output.world.document,deck.id) and output.checked.rules.environmentKills)
+official.authoredRotation=false
+assert(#selection:eligible("one_vs_one")==1 and selection:eligible("one_vs_one")[1].id==legacyMode.id)
+assert(not pcall(private.selection,private,official,room,{}),"rollback withholds new private selections")
+assert(public:resolvePinned({selection=reference,format="one_vs_one"}).mode.id==pieces.id,"rollback preserves already pinned matches")
+official.authoredRotation=true
+assert(#selection:eligible("one_vs_one")==2 and private:selection(official,room,{}).version==firstRace.version)
+print("Independent game publication, republishing, pinned public/private selection, and rollback passed")
+
+-- Run the shared queue and ballot through both accepted participants, shared
+-- equipment readiness, and the exact envelope passed to reserved provisioning.
+local queueState,provisioned
+local blobs={}
+local transport={options={snapshots={
+ put=function(_,key,value) blobs[key]=Data.copy(value) end,
+ get=function(_,key) return Data.copy(blobs[key]) end,
+}}}
+function transport:change(_,_,update)
+ queueState=update(Data.copy(queueState),0)
+ return Data.copy(queueState)
+end
+function transport:read() return Data.copy(queueState) end
+function transport:provision(config,keys)
+ provisioned={config=config,keys=keys}
+ return {token="provisioned"}
+end
+local publicSetup=table.clone(setupOptions)
+publicSetup.resolveTank=function(_,_,_,rules)
+ assert(rules.environmentKills and rules.equipment=="CannonOnly")
+ return {assembly={Weapon="weapon.cannon"}},nil,{"cannon"}
+end
+local function server(job)
+ return Public.new({transport=transport,service=function() return official end,setup=publicSetup,id=id,
+  clock=function() return 0 end,job=job,place=1,revision=function()return 1 end,
+  presence=40,acceptance=20,preparation=60,allocation=60,timeout=30,reconnect=60})
+end
+local west,east=server("west"),server("east")
+local queue=west.queue
+queue:join("1","west","one_vs_one","owned","West")
+queue:join("2","east","one_vs_one","owned","East")
+queue:form("one_vs_one","authored_lobby",paired.slots)
+queue:accept("1","west","authored_lobby")
+local state=east:advance(east.queue:accept("2","east","authored_lobby"),"authored_lobby")
+local ballot=state.lobbies.authored_lobby.ballot
+assert(state.lobbies.authored_lobby.phase=="VoteMode" and ballot.count==2)
+local voteIndex
+for index,candidate in west:display(ballot.id) do if candidate.game then voteIndex=index end end
+assert(voteIndex)
+queue:vote("1","west","authored_lobby","VoteMode",ballot.id,voteIndex,0)
+state=east:advance(east.queue:vote("2","east","authored_lobby","VoteMode",ballot.id,voteIndex,0),"authored_lobby")
+local lobby=state.lobbies.authored_lobby
+assert(lobby.phase=="Prepare" and lobby.selection.game==bridges.id and lobby.worldSkipped:find("includes"))
+for user,entry in state.entries do
+ local readiness=west:configuration(tonumber(user),entry.tank,west:resolvePinned(lobby))
+ queue:ready(user,entry.job,"authored_lobby",entry.tank,west:storeDisplay(readiness,100),readiness.revision)
+end
+state=east.queue:claim("authored_lobby","allocator")
+east:deploy(state,"authored_lobby",state.lobbies.authored_lobby)
+assert(queue:read().lobbies.authored_lobby.phase=="Travel")
+assert(provisioned.config.world.version==bridges.version and provisioned.config.modeVersion==bridges.version)
+assert(provisioned.config.world.document.name=="Shared arena" and #provisioned.keys==4)
+print("Paired game voting and pinned equipment readiness through public provisioning passed")
+
+local tank={assembly={Weapon="weapon.cannon"}}
+private.options.setup.resolveTank=function(_,_,_,rules)
+ assert(not rules.weapons,"private preparation uses the published restrictions")
+ return tank,nil,{"cannon"}
+end
+private.options.setup.validateTanks=function() return true end
+private.options.present=function() return true end
+private.options.id=id
+private.options.launch=function(config,runtime,_,keys)
+ assert(config.world.version==firstRace.version and config.modeVersion==firstRace.version)
+ assert(keys["1:tank:owned"] and keys["1:cannon"])
+ return Match.new(config,runtime,{cleanup=function() end})
+end
+room.rules={}
+room.bots={}
+room.members={[1]={tankId="owned",ready=private:readiness(1,tank,{"cannon"},privateConfig)}}
+private:start(official,room)
+assert(room.match.config.world.document.name=="Shared arena" and room.match.config.rules.raceLaps==2)
+assert(not room.match.config.rules.weapons)
+print("Published private launch pins the chosen version and reserves equipment passed")
+
+-- The reserved host consumes the transported configuration without consulting
+-- the draft or catalog. Authored-only goal scopes remain legal there.
+local Coordinator=require("ArenaDistributedHost")
+local privateTransport={options={snapshots={get=function() return room.match.config end}}}
+local record={id=room.match.config.id,phase="Waiting",admissionUntil=30,users={["1"]={connected=true}}}
+function privateTransport:read() return record end
+function privateTransport:renew() return true end
+function privateTransport:markDeploying() return {id=record.id,phase="Deploying",deploymentUntil=30,users=record.users} end
+local reserved=Coordinator.new({transport=privateTransport,job="reserved",reservedId="fixture_reserved",clock=function() return 0 end,
+ player=function() return {} end,register=function() end,
+ host={create=function() return {cleanup=function() end} end}})
+reserved.record=record
+reserved.admitted[1]=true
+reserved:poll()
+assert(reserved.match and reserved.match.config.publicationId==firstRace.id and reserved.match.config.modeVersion==firstRace.version)
+assert(reserved.match.config.mode.goals[1].scope=="EachParticipant")
+print("Reserved host restored the pinned authored race and goal scope passed")

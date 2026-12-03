@@ -2,6 +2,19 @@
 
 Status: **Stage 1 implemented and automatically verified**. Native Studio acceptance remains pending. Stage2 G1–G5 and all15 personalities are implemented and automatically verified. Stage3 is unimplemented. Scope: own tank only; no map, opponents, targets or privileged geometry. Existing syntax and value types suffice. The existing const/alias analyzer receives static shapes for these immutable results; scalar fields and array/map entries can be passed to ordinary numeric functions without being mistaken for unknown object aliases. Existing mutable/const and shared-reference restrictions remain unchanged.
 
+## Arena racing
+
+`get_race_state()` is a one-tick, zero-argument, read-only query for the calling tank. In an active Arena race it provides `race_status`, `authorized`, `lap`, `total_laps`, `attempt`, `total_attempts`, `elapsed` in server seconds, `completed`, and `recovery_available`. It returns `raceUnavailable` outside a race. Wait for `authorized` before issuing movement commands. The Arena runs the program during countdown so it can wait for the server signal.
+
+The mode selects the available static course fields. None withholds geometry. Next provides `next_checkpoint`. Route also provides immutable zero-based `route`, assigned `start`, and `finish`. Static also provides `bounds` and an immutable zero-based `terrain` array of coarse course samples with `position` and `material`. A gate has `id`, `name`, and `position` with world `x`, `y`, and `z` in studs. Unavailable fields are null. Geometry is derived from the pinned course. The route is cached as an immutable BW value and contains no opponent positions, live hazards, or concealed assets.
+
+```text
+race = get_race_state()
+while race.status == "success" and not race.authorized:
+    wait_for_clock(get_clock().time + 0.2)
+    race = get_race_state()
+```
+
 ## Runtime, values and authority
 
 Production BWExecution evaluates calls on the authoritative bound tank. Every read occurs synchronously **after its CPU charge succeeds**, selecting fresh entity/state/hardware values at that invocation. Nothing is cached per tick. A single snapshot is constructed without yields, so its values share one read instant; two reads can differ even within the same tick if trusted server state changed. Returned nested dictionaries/zero-based arrays are deep immutable BWValue values, never Luau Instances, Vector3, device handles or references into live state. Missing/not-computable information is BW null, not misleading zero/infinity. No API takes a tank/user/world argument.

@@ -9,6 +9,7 @@ local Settings=require(script.Parent.WorldSettings)
 local Motion=require(script.Parent.WorldMotion)
 local Audio=require(script.Parent.WorldSound)
 local ContactEffects=require(script.Parent.AssetContactEffects)
+local Durability=require(script.Parent.AssetDurability)
 local Attachment=require(script.Parent.AssetAttachment)
 local Document={DefaultRegenerationDelay=5,MaxRegenerationDelay=3600}
 function Document.fresh()
@@ -28,12 +29,19 @@ function Document.catalog(items)
  byType[Shapes.id]=Shapes.item;byPath[Shapes.asset]=Shapes.item
  return {items=items,byType=byType,byPath=byPath}
 end
-function Document.canResize(item,axis)
+function Document.canResize(item,axis,entry)
+ if item==Shapes.item then return entry~=nil and Shapes.isRectangle(entry.shape,entry.bounds) end
  return item~=nil and not item.zone and (item.stretchable==true or (item.resizeAxes~=nil and item.resizeAxes[axis]==true))
 end
 function Document.canSetAssetTraction(item)
  return item~=nil and item.collider~=nil and not item.zone and
   (item.collider.explicitCollision==true or (string.sub(item.id,1,8)=="builtin." and item.id~="builtin.decoration" and item.id~="builtin.sphere"))
+end
+function Document.canSetTransparency(item)
+ return item~=nil and item.model=="Builtin/BW_block"
+end
+function Document.canTint(item)
+ return item~=nil and not item.zone and item.model~=Shapes.asset and not Audio.isAsset(item.model)
 end
 function Document.canSetContactEffects(item)
  return item~=nil and not item.zone and not Audio.isAsset(item.model)
@@ -50,6 +58,13 @@ function Document.checkEntry(doc,catalog,o)
  assert(o.regenerates==nil or type(o.regenerates)=="boolean","Invalid regeneration setting")
  assert(o.regenerationDelay==nil or finite(o.regenerationDelay,0,Document.MaxRegenerationDelay),"Regeneration delay must be 0–3600 seconds")
  assert(o.traction==nil or (finite(o.traction,0,100) and Document.canSetAssetTraction(item)),"Asset traction requires an eligible collider and 0–100%")
+ assert(o.transparent==nil or (type(o.transparent)=="boolean" and Document.canSetTransparency(item)),"Transparent color requires a Block / obstacle")
+ if o.tint~=nil then
+  assert(Document.canTint(item) and type(o.tint)=="table" and #o.tint==3,"Asset color requires three RGB values")
+  for key,value in o.tint do
+   assert(type(key)=="number" and key%1==0 and key>=1 and key<=3 and finite(value,0,255) and value%1==0,"Invalid asset color")
+  end
+ end
  if o.contactEffects~=nil then
   assert(Document.canSetContactEffects(item),"This asset cannot author Contact Effects")
   ContactEffects.validate(o.contactEffects)
@@ -60,14 +75,22 @@ function Document.checkEntry(doc,catalog,o)
   assert((item.model==Audio.PaintAsset)==(o.sound.trail~=nil),"Paint Audio requires a painted trail")
  else assert(o.sound==nil and o.attachment==nil,"Only Sound Blocks support audio settings and attachment") end
  assert(finite(o.hp,1,100000),"HP must be in [1,100000]")
+ if o.durability and o.destructible then
+  Durability.validate(o.durability,o.hp)
+  if o.durability.replacement then
+   local replacement=catalog.byPath[o.durability.replacement]
+   assert(replacement and replacement.available~=false and not replacement.zone and not Audio.isAsset(replacement.model)
+    and replacement.model~=Shapes.asset,"Destroyed-state model is unavailable")
+  end
+ end
  assert(not (o.solid or o.destructible) or item.collider,"This asset has no registered collider")
  assert(finite(o.scale,.001,1000),"Uniform scale must be in [.001,1000]")
  if o.stretch then
-  assert(Document.canResize(item,1) or Document.canResize(item,2) or Document.canResize(item,3),"This asset does not support independent resizing")
+  assert(Document.canResize(item,1,o) or Document.canResize(item,2,o) or Document.canResize(item,3,o),"This asset does not support independent resizing")
   assert(type(o.stretch)=="table" and #o.stretch==3,"Stretch requires three axis factors")
   for i,n in o.stretch do
    assert(type(i)=="number" and i%1==0 and i>=1 and i<=3 and finite(n,.001,1000),"Stretch factors must be in [.001,1000]")
-   assert(n==1 or Document.canResize(item,i),"Resize is disabled on that local axis")
+   assert(n==1 or Document.canResize(item,i,o),"Resize is disabled on that local axis")
   end
  end
  assert(type(o.position)=="table" and #o.position==3,"Position requires X, Y and Z")
@@ -83,6 +106,9 @@ function Document.checkEntry(doc,catalog,o)
   Motion.validate(o.motion,o.position,doc.settings.width,doc.settings.depth)
  end
  local bounds=Snap.bounds(o)
+ if o.shape and o.stretch then
+  for _,size in bounds do assert(finite(size*o.scale,.05,2048),"Resized rectangle dimensions must be 0.05–2048 studs") end
+ end
  local box=Geometry.from(o.position,o.rotation,bounds,o.scale)
  local extents=Geometry.extents(box)
  assert(box.position.Y+extents.Y<=2000 and box.position.Y-extents.Y>=-2000,"Object height exceeds [-2000,2000]")
@@ -90,9 +116,11 @@ function Document.checkEntry(doc,catalog,o)
  if ContactEffects.blocks(o) then
   local f=item.collider
   local collider=Geometry.from(o.position,o.rotation,bounds,o.scale,{f.widthFraction,f.heightFraction,f.depthFraction})
-  for _,part in (if f.fit=="faces" then Geometry.faces(collider,faces or f.faces,f.bases,f.walls) else Geometry.cells(collider,f.boxes)) do for _,spawn in doc.spawns do
-   assert(not Geometry.spawnBlocked(part,math.rad(o.rotation[2]),spawn.position,if spawn.slot then 20 else 6),"Solid object overlaps a reserved tank starting area")
+  local surfaces=if f.fit=="faces" then Geometry.faces(collider,faces or f.faces,f.bases,f.walls) else Geometry.cells(collider,f.boxes)
+  for _,part in surfaces do for _,spawn in doc.spawns do
+   assert(not Geometry.spawnBlocked(part,math.rad(o.rotation[2]),{spawn.position[1],spawn.elevation or spawn.position[2],spawn.position[3]},if spawn.slot then 20 else 6),"Solid object overlaps a reserved tank starting area")
   end end
+  return true,surfaces
  end
  return true
 end
@@ -117,7 +145,23 @@ function Document.export(doc,catalog)
  Document.resolveAttachments(doc)
  local ids={}
  for _,spawn in doc.spawns do assert(not ids[spawn.id],"Duplicate starting position ID");ids[spawn.id]=true end
- for _,o in doc.objects do assert(not ids[o.id],"Duplicate object ID");ids[o.id]=true;Document.checkEntry(doc,catalog,o) end
+ local surfaces,elevated={},false
+ for _,spawn in doc.spawns do if spawn.elevation then elevated=true;break end end
+ for _,o in doc.objects do
+  assert(not ids[o.id],"Duplicate object ID");ids[o.id]=true
+  local _,colliders=Document.checkEntry(doc,catalog,o)
+  if elevated then
+   for _,surface in colliders or {} do table.insert(surfaces,{surface=surface}) end
+  end
+ end
+ if elevated then
+  for _,spawn in doc.spawns do
+   if spawn.elevation then
+    assert(Settings.hasStartingSupport(spawn,surfaces),"Elevated starting area needs fitted support under each tank")
+   end
+  end
+ end
+ Durability.validateLinks(doc.objects)
  Markers.validate(doc,ids)
  return State.copy(doc)
 end

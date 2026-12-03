@@ -50,5 +50,5 @@ task.spawn(function()
  local ok,result=pcall(worldRequest,"Bootstrap")
  if not ok then return end -- older places may omit the optional world service
  if not result.ok then worldMessage(result.message)
- elseif result.launch and session.mode=="Menu" and shell.manager.current=="MainMenu" then shell.playWorld(result.document,result.revision) end
+ elseif result.launch and session.mode=="Menu" and shell.manager.current=="MainMenu" then shell.playWorld(result.document,result.revision,result.sandbox) end
 end)

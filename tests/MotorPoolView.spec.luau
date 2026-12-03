@@ -158,6 +158,39 @@ assert(find("TestTrainingGrounds").Text=="Return to Arena" and find("TankName").
 find("TestTrainingGrounds").Activated:Fire()
 assert(destination.route=="competitions" and destination.params.tankId=="first" and destination.params.arenaLobby=="still-preparing")
 close()
+local delay=task.delay
+local dismissNotice
+task.delay=function(seconds,callback)
+ if seconds==2 then dismissNotice=callback else delay(seconds,callback) end
+end
+close=enter({arenaLobby="bus-cap",tankId="first",deadline=os.time()+60,
+ selection={modeName="Team Deathmatch",worldName="Fixture field",rules={busTurretMaximum=20.04,busDrivetrainMaximum=0}}})
+find("Bus").Activated:Fire()
+local function raiseAllocation(id)
+ local row=find("Allocation_"..id)
+ for _,control in made do
+  if control.Parent==row and control:IsA("TextButton") and control.Text=="+" then control.Activated:Fire();return end
+ end
+ error("Missing allocation button")
+end
+local function notice(id)
+ local row=find("Allocation_"..id)
+ for _,control in made do
+  if control.Parent==row and control.Name=="ArenaBusLimitNotice" then return control end
+ end
+ error("Missing limit notice")
+end
+raiseAllocation("turret")
+assert(notice("turret").Visible and notice("turret").Text=="This game limits this device to 20.04% of the bus")
+assert(dismissNotice);dismissNotice()
+assert(not notice("turret").Visible)
+raiseAllocation("drivetrain")
+assert(notice("drivetrain").Visible and notice("drivetrain").Text=="This game limits this device to 0% of the bus")
+find("ApplyTankConfiguration").Activated:Fire()
+assert(record.first.bus.allocations.turret==20.04 and record.first.bus.allocations.drivetrain==0)
+close()
+dismissNotice()
+task.delay=delay
 game.GetService=oldService
 Instance.new=factory
 print("Motor Pool selection, preview paint, saved draft, and routed deployment passed")

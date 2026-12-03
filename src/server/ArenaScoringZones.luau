@@ -4,17 +4,24 @@ local Height=require(Shared.WorldHeightfield)
 local Volumes=require(script.Parent.ArenaCheckpoints)
 local Zones={}
 
-function Zones.compile(config)
+function Zones.volumes(config,kinds)
  local document=config.world.document
  local settings=document.settings
  local byId={}
  for _,marker in Markers.list(document) do
-  if marker.kind~="ScoringZone" or (marker.modeId and marker.modeId~=config.mode.id) then continue end
-  local ground=Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+  if not kinds[marker.kind] or (marker.modeId and marker.modeId~=config.mode.id) then continue end
+  local ground=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+  local checkpoint=marker.kind=="RaceCheckpoint"
   local heading=math.rad(marker.heading)
-  byId[marker.id]={id=marker.id,center=Markers.scoringZoneCenter(marker,ground),
-   cosine=math.cos(heading),sine=math.sin(heading),half=Markers.scoringZoneSize(marker)/2}
+  local half=(if checkpoint then Markers.checkpointSize(marker) else Markers.scoringZoneSize(marker))/2
+  byId[marker.id]={id=marker.id,center=if checkpoint then Vector3.new(marker.position[1],ground+half.Y,marker.position[3])
+   else Markers.scoringZoneCenter(marker,ground),cosine=math.cos(heading),sine=math.sin(heading),half=half}
  end
+ return byId
+end
+
+function Zones.compile(config)
+ local byId=Zones.volumes(config,{ScoringZone=true})
  local groups={}
  for _,goal in config.mode.goals or {} do
   if goal.kind~="ZoneEntryScoring" then continue end
@@ -29,6 +36,11 @@ function Zones.compile(config)
    end
   end
   table.insert(groups,group)
+ end
+ if config.rules and config.rules.raceEnabled and config.rules.raceFailureZone~="" then
+  local volumes={}
+  for _,id in config.objectives[config.rules.raceFailureZone] or {} do if byId[id] then table.insert(volumes,byId[id]) end end
+  table.insert(groups,{id="race_failure",volumes=volumes,delay=.5})
  end
  return groups
 end
@@ -58,7 +70,10 @@ function Zones.sample(group,state,from,to,now)
  if entered or inside(group,to,0) then state.armed=false end
  if inside(group,to,1) or entry~=nil then state.outsideSince=nil
  elseif not state.armed then state.outsideSince=state.outsideSince or now end
- return entered
+ local occupied=inside(group,to,0)
+ local exited=state.inside==true and not occupied
+ state.inside=occupied
+ return entered,exited
 end
 
 return Zones

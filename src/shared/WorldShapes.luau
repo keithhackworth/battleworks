@@ -88,16 +88,44 @@ function Shapes.draft(kind,points,color,thickness)
  return shape,x,z
 end
 
-function Shapes.pose(model,spec)
- if model:GetScale()~=spec.scale then model:ScaleTo(spec.scale) end
- local box=Geometry.from({spec.position.X,spec.position.Y,spec.position.Z},{spec.rotation.X,spec.rotation.Y,spec.rotation.Z},spec.bounds,spec.scale)
- model:PivotTo(CFrame.fromMatrix(box.position,box.right,box.up,box.back))
+-- Older shapes store the outline, with no drawing-tool identifier.
+function Shapes.isRectangle(shape,bounds)
+ if not shape or #shape.points~=4 then return false end
+ local corners={}
+ for _,point in shape.points do
+  if math.abs(math.abs(point[1])-bounds[1]*.5)>.00001 or math.abs(math.abs(point[2])-bounds[3]*.5)>.00001 then return false end
+  local corner=(if point[1]>0 then 2 else 0)+(if point[2]>0 then 1 else 0)
+  if corners[corner] then return false end
+  corners[corner]=true
+ end
+ return true
 end
 
-function Shapes.model(shape)
+function Shapes.pose(model,spec)
+ if model:GetScale()~=spec.scale then model:ScaleTo(spec.scale) end
+ local b=spec.bounds
+ local f=spec.stretch or {1,1,1}
+ local box=Geometry.from({spec.position.X,spec.position.Y,spec.position.Z},{spec.rotation.X,spec.rotation.Y,spec.rotation.Z},{b[1]*f[1],b[2]*f[2],b[3]*f[3]},spec.scale)
+ model:PivotTo(CFrame.fromMatrix(box.position,box.right,box.up,box.back))
+ if spec.stretch then
+  model:FindFirstChild("ShapeFace").Size=Vector3.new(b[1]*f[1],b[2]*f[2],b[3]*f[3])*spec.scale
+ end
+end
+
+function Shapes.model(shape,stretch)
  local bounds,faces=Shapes.compile(shape)
  local model=Instance.new("Model")
  model.WorldPivot=CFrame.new()
+ if stretch then
+  assert(Shapes.isRectangle(shape,bounds),"Only drawn rectangles support independent resizing")
+  local part=Instance.new("Part")
+  part.Name="ShapeFace"
+  part.CFrame=CFrame.new()
+  part.Color=Color3.fromRGB(table.unpack(shape.color))
+  part.Anchored=true;part.CanCollide=false;part.CanTouch=false;part.CanQuery=false
+  part.Parent=model
+  return model,bounds
+ end
  local function wedge(size,pose)
   if size.Z<=.0001 then return end
   local p=Instance.new("Part");p.Shape=Enum.PartType.Wedge;p.Name="ShapeFace"

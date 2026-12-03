@@ -1,5 +1,7 @@
+local UIS=game:GetService("UserInputService")
 local Objectives=require(game.ReplicatedStorage.Shared.ArenaObjectives)
 local Formats=require(game.ReplicatedStorage.Shared.ArenaFormats)
+local Components=require(game.ReplicatedStorage.Shared.ComponentCatalog)
 local ModeFields=require(script.Parent.ArenaModeFields)
 local ModeWorkspace=require(script.Parent.ArenaModeWorkspace)
 local Skin=require(script.Parent.WorldEditorSkin)
@@ -32,6 +34,8 @@ function Dialog.new(parent,request)
  local self=setmetatable({request=request,epoch=0,parent=parent},Dialog)
  self.frame=make("Frame",parent,{Name="ArenaEditorModal",Visible=false,Active=true,Size=UDim2.fromScale(1,1),
   BackgroundColor3=Skin.recess,BackgroundTransparency=.25,ZIndex=24})
+ local outside=make("TextButton",self.frame,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
+ outside.Activated:Connect(function() if not self.testing then self:hide() end end)
  local panel=Skin.inset(self.frame,"ArenaEditorPanel")
  self.panel=panel
  panel.AnchorPoint=Vector2.new(.5,.5);panel.Position=UDim2.fromScale(.5,.5);panel.Size=UDim2.fromScale(.94,.94)
@@ -67,6 +71,7 @@ function Dialog:hide(force)
   return false
  end
  self:releaseWorkspace()
+ if self.possessionShortcut then self.possessionShortcut:Disconnect();self.possessionShortcut=nil end
  self:clearTargetFooter()
  self.epoch+=1
  self.frame.Visible=false
@@ -76,6 +81,7 @@ function Dialog:hide(force)
   self.testing=nil
   task.spawn(function() pcall(self.request,"ArenaTestReturn",{matchId=id}) end)
  end
+ MatchView.destroyRaceMarker(self.raceMarker);self.raceMarker=nil
  if self.hud then
   self.frame.Parent=self.parent
   self.frame.Size=UDim2.fromScale(1,1);self.frame.Position=UDim2.fromScale(0,0)
@@ -169,7 +175,7 @@ function Dialog:rule(id,rule,value,values)
  elseif rule.kind=="integer" or rule.kind=="decimal" then
   self:input(string.format("%s (%g–%g)",label,rule.min,rule.max),value,function(text) values[id]=tonumber(text) or text end)
  else
-  self:input(label.." ("..tostring(rule.reference)..")",value,function(text) values[id]=text end)
+  self:input(if rule.reference then label.." ("..rule.reference..")" else label,value,function(text) values[id]=text end)
  end
 end
 
@@ -272,6 +278,7 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
   return if kind=="Route" and target.checkpointGroup then target.checkpointGroup else target.name
  end
  local query=""
+ local ordering=false
  local function render()
   self:clear(true)
   self:label(objective.name.." / "..Objectives.targetLabel(objective))
@@ -280,16 +287,46 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
    for _,id in targets do table.insert(route,entry.targets[id] and targetName(entry.targets[id]) or "Missing checkpoint") end
    self:label(if #route==0 then "Select named checkpoints in the order players must reach them." else table.concat(route," → "))
    if #route>0 then self:action("Clear checkpoint order",function() table.clear(targets);render() end) end
+   if #route>1 then
+    self:action(if ordering then "Hide reordering" else "Reorder route",function() ordering=not ordering;render() end)
+    if ordering then
+     for index=2,#route do
+      self:action("Move "..route[index].." before "..route[index-1],function()
+       targets[index],targets[index-1]=targets[index-1],targets[index]
+       render()
+      end)
+     end
+    end
+   end
   end
+  if objective.capability=="Destructible" then self:label("Search the saved world. Enable Destructible in Physics for bridge pieces.") end
   local search=self:input("Search target names",query,function(value) query=value end)
   local style={on=function(_,signal,callback) return signal:Connect(callback) end}
   self.targetSkin=style
   Skin.field(style,search)
   local rows={}
+  local empty
   local function filter()
-   for control,name in rows do control.Visible=name:lower():find(query:lower(),1,true)~=nil end
+   local shown=false
+   for control,name in rows do
+    control.Visible=name:lower():find(query:lower(),1,true)~=nil
+    shown=shown or control.Visible
+   end
+   if empty then empty.Visible=not shown end
   end
   if search then search:GetPropertyChangedSignal("Text"):Connect(function() query=search.Text;filter() end) end
+  local names={}
+  local function countName(target)
+   local name=target.name:lower()
+   names[name]=(names[name] or 0)+1
+  end
+  for _,target in entry.targets do if target.capability==objective.capability then countName(target) end end
+  if objective.capability=="Destructible" then
+   for _,target in entry.unavailableTargets or {} do countName(target) end
+  end
+  local function distinguish(target,caption)
+   return if names[target.name:lower()]>1 then caption.." ["..target.id.."]" else caption
+  end
   local ids=keys(entry.targets)
   table.sort(ids,function(a,b)
    local left,right=entry.targets[a],entry.targets[b]
@@ -313,7 +350,7 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
     represented[group]=id
    end
    local title=if target.sequence and kind~="Route" then tostring(target.sequence)..". "..target.name else targetName(target)
-   local control=self:action((if table.find(targets,id) then "Selected  •  " else "")..title,function()
+   local control=self:action((if table.find(targets,id) then "Selected  •  " else "")..distinguish(target,title),function()
     local index=table.find(targets,id)
     if index then table.remove(targets,index)
     elseif kind=="One" then targets={id}
@@ -329,9 +366,16 @@ function Dialog:objectiveTargets(entry,objective,original,confirm,back)
    end)
    Skin.button(style,control,{size=13})
    Skin.select(control,table.find(targets,id)~=nil)
-   rows[control]=title.." "..target.name
+   rows[control]=title.." "..target.name.." "..id
   end
-  if not next(rows) then self:label("No compatible targets. Name the assets in the inspector and enable Destructible for destroy targets.") end
+  if objective.capability=="Destructible" then
+   for _,target in entry.unavailableTargets or {} do
+    local row=self:label(distinguish(target,target.name).." · "..target.issue)
+    rows[row]=target.name.." "..target.id
+   end
+  end
+  empty=self:label("No matches in this saved world. Save any naming or Physics edits and reopen Arena Configuration.")
+  filter()
   if kind=="Group" then
    local groups={}
    for _,id in ids do
@@ -392,6 +436,13 @@ function Dialog:showGames(data)
    (if pointer.draftRevision==draft.revision then "Published" else "Published • unpublished draft") else "Draft"
   self:action(draft.value.name.." / "..status,function() self:editMode(data,Data.copy(draft.value),draft.revision) end)
  end
+ for _,template in data.templates or {} do
+  self:action("New from "..template.name,function()
+   local draft=Data.copy(template)
+   draft.id="";draft.selection={policy="AnyCompatibleWorld"}
+   self:editMode(data,draft,0)
+  end)
+ end
  for _,definition in data.implementations do
   self:action("New "..ModeFields.label(definition.key).." (v"..definition.version..")",function()
    self:editMode(data,{schemaVersion=1,id="",name="",description="",instructions="",enabled=true,implementation=definition.key,
@@ -427,56 +478,88 @@ function Dialog:openGames(message,force)
  end)
 end
 
-function Dialog:openTest(document,legacy,friends)
+function Dialog:openTest(document,sandbox,friends,authored)
  if not self:hide() then return end
  self:clear();self.frame.Visible=true;self.status.Text=""
  self.title.Text="SAVE & PLAY TEST"
- self:action("Legacy Save & Play",function() self:hide();legacy() end)
- if friends then self:action("Play With Friends",function() friends(self) end) end
+ self:action("Save & Play Sandbox",function() self:hide();sandbox() end)
+ if friends then self:action(if authored then "Play With Friends (legacy Arena)" else "Play With Friends",function() friends(self) end) end
  if not self.request then return end
- self:send("ArenaTestOptions",{document=document},function(response)
-  if #response.modes==0 then self:label("Arena game-mode testing requires a playable game mode.") end
-  for _,mode in response.modes do
-   local source=if mode.builtin then " / default rules" elseif mode.draftRevision then " / draft "..mode.draftRevision else " / published"
-   self:action(mode.name..source,function() self:testFormats(document,mode,response.participants) end)
-  end
+ if authored then
+  self:action("Test this game",function()
+   self:send("ArenaTestOptions",authored,function(response)
+    if response.modes[1] then self:testFormats(document,response.modes[1],response.participants,authored,response.developer) end
+   end)
+  end)
+ end
+ self:action("Choose Arena Game",function(control)
+  self:send("ArenaTestOptions",{document=document},function(response)
+   control:Destroy()
+   if #response.modes==0 then self:label("Arena game-mode testing requires a playable game mode.") end
+   for _,mode in response.modes do
+    local source=if mode.builtin then " / default rules" elseif mode.draftRevision then " / draft "..mode.draftRevision else " / published"
+    self:action(mode.name..source,function() self:testFormats(document,mode,response.participants,nil,response.developer) end)
+   end
+  end)
  end)
 end
 
-function Dialog:testFormats(document,mode,participants)
+function Dialog:testFormats(document,mode,participants,authored,developer)
  self:clear()
  self.title.Text=mode.name.." / TEST FORMAT"
  for _,formatId in keys(mode.formats) do
   local format=mode.formats[formatId]
   if format.eligible then
-   self:action(caption(formatId),function() self:testConfiguration(document,mode,formatId,participants) end)
+   self:action(caption(formatId),function() self:testConfiguration(document,mode,formatId,participants,authored,developer) end)
   else
    self:label(caption(formatId).." / "..table.concat(format.issues,"; "))
   end
  end
 end
 
-function Dialog:testConfiguration(document,mode,formatId,participants)
+function Dialog:testConfiguration(document,mode,formatId,participants,authored,developer)
  self:clear()
  self.title.Text=mode.name.." / "..caption(formatId)
  local format=mode.formats[formatId]
  local slots={}
+ local selectedTank,behavior=1,"Idle"
+ local roster=false
+ local rosterControls,slotControls,tanks={},{},{}
+ if developer then
+  for _,participant in participants do if participant.kind=="Player" then table.insert(tanks,participant) end end
+  if #tanks>0 then
+   self:toggle("Fill roster and enable possession",false,function(value)
+    roster=value
+    for _,control in rosterControls do control.Visible=value end
+    for _,control in slotControls do control.Visible=not value end
+   end)
+   table.insert(rosterControls,self:action("Test tank / "..tanks[selectedTank].name,function(button)
+    selectedTank=selectedTank%#tanks+1
+    button.Text="Test tank / "..tanks[selectedTank].name
+   end))
+   table.insert(rosterControls,self:action("Unpossessed / Idle",function(button)
+    behavior=if behavior=="Idle" then "Bunny" else "Idle"
+    button.Text=if behavior=="Idle" then "Unpossessed / Idle" else "Unpossessed / Assigned Bunny program"
+   end))
+   for _,control in rosterControls do control.Visible=false end
+  end
+ end
  local slotNumber=0
  local choices={{name="Empty"}}
  for _,participant in participants do table.insert(choices,participant) end
  local teams=if format.maxPlayers then {individual=format.maxPlayers} else format.teams
  for _,team in keys(teams) do
-  self:label(if format.maxPlayers then "Individual participants ("..format.minPlayers.."–"..format.maxPlayers..")" else "Team "..team)
+  table.insert(slotControls,self:label(if format.maxPlayers then "Individual participants ("..format.minPlayers.."–"..format.maxPlayers..")" else (mode.teamNames and mode.teamNames[team]) or (if team=="alpha" then "Team A" elseif team=="bravo" then "Team B" else team)))
   for index=1,teams[team] do
    slotNumber+=1
    local id="slot_"..slotNumber
    local selected=1
-   self:action("Slot "..index.." / Empty",function(control)
+   table.insert(slotControls,self:action("Slot "..index.." / Empty",function(control)
     selected=selected%#choices+1
     local choice=choices[selected]
     slots[id]=if choice.kind then {id=id,team=if format.maxPlayers then nil else team,kind=choice.kind,userId=choice.userId,tankId=choice.tankId} else nil
     control.Text="Slot "..index.." / "..choice.name
-   end)
+   end))
   end
  end
  local rules={}
@@ -487,8 +570,9 @@ function Dialog:testConfiguration(document,mode,formatId,participants)
  self:action("Start Arena Test",function()
   local selected={}
   for _,id in keys(slots) do table.insert(selected,slots[id]) end
-  self:send("ArenaTestStart",{document=document,mode={id=mode.id,version=mode.version,draftRevision=mode.draftRevision},
-   format=formatId,rules=rules,participants=selected},function(response)
+  self:send("ArenaTestStart",{document=if authored then nil else document,mode={id=mode.id,version=mode.version,draftRevision=mode.draftRevision},
+   authoring=authored and authored.authoring,gameId=authored and authored.gameId,format=formatId,rules=rules,participants=selected,
+   testRoster=if roster then {tankId=tanks[selectedTank].tankId,behavior=behavior} else nil},function(response)
     self:showMatch(response.match,response.developer)
     if response.match.state~="Results" and self.onTestJoin then self.onTestJoin() end
    end,function(response)
@@ -498,6 +582,7 @@ function Dialog:testConfiguration(document,mode,formatId,participants)
 end
 
 function Dialog:showMatch(match,developer)
+ if self.possessionShortcut then self.possessionShortcut:Disconnect();self.possessionShortcut=nil end
  self.testing=match.id
  if not self.hud and self.onTestJoin then
   local player=game:GetService("Players").LocalPlayer
@@ -514,6 +599,38 @@ function Dialog:showMatch(match,developer)
  resize()
  self:clear()
  self.title.Text="ARENA TEST"
+ self.raceMarker=MatchView.updateRaceMarker(self.raceMarker,match,self.hud and self.hud.Parent)
+ local indicator,previous,nextTank,loadout,showLoadout
+ local update
+ local function cycle(direction)
+  if self.busy or not match.possession or not match.possession.ready or match.state=="Results" then return end
+  self:send("ArenaTestPossess",{matchId=match.id,direction=direction},function(response)
+   match=response.match
+   update()
+  end)
+ end
+ if developer and match.possession then
+  indicator=self:label("")
+  local row=self:add(make("Frame",self.list,{Size=UDim2.new(1,-10,0,44),BackgroundTransparency=1}))
+  previous=button(row,if UIS.TouchEnabled then "Previous" else "Previous  Shift+N")
+  previous.TextWrapped=true
+  previous.Size=UDim2.new(.5,-3,1,0)
+  nextTank=button(row,if UIS.TouchEnabled then "Next" else "Next  N")
+  nextTank.TextWrapped=true
+  nextTank.Size=previous.Size;nextTank.Position=UDim2.new(.5,3,0,0)
+  previous.Activated:Connect(function() cycle(-1) end)
+  nextTank.Activated:Connect(function() cycle(1) end)
+  self:action("Tank equipment & bus",function()
+   showLoadout=not showLoadout
+   update()
+  end)
+  loadout=self:label("")
+  self.possessionShortcut=UIS.InputBegan:Connect(function(input,processed)
+   if processed or input.KeyCode~=Enum.KeyCode.N or not row.Parent or not self.frame.Visible
+    or UIS:GetFocusedTextBox() or not (self.canCycleTestTank and self.canCycleTestTank()) then return end
+   cycle(if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then -1 else 1)
+  end)
+ end
  local summary=self:label(MatchView.summary(match))
  local restart=self:action("Restart Match",function()
   self:send("ArenaTestRestart",{matchId=match.id},function(response)
@@ -534,6 +651,38 @@ function Dialog:showMatch(match,developer)
    end)
   end)
  end
+ update=function()
+  resize()
+  summary.Text=MatchView.summary(match)
+  self.raceMarker=MatchView.updateRaceMarker(self.raceMarker,match,self.hud and self.hud.Parent)
+  restart.Visible=match.state=="Results"
+  if indicator then
+   local possession=match.possession
+   indicator.Visible=possession~=nil
+   previous.Parent.Visible=possession~=nil
+   loadout.Visible=showLoadout==true and possession~=nil and possession.id~=nil
+   if possession then
+    if loadout.Visible then
+     local weapon=Components[possession.weapon]
+     local lines={string.format("%d HP · %s · Unlimited ammo",possession.health or 0,weapon and weapon.DisplayName or "Weapon")}
+     for _,part in {"Chassis","Drivetrain","Turret","Computer","Bus"} do
+      local item=possession.equipment and Components[possession.equipment[part]]
+      if item then table.insert(lines,part.." · "..item.DisplayName) end
+     end
+     for _,device in keys(possession.bus or {}) do
+      local bus=possession.bus[device]
+      table.insert(lines,string.format("%s · Bus %d · %g%%",device,bus.bus,bus.allocation))
+     end
+     loadout.Text=table.concat(lines,"\n")
+    end
+    local team=possession.team
+    local label=if team then (match.teamNames and match.teamNames[team]) or (if team=="alpha" then "Team A" elseif team=="bravo" then "Team B" else team) else "Individual"
+    indicator.Text=if possession.id then string.format("%s · %s · %d/%d%s",possession.name or "Test tank",label,
+     possession.index,possession.total,if possession.dying then " · Dying" else "") else "Waiting for an available test tank"
+   end
+  end
+ end
+ update()
  local epoch=self.epoch
  local function poll()
   if self.epoch~=epoch or summary.Parent~=self.list or match.state=="Results" then return end
@@ -542,9 +691,7 @@ function Dialog:showMatch(match,developer)
    if self.epoch~=epoch or summary.Parent~=self.list then return end
    if ok and response and response.ok then
     match=response.match
-    resize()
-    summary.Text=MatchView.summary(match)
-    restart.Visible=match.state=="Results"
+    update()
    else
     self.status.Text=if ok and response then response.message else "Arena test status unavailable"
     return

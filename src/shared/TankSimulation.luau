@@ -30,9 +30,9 @@ function Simulation.forward(yaw, pitch)
 end
 -- Player aim is the target orientation; actual turret pose also includes recoil.
 function Simulation.turretAngles(state)
- local turret=Components.get(state).Turret
+ local minimum,maximum=Aim.pitchLimits(state)
 	return state.turretYaw+(state.aimRecoilYaw or 0),
-		math.clamp((state.turretPitch or 0)+(state.aimRecoilPitch or 0),turret.MinPitch,turret.MaxPitch)
+		math.clamp((state.turretPitch or 0)+(state.aimRecoilPitch or 0),minimum,maximum)
 end
 -- One authoritative flight decision shared by barrel pose and shell launch.
 function Simulation.projectileFlight(state)

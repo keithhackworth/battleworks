@@ -1,6 +1,7 @@
 -- Authoring-only collision and bounding-box contacts. Pins are undoable editor state, never
 -- runtime welds or world-schema fields. Stretch factors are part of saved geometry.
 local G=require(script.Parent.WorldObjectGeometry)
+local Shapes=require(script.Parent.WorldShapes)
 local State=require(script.Parent.WorldEditorState)
 local Boundary=require(script.Parent.SnapBoundary)
 local Snap={Radius=2}
@@ -20,6 +21,18 @@ end
 local sourceEdges=setmetatable({},{__mode="k"})
 function Snap.hasGeometry(profile)
  return profile and (profile.snap~=nil or profile.fit=="faces" or profile.fit=="mesh")
+end
+local shapeProfiles=setmetatable({},{__mode="k"})
+local function placedProfile(entry,profile)
+ local shape=entry.shape
+ if not shape then return profile end
+ local fitted=shapeProfiles[shape]
+ if not fitted then
+  local _,faces=Shapes.compile(shape)
+  fitted={fit="faces",faces=faces}
+  shapeProfiles[shape]=fitted
+ end
+ return fitted
 end
 local function supportFaces(profile)
  if profile.fit=="faces" then return profile.faces,profile.bases end
@@ -87,6 +100,7 @@ local function worldNormal(box,n)
  return (box.right*(n.X/box.size.X)+box.up*(n.Y/box.size.Y)+box.back*(n.Z/box.size.Z)).Unit
 end
 function Snap.sourceOptions(entry,profile)
+ profile=placedProfile(entry,profile)
  local geometry=sourceGeometry(profile)
  if not geometry then return nil end
  local box=Snap.box(entry)
@@ -110,12 +124,14 @@ local function edgeMidpoint(profile,index,fraction)
  return if edge then edge.a+(edge.b-edge.a)*(fraction or .5) else nil
 end
 function Snap.contact(entry,endpoint,side,profile,index,fraction)
+ profile=placedProfile(entry,profile)
  local point=index and edgeMidpoint(profile,index,fraction)
  if point then return worldPoint(Snap.box(entry),point) end
  local ends=Snap.ends(entry,side,profile)
  return ends[endpoint]
 end
 function Snap.ends(entry,side,profile)
+ profile=placedProfile(entry,profile)
  local box=Snap.box(entry)
  local contacts=collisionEnds(entry,side,profile)
  if contacts then
@@ -140,6 +156,7 @@ function Snap.anchor(entry,pin,profile)
  return entry
 end
 function Snap.fit(base,endpoint,target,pin,mode,profile,edgeIndex,edgeFraction)
+ profile=placedProfile(base,profile)
  assert(endpoint~=pin.endpoint,"Release the pinned end before moving it")
  local fixed=vector(pin.point);local free=vector(target.point)
  local delta=if pin.endpoint=="A" or pin.endpoint=="C" then free-fixed else fixed-free
@@ -242,6 +259,7 @@ function Snap.target(entry,point,radius,previous)
  end
 end
 function Snap.collisionGeometry(entry,profile,hitOnly)
+ profile=placedProfile(entry,profile)
  local box=Snap.box(entry)
  local triangles,bases=supportFaces(profile)
  local faces=if #triangles>0 then G.faces(box,triangles,bases,profile.walls) else {}

@@ -160,6 +160,8 @@ Support named presets, Save As, update, load/apply, rename and delete. Allow sel
 
 Example: apply **Merlin Build** (four-bus hardware, Mesh, Crazy BW program and bus settings), then **Weaponized Bus** (bus settings only). The latter must not alter hardware or software.
 
+During public Arena preparation, the match rules may cap individual bus categories. Motor Pool exposes the caps and applies them to the draft on request. The server rejects a configuration above the selected match’s caps before readiness. Players explicitly apply owned configuration changes and confirm readiness separately.
+
 Bus configuration changes and preset switching are permitted in blue configuration bays and before battle begins, not during an active battle. Motor Pool is also a configuration context. Hardware presets describe authorized configurations and cannot grant hardware or bypass upgrade rules. Preserve presets after equipment changes, mark incompatible sections and allow correction; never silently rewrite or delete them.
 
 Distinguish persistent saved defaults, editable deployment draft, and immutable round configuration. Proposed saving policy: rename automatically; save preset/program edits explicitly; save bus/default configuration when explicitly applied as a persistent change; deployment-only edits do not overwrite defaults unless the owner explicitly saves them. Confirm exact UI save semantics and unsaved-edit handling during reconciliation. Protect against accidental loss on tank switching, exit or disconnect.

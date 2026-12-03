@@ -4,6 +4,7 @@ local Workbench = require(script.Parent.HardwareWorkbench)
 local ColorPicker = require(script.Parent.TankColorPicker)
 local Shared = game.ReplicatedStorage.Shared
 local Hardware = require(Shared.BWChassis)
+local BusLimits = require(Shared.ArenaBusLimits)
 local Allocation = require(Shared.BusAllocation)
 local Components = require(Shared.VehicleComponents)
 local Catalog = require(Shared.ComponentCatalog)
@@ -153,10 +154,18 @@ local function mount(context)
  end
  picker=ColorPicker.new(paintCard,drawer,connect,function(role,value) fields[role].Text=value;paintPreview() end,158)
  local workbench
+ local busMaximums=BusLimits.maximums(arena and arena.selection.rules)
+ local function busDevices()
+  local devices=Allocation.categoryDevices(busDraft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+  for id,maximum in if lobbyEnded then {} else busMaximums do
+   if devices[id] then devices[id].maximum=maximum end
+  end
+  return devices
+ end
  local function updateBus()
   local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
   if not config then return end
-  local devices=Allocation.categoryDevices(busDraft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+  local devices=busDevices()
   if not next(profile.Sensors) then devices.scanners=nil end
   workbench:update(devices,1,config,profile,false)
  end
@@ -173,8 +182,9 @@ local function mount(context)
   scroll=drawer,
   active=function() return live and section=="Bus" and tank~=nil and not busy and not confirmation end,
   allocate=function(id,amount)
-   local devices=Allocation.categoryDevices(busDraft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
-   Allocation.adjust(devices,id,math.floor(amount*10+.5)/10)
+   local devices=busDevices()
+   local requested=if amount==devices[id].maximum then amount else math.floor(amount*10+.5)/10
+   Allocation.adjust(devices,id,requested)
    for device,state in devices do busDraft.allocations[device]=state.allocation end
    busEdited()
   end,
@@ -370,6 +380,22 @@ local function mount(context)
    choice("CheckDraft","Check draft",function()checkDraft();showSection(section)end)
   elseif section=="Bus" then
    contents.Text=string.format("%s · %d threads · %d ticks/cycle",profile.Computer.Tier,profile.Computer.threads,profile.Computer.ticks)
+   local caps={}
+   for _,category in BusLimits.categories do
+    local maximum=busMaximums[category.id]
+    if maximum and busDraft.allocations[category.id]~=nil then table.insert(caps,category.label.." "..maximum.."%") end
+   end
+   if #caps>0 and not lobbyEnded then
+    contents.Text..="\nArena maximums · "..table.concat(caps," · ")
+    choice("FitArenaBus","Fit allocations to Arena limits",function()
+     if lobbyEnded then return end
+     for id,maximum in busMaximums do
+      local current=busDraft.allocations[id]
+      if current and current>maximum then busDraft.allocations[id]=maximum end
+     end
+     busEdited()
+    end)
+   end
    choice("CheckDraft","Check draft",function()checkDraft();showSection(section)end)
    updateBus()
   end

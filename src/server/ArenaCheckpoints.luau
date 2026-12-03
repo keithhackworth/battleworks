@@ -5,19 +5,39 @@ local Checkpoints={}
 
 local Objectives=require(Shared.ArenaObjectives)
 
+function Checkpoints.key(marker)
+ if marker.kind=="RaceCheckpoint" then return Objectives.checkpointKey(marker.id,marker.properties.checkpointGroup) end
+ if marker.kind=="RaceFinish" then return marker.id end
+end
+
 local function markerKeys(config)
  local keys={}
  for _,marker in Markers.list(config.world.document) do
-  if marker.kind=="RaceCheckpoint" and (not marker.modeId or marker.modeId==config.mode.id) then
-   keys[marker.id]=Objectives.checkpointKey(marker.id,marker.properties.checkpointGroup)
+  if not marker.modeId or marker.modeId==config.mode.id then
+   keys[marker.id]=Checkpoints.key(marker)
   end
  end
  return keys
 end
 
+function Checkpoints.names(config)
+ local keys=markerKeys(config)
+ local names={}
+ for _,marker in Markers.list(config.world.document) do
+  local key=keys[marker.id]
+  if key then names[key]=marker.properties.checkpointGroup or marker.name or Markers.label(marker) end
+ end
+ return names
+end
+
 function Checkpoints.routes(config)
  local keys=markerKeys(config)
  local routes={}
+ if config.rules and config.rules.raceEnabled then
+  local route={}
+  for _,id in (config.objectives or {})[config.rules.raceRoute] or {} do table.insert(route,keys[id] or id) end
+  routes[config.rules.raceRoute]=route
+ end
  for _,goal in config.mode.goals or {} do
   if goal.kind~="ReachCheckpoints" then continue end
   for _,objective in goal.objectives or {} do
@@ -33,12 +53,15 @@ function Checkpoints.compile(config)
  local keys=markerKeys(config)
  local active={}
  for _,route in Checkpoints.routes(config) do for _,key in route do active[key]=true end end
+ if config.rules and config.rules.raceEnabled then
+  for _,id in config.objectives[config.rules.raceFinish] or {} do active[id]=true end
+ end
  local document=config.world.document
  local volumes={}
  for _,marker in Markers.list(document) do
   if keys[marker.id] and active[keys[marker.id]] then
    local settings=document.settings
-   local ground=Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+   local ground=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
    local half=Markers.checkpointSize(marker)/2
    local heading=math.rad(marker.heading)
    table.insert(volumes,{id=marker.id,key=keys[marker.id],center=Vector3.new(marker.position[1],ground+half.Y,marker.position[3]),
@@ -80,6 +103,38 @@ end
 function Checkpoints.entry(volume,from,to)
  local first,_,inside=interval(volume,from,to)
  return if inside then nil else first
+end
+
+function Checkpoints.exits(volumes,from,to)
+ local result,seen={},{}
+ for _,volume in volumes do
+  local _,last,inside=interval(volume,from,to)
+  local id=volume.key or volume.id
+  if inside and last<1 and not seen[id] then
+   local retained=false
+   for _,other in volumes do
+    if (other.key or other.id)==id and Checkpoints.contains(other,to,0) then retained=true;break end
+   end
+   if not retained then seen[id]=true;table.insert(result,id) end
+  end
+ end
+ table.sort(result)
+ return result
+end
+
+function Checkpoints.overlap(first,second)
+ local delta=second.center-first.center
+ if math.abs(delta.Y)>=first.half.Y+second.half.Y-1e-5 then return false end
+ for _,axis in {first,second} do
+  for _,normal in {{axis.cosine,axis.sine},{-axis.sine,axis.cosine}} do
+   local x,z=normal[1],normal[2]
+   local function extent(v)
+    return math.abs(x*v.cosine+z*v.sine)*v.half.X+math.abs(z*v.cosine-x*v.sine)*v.half.Z
+   end
+   if math.abs(x*delta.X+z*delta.Z)>=extent(first)+extent(second)-1e-5 then return false end
+  end
+ end
+ return true
 end
 
 function Checkpoints.crossings(volumes,from,to)

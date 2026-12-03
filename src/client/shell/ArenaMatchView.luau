@@ -17,6 +17,50 @@ local function values(lines,record,prefix)
  end
 end
 
+local function objectiveText(goal,teamNames)
+ local name=if goal.description and goal.description~="" then goal.description else goal.name
+ local text=name..(if goal.subject then " • "..((teamNames and teamNames[goal.subject]) or goal.subject) else "").." • "..(if goal.locked then "Locked" else goal.status)
+ if goal.goalKind=="ZoneOccupancy" then
+  return text..string.format(" • %d/%d participants • %d/%d zones • %.1fs remaining",
+   goal.present or 0,goal.requiredParticipants or 0,goal.occupied or 0,goal.requiredZones or 0,math.max(0,(goal.duration or 0)-goal.progress))
+ elseif goal.goalKind=="ReachCheckpoints" then
+  return text.." • "..goal.progress.." reached • "..(goal.completedSequences or 0).." completed"
+   ..(if goal.nextCheckpoint then " • Next "..goal.nextCheckpoint else "")
+ end
+ return text.." ("..goal.progress..")"
+end
+
+local function raceText(lines,race,viewer,teamNames)
+ if not race then return end
+ table.insert(lines,if race.official then "Official race results" else "Provisional standings · "..math.ceil(race.remaining).."s left")
+ for _,team in race.teams or {} do
+  table.insert(lines,(if team.place then tostring(team.place)..". " else "")..((teamNames and teamNames[team.id]) or ("Team "..team.id))..
+   (if team.adjusted then string.format(" · %.2fs",team.adjusted) else " · DNF"))
+ end
+ for _,row in race.rows do
+  local own=not viewer or row.id==viewer
+  local prefix=(if row.place then tostring(row.place)..". " else "")..row.id..(if row.team then " ("..row.team..")" else "").." · "..row.status
+  if row.adjusted then prefix..=string.format(" · %.2fs",row.adjusted) end
+  if row.reason then prefix..=" · "..row.reason end
+  table.insert(lines,prefix)
+  if race.official then
+   for _,attempt in row.attempts or {} do
+    local times={}
+    for _,lap in attempt.laps or {} do table.insert(times,string.format("%.2fs",lap)) end
+    table.insert(lines,string.format("  Attempt %d · %s · raw %s · adjusted %s · penalty %.2fs · %d checkpoints",attempt.attempt,attempt.status,
+     if attempt.raw then string.format("%.2fs",attempt.raw) else "—",if attempt.adjusted then string.format("%.2fs",attempt.adjusted) else "—",attempt.penalty,attempt.checkpoints or 0))
+    if #times>0 then table.insert(lines,"  Laps "..table.concat(times," / ")) end
+   end
+  elseif own then
+   table.insert(lines,string.format("Lap %d/%d · Attempt %d/%d · %d checkpoints",row.lap,race.laps,row.attempt,race.attempts,row.checkpoints))
+   if row.countdown then table.insert(lines,"Your start in "..math.ceil(row.countdown)) end
+   if row.elapsed then table.insert(lines,string.format("%.2fs elapsed · %.2fs lap · %.2fs penalty",row.elapsed,row.lapElapsed,row.penalty)) end
+   if row.bestLap then table.insert(lines,string.format("Best lap %.2fs",row.bestLap)) end
+   if row.nextCheckpoint and row.status=="Racing" then table.insert(lines,"Next checkpoint · "..row.nextCheckpoint) end
+  end
+ end
+end
+
 function View.summary(match)
  local presentation=match.presentation or {}
  local result=match.results
@@ -24,12 +68,25 @@ function View.summary(match)
  if presentation.showRound then table.insert(lines,"Round "..match.round) end
  if match.state=="Countdown" then table.insert(lines,"Starts in "..math.ceil(match.countdown)) end
  if type(presentation.remaining)=="number" then table.insert(lines,"Time remaining   "..math.ceil(math.max(0,presentation.remaining))) end
- values(lines,match.scores,if match.individual then "Participant " else "Team ")
- for _,goal in match.goals or {} do
-  if goal.endsMatch then
-   local objective=if goal.description and goal.description~="" then goal.description else goal.name
-   table.insert(lines,objective..(if goal.subject then " • "..goal.subject else "").." • "..goal.status.." ("..goal.progress..")")
+ local race=match.race or (result and result.race)
+ if race then
+  raceText(lines,race,match.raceViewer,match.teamNames)
+  for _,id in sorted(match.scores) do
+   if match.scores[id]~=0 then table.insert(lines,((match.teamNames or {})[id] or id).." points   "..match.scores[id]) end
   end
+ elseif match.teamNames and not match.individual then
+  for _,id in sorted(match.scores) do table.insert(lines,(match.teamNames[id] or ("Team "..id)).."   "..match.scores[id]) end
+ else values(lines,match.scores,if match.individual then "Participant " else "Team ") end
+ if not match.individual then
+  for _,id in sorted(match.individualScores) do
+   if match.individualScores[id]~=0 then table.insert(lines,"Your points   "..match.individualScores[id]) end
+  end
+ end
+ for _,goal in match.goals or {} do
+  if goal.goalKind~="DestructionPoints" then table.insert(lines,objectiveText(goal,match.teamNames)) end
+ end
+ for _,asset in match.assets or {} do
+  table.insert(lines,asset.name.." • "..(if asset.destroyed then "Destroyed" else string.format("%g / %g HP",asset.health,asset.maximum)))
  end
  values(lines,presentation.stats,"")
  values(lines,presentation.status,"")
@@ -37,7 +94,7 @@ function View.summary(match)
   if result.cancelled then table.insert(lines,"Match cancelled")
   elseif result.success~=nil and not result.reason then table.insert(lines,if result.success then "Mission accomplished" else "Mission failed")
   elseif result.draw then table.insert(lines,"Draw")
-  elseif result.winnerTeam then table.insert(lines,"Winning team   "..result.winnerTeam)
+  elseif result.winnerTeam then table.insert(lines,"Winning team   "..((match.teamNames and match.teamNames[result.winnerTeam]) or result.winnerTeam))
   elseif result.winnerParticipant then table.insert(lines,"Winner   "..result.winnerParticipant) end
   if result.reason then table.insert(lines,result.reason) end
   if result.duration then table.insert(lines,"Match duration   "..math.floor(result.duration).."s") end
@@ -50,9 +107,11 @@ end
 function View.diagnostics(info)
  local lines={"Match "..info.id.." / "..info.state,"Snapshot "..info.snapshot,"Mode "..info.mode.id}
  values(lines,info.rules,"Rule ")
+ raceText(lines,info.race,nil)
  for _,participant in info.participants do
   table.insert(lines,participant.id.." / "..participant.kind.." / "..(participant.team or "Individual").." / "..(participant.status or "Pending"))
  end
+ for _,goal in info.goals or {} do table.insert(lines,objectiveText(goal)) end
  for _,event in info.events do
   local detail=event.detail
   local label=string.format("%.1fs / round %d / %s",event.time,event.round,event.kind)
@@ -64,4 +123,39 @@ function View.diagnostics(info)
  if info.results and info.results.reason then table.insert(lines,"Completion / "..info.results.reason) end
  return table.concat(lines,"\n")
 end
+-- The adornee exists only on this client and never participates in gameplay.
+function View.updateRaceMarker(marker,match,parent)
+ local target
+ if match and match.state=="Active" and match.raceViewer and match.race then
+  for _,row in match.race.rows do
+   if row.id==match.raceViewer and row.status=="Racing" then target=row;break end
+  end
+ end
+ if not target or not target.nextPosition or not parent then
+  if marker then marker.gui.Enabled=false end
+  return marker
+ end
+ if not marker then
+  local anchor=Instance.new("Part")
+  anchor.Name="ArenaRaceWaypoint";anchor.Anchored=true;anchor.CanCollide=false;anchor.CanQuery=false;anchor.CanTouch=false
+  anchor.Transparency=1;anchor.Size=Vector3.new(1,1,1);anchor.Parent=workspace
+  local gui=Instance.new("BillboardGui")
+  gui.Name="ArenaNextCheckpoint";gui.Adornee=anchor;gui.AlwaysOnTop=true
+  gui.Size=UDim2.fromOffset(160,25);gui.MaxDistance=350;gui.Parent=parent
+  local label=Instance.new("TextLabel")
+  label.Size=UDim2.fromScale(1,1);label.BackgroundColor3=Color3.fromRGB(44,57,35);label.BackgroundTransparency=.25
+  label.TextColor3=Color3.fromRGB(255,224,140);label.TextSize=13;label.Parent=gui
+  marker={anchor=anchor,gui=gui,label=label}
+ end
+ local point=target.nextPosition
+ marker.anchor.Position=Vector3.new(point.x,point.y+6,point.z)
+ marker.label.Text=target.nextCheckpoint
+ marker.gui.Enabled=true
+ return marker
+end
+
+function View.destroyRaceMarker(marker)
+ if marker then marker.gui:Destroy();marker.anchor:Destroy() end
+end
+
 return View
