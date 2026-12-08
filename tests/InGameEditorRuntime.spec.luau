@@ -25,7 +25,7 @@ Instance.new=function(class)
  function p:GetChildren() local out={};for _,child in self.children do if not child.destroyed and child.Parent==self then table.insert(out,child)end end;return out end
  function p:FindFirstChild(name)for _,child in self:GetChildren()do if child.Name==name then return child end end end
  function p:GetDescendants()local out={};local function visit(parent)for _,child in parent:GetChildren()do table.insert(out,child);visit(child)end end;visit(self);return out end
- function p:Destroy()for _,child in self:GetChildren()do child:Destroy()end;self.destroyed=true;self.Parent=nil end
+ function p:Destroy()self.Destroying:Fire();for _,child in self:GetChildren()do child:Destroy()end;self.destroyed=true;self.Parent=nil end
  function p:GetScale()return self.scale end
  function p:ScaleTo(n)self.scale=n end
  function p:GetPivot()return self.pivot end
@@ -297,6 +297,23 @@ local rawOrigin,rawDirection=Math.ray(controller.scene.camera.CFrame,controller.
 check(controller.scene:pick(rawOrigin,rawDirection)==nil,"regression fixture reproduces the uncorrected top-bar-offset miss")
 local _,pickOrigin,pickDirection,guiMouse=controller:pointer()
 check(guiMouse.Y==mouse.Y-58 and controller.scene:pick(pickOrigin,pickDirection)==first.id,"real pointer conversion selects the rendered object with a nonzero GUI inset")
+do
+ local raycast=controller.scene.world.Raycast
+ local part=controller.scene.models[first.id].model:FindFirstChild("Trunk")
+ local shape=part.Shape
+ local frame,size=part.CFrame,part.Size
+ part.CFrame,part.Size=controller.scene.models[first.id].model:GetBoundingBox()
+ part.Shape=Enum.PartType.Block
+ controller.scene.world.Raycast=function() return nil end
+ local click={UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown,Position=Vector3.new(10,10,0)}
+ controller:setMode("Select")
+ controller.view.viewport.InputBegan:Fire(click)
+ check(controller:selected() and controller:selected().id==first.id,
+  "desktop click uses the rendered pointer and selects a rectangular part after a native query miss")
+ controller.scene.world.Raycast=raycast
+ part.Shape=shape
+ part.CFrame,part.Size=frame,size
+end
 local nativeClick={UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown}
 controller:setMode("Move")
 controller:begin(nativeClick,false)
@@ -657,7 +674,46 @@ check(not cameraBindings.BattleWorksEditorCamera and not controller.cameraDrag a
 local exitedYaw=controller.yaw
 UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Delta=Vector3.new(100,100,0)})
 check(controller.yaw==exitedYaw,"late mouse events cannot move an exited editor")
-controller:enter();check(cameraBindings.BattleWorksEditorCamera~=nil,"re-entry creates one fresh camera binding")
+do
+ local dialog=controller.view.arenaDialog
+ local hud=Instance.new("ScreenGui")
+ dialog.testing="returned_test";dialog.hud=hud;dialog.frame.Parent=hud;dialog.frame.Visible=true
+ controller.focus=Vector3.new(9,12,-8);controller.distance=125;controller.yaw=1.1;controller.pitch=.65
+ UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
+ controller:enter({arenaTest=true})
+ check(cameraBindings.BattleWorksEditorCamera~=nil,"re-entry creates one fresh camera binding")
+ check(not dialog.testing and not dialog.hud and not controller.view:isModal(),"return by battle menu clears the test HUD and releases editor input")
+ check(UIS.MouseBehavior==Enum.MouseBehavior.Default and UIS.MouseIconEnabled,"return clears the battlefield mouse lock")
+ check((controller.focus-Vector3.new(9,12,-8)).Magnitude<.001 and controller.distance==125 and controller.yaw==1.1 and controller.pitch==.65,
+  "test return preserves the editor camera pose")
+ check(controller.view.viewport.CurrentCamera==controller.scene.camera and (controller.scene.camera.CFrame.Position-controller.focus).Magnitude>124,
+  "the recreated viewport camera is positioned before the first input frame")
+ local saved=controller.gameContexts:global()
+ controller:exit()
+ controller.library.frame.Visible=true
+ UIS.focusedTextBox=controller.library.name
+ dialog.frame.Visible=true
+ controller:enter({document=saved})
+ check(not UIS:GetFocusedTextBox() and not controller.view:isModal(),"Sandbox return clears stale text focus and launch dialogs")
+ controller:beginCamera(rightClick)
+ check(controller.cameraDrag~=nil,"Sandbox return accepts camera input again")
+ controller:stopCamera()
+ controller:setMode("Select")
+ controller.state.selection={}
+ local pick=controller.scene.pick
+ controller.scene.pick=function() return first.id end
+ local click={UserInputType=Enum.UserInputType.MouseButton1,KeyCode=Enum.KeyCode.Unknown}
+ local playerGui=game:GetService("Players").LocalPlayer.PlayerGui
+ local previousHitTest=playerGui.GetGuiObjectsAtPosition
+ playerGui.GetGuiObjectsAtPosition=function() return {controller.view.toolbar,controller.view.viewport} end
+ UIS.InputBegan:Fire(click,true)
+ check(not controller:selected(),"an overlay still owns a processed click above the viewport")
+ playerGui.GetGuiObjectsAtPosition=function() return {controller.view.viewport} end
+ UIS.InputBegan:Fire(click,true)
+ check(controller:selected() and controller:selected().id==first.id,"one native-processed click selects after Sandbox return even without viewport delivery")
+ playerGui.GetGuiObjectsAtPosition=previousHitTest
+ controller.scene.pick=pick
+end
 -- Exercise production snapping transactions, including cancel and refit.
 local Snap=require("WorldEditorSnap")
 controller.state.document.spawns={} -- Snap scenarios use their own unobstructed draft.
@@ -1216,7 +1272,7 @@ do
  local unlinked=results:FindFirstChild("AssignedWorldRow")
  check(unlinked and unlinked:GetAttribute("NeedsArenaSetup"),"saved worlds without Arena configuration remain visible")
  unlinked.Activated:Fire()
- check(#manager.mode.selection.worldIds==0 and picker:FindFirstChild("PickerStatus").Text:find("Save Arena configuration",1,true),"unconfigured worlds show the exact setup action")
+ check(#manager.mode.selection.worldIds==0 and picker:FindFirstChild("PickerStatus").Text:find("Create and publish a game",1,true),"unconfigured worlds show the exact setup action")
  typeInto(picker:FindFirstChild("SearchWorlds"),"test_world")
  local row=results:FindFirstChild("AssignedWorldRow")
  check(row~=nil,"assigned picker searches by world ID")
@@ -1257,26 +1313,8 @@ do
  check(controller.view:dismissPresentation() and dialog.frame.Visible and manager.actions:FindFirstChild("DiscardChanges"),"Escape asks before discarding unsaved manager edits")
  manager.actions:FindFirstChild("DiscardChanges").Activated:Fire()
  check(not dialog.frame.Visible,"confirming discard dismisses the manager")
- dialog:openWorld("fixture",true)
- check(requests[#requests].action=="ArenaPublishMode","dirty world requires a save before Arena configuration reads a revision")
- dialog:openWorld("fixture",false)
- control("OFF  /  Arena eligibility").Activated:Fire()
- control("OFF  /  1v1").Activated:Fire()
- control("Choose targets for North Tower").Activated:Fire()
- local search
- for _,child in dialog.list:GetChildren() do if child:IsA("TextBox") then search=child;break end end
- typeInto(search,"north")
- check(control("North Tower").Visible and not control("South Tower").Visible,"the binding selector filters by meaningful names")
- control("North Tower").Activated:Fire()
- for _,child in dialog.list:GetChildren() do if child:IsA("TextBox") then typeInto(child,"south");break end end
- control("South Tower").Activated:Fire()
- for _,child in dialog.targetFooter:GetChildren() do if child.Text=="Use Selected Targets" then child.Activated:Fire();break end end
- control("Save Arena configuration").Activated:Fire()
- local request=requests[#requests]
- check(request.payload.metadata.objectiveBindings.fixture_mode.tower[1]=="north" and request.payload.metadata.objectiveBindings.fixture_mode.tower[2]=="south",
-  "Destroy Asset accepts multiple named instance IDs from a legacy single-target objective")
- check(request.payload.metadata.enabled and request.payload.metadata.formats[1]=="one_vs_one" and request.payload.sourceRevision==1,
-  "World Settings submits the selected formats for the exact saved revision")
+ check(controller.view.arenaWorld==nil,"Global World Settings has no standalone Arena editor")
+ check(controller.view.worldProfile and not controller.view.gameRules.Visible,"Global exposes the world profile without game rules")
  dialog:hide()
 end
 
@@ -1285,6 +1323,28 @@ do
  local view=controller.view
  view.markerTypes.TeamSpawn.Activated:Fire()
  check(view.startPlacement.Text=="Place Team spawn" and view.markerTypes.RaceStart.Text=="Race start","marker types are directly selectable")
+ local markerList=view.markerTypes.TeamSpawn.Parent
+ local placePosition=view.startPlacement.Position
+ markerList.CanvasPosition=Vector2.new(0,140)
+ check(markerList:IsA("ScrollingFrame") and view.startPlacement.Parent==view.left and view.startPlacement.Visible
+  and view.startPlacement.Position==placePosition,"the marker list scrolls independently of the pinned placement action")
+ view:message("Instance name updated.")
+ for _,example in {{"ObjectiveZone","destination target"},{"ScoringZone","Zone entry scoring"},{"OccupancyZone","Zone occupancy"},{"ConfigurationZone","Training Grounds"}} do
+  local choice=view.markerTypes[example[1]]
+  choice.MouseEnter:Fire()
+  check(view.status.Text:find(example[2],1,true)~=nil,"the hovered zone explains its purpose in the status bar")
+  choice.MouseLeave:Fire()
+  check(view.status.Text=="Instance name updated.","leaving a marker restores the status message")
+ end
+ view.markerTypes.ScoringZone.SelectionGained:Fire()
+ check(view.status.Text:find("Zone entry scoring",1,true)~=nil,"gamepad focus previews the same marker description")
+ view:message("A newer status.",true)
+ view.markerTypes.ScoringZone.SelectionLost:Fire()
+ check(view.status.Text=="A newer status.","leaving the preview reveals the latest status")
+ controller:setMode("Assets")
+ check(not view.startPlacement.Visible,"the pinned marker action is hidden outside marker context")
+ controller:setMode("StartZones")
+
  view.startPlacement.Activated:Fire()
  controller:place(Vector3.new(0,0,0))
  local marker=controller:selected()
@@ -1300,6 +1360,20 @@ do
  check(not controller.scene.spawnModels[id] and not controller.scene.markerBadges[id],"hiding markers clears their scene and label")
  view.markerVisibility.Activated:Fire()
  check(controller.scene.spawnModels[id]~=nil,"showing markers restores the saved placement")
+ view.markerTypes.ScoringZone.Activated:Fire()
+ view.startPlacement.Activated:Fire()
+ controller:place(Vector3.new(20,0,20))
+ local zoneId=controller:selected().id
+ view.zoneVisibility.Activated:Fire()
+ local zoneMenu=view.zoneVisibility.Parent.Parent:FindFirstChild("ZonesDropdown")
+ zoneMenu:FindFirstChild("ZoneMarker").Activated:Fire()
+ check(not controller.scene.spawnModels[zoneId] and controller.scene.spawnModels[id] and controller.state:find(zoneId),
+  "hiding a zone removes its viewport geometry without removing the spawn or authored zone")
+ zoneMenu:FindFirstChild("AllZones").Activated:Fire()
+ check(controller.scene.spawnModels[zoneId]~=nil,"select all restores the zone")
+ for _,child in zoneMenu.Parent:GetChildren() do
+  if child:IsA("TextButton") then child.Activated:Fire();break end
+ end
  local scene=controller.scene
  local record={entry={position={0,0,0},rotation={0,0,0},bounds={30,8,30},scale=1,solid=true},
   item={collider={widthFraction=1,heightFraction=1,depthFraction=1}}}
@@ -1416,7 +1490,7 @@ do
  local baseColor=State.copy(controller:selected().shape.color)
  local function dialogButton(text)
   for _,panel in {view.authoringDropdown,view.arenaDialog.list} do
-   for _,node in panel:GetChildren() do
+   for _,node in panel:GetDescendants() do
     if node:IsA("TextButton") and node.Text==text then return node end
    end
   end
@@ -1425,6 +1499,11 @@ do
  local function game(name,category)
   view.authoringContext.Activated:Fire()
   dialogButton("New game").Activated:Fire()
+  local modal=view.arenaDialog
+  local outside=modal.frame:FindFirstChild("CancelOutside")
+  check(modal.panel.Active and modal.panel.ZIndex>outside.ZIndex,"New Game controls are above the backdrop")
+  outside.Activated:Fire()
+  check(modal.frame.Visible and modal.close.Text=="Cancel","clicking the backdrop leaves New Game open")
   for _,node in view.arenaDialog.list:GetChildren() do
    if node:IsA("TextBox") then node.Text=if node.PlaceholderText=="Game name" then name else category end
   end
@@ -1616,6 +1695,8 @@ do
  local beforeExplicit=#edits
  library:open(controller.gameContexts:global(),"save")
  check(#edits==beforeExplicit and library.status.Text=="Saved — Revision 3","explicit Save acknowledges even an unchanged revision")
+ check(library.save.Text=="Save again" and view.status.Text:find("World saved successfully",1,true)~=nil,
+  "explicit Save confirms success in the dialog and editor")
  library.backdrop.Activated:Fire()
  check(not library.frame.Visible and controller.state:find(bridge)~=nil,"outside click cancels the dismissible save dialog without editing the scene")
  controller.state:select(bridge)
@@ -1631,6 +1712,10 @@ do
  controller:perform(function() controller:selected().name="Newest in-flight edit" end,"Renamed")
  controller.gameContexts:requestSwitch(b)
  check(controller.gameContexts.active==a,"context stays put while a write is in flight")
+ library:open(controller.gameContexts:global(),"save")
+ check(library.status.Text:find("Another world operation is in progress",1,true)~=nil,
+  "Save explains why it cannot start during a pending context switch")
+ library:hide()
  local completed,detail=coroutine.resume(worker)
  check(completed and controller.gameContexts.active==b and not library.writing
   and savedGames.games[1].overrides[1].properties[1].value=="Newest in-flight edit",
@@ -1670,7 +1755,7 @@ do
  drain()
  controller.state:select(platformId)
  controller:refresh()
- check(view.gameObjectRules.Visible and view.gameReadiness.Visible,"active game exposes contextual gameplay and setup controls")
+ check(view.gameRules.Visible and view.gameObjectRules.Visible and view.gameReadiness.Visible,"active game exposes contextual gameplay and setup controls")
  view.gameObjectRules.Activated:Fire()
  dialogButton("Add Asset condition").Activated:Fire()
  check(controller.state:find(platformId).destructible and not controller.gameContexts.globalState:find(platformId).destructible,
@@ -1687,17 +1772,61 @@ do
  drain()
  check(savedGames.games[2].bindings[goal.objectives[1]][1]==platformId and #savedGames.games[2].overrides>0,
   "autosave sends the rule binding and game-local asset properties together")
- gameplay:open("Scoring & objectives")
+ gameplay:open("Objectives")
  dialogButton("Add objective").Activated:Fire()
  dialogButton("Zone entry scoring").Activated:Fire()
  local scoring=controller.gameContexts:current().definition.goals[3]
+ local editDialog=view.arenaDialog
+ local function objectiveControl(class,name)
+  for _,node in editDialog.list:GetDescendants() do
+   if node:IsA(class) and (node.Name==name or node.Text==name or node.PlaceholderText==name) then return node end
+  end
+ end
+ local nameField=objectiveControl("TextBox","Objective name")
+ local nameRow=nameField.Parent.Parent
+ check(editDialog.ruleDetailActions and editDialog.ruleSaveStatus and not editDialog.ruleNav,
+  "objective details use the shared autosave footer and a full-width detail pane")
+ check(nameRow:FindFirstChild("SettingLabel") and nameRow:FindFirstChild("SettingHelp") and nameField:FindFirstChild("UICorner")
+  and nameField.Parent.Position.Y.Offset==0,"the objective name uses one horizontal label, inline help, and a bordered input")
+ local finish=objectiveControl("TextButton","Can finish the match")
+ check(finish.Text=="" and finish:GetAttribute("Checked")==false,"objective finish uses the graphical switch")
+ finish.Activated:Fire()
+ check(controller.gameContexts:current().definition.goals[3].endsMatch and controller.gameContexts:current().definition.goals[3].parameters.completeGoal,
+  "the objective switch preserves finish-policy behavior")
+ objectiveControl("TextButton","Can finish the match").Activated:Fire()
+ dialogButton("Advanced objective settings").Activated:Fire()
+ check(objectiveControl("TextLabel","PREREQUISITES") and objectiveControl("TextButton","After "..goal.name),
+  "advanced settings group prerequisites and use the same switches")
+ local zone
+ controller:perform(function()
+  local destination=controller.state:addMarker("ObjectiveZone",Vector3.new(75,0,0))
+  controller.state:find(destination).name="zone1"
+  zone=controller.state:addMarker("ScoringZone",Vector3.new(80,0,0))
+  controller.state:find(zone).name="zone2"
+ end,"Created zones")
+ local targetsButton
+ for _,node in editDialog.list:GetDescendants() do
+  if node:IsA("TextButton") and node.Text:find("Targets 1 ·",1,true)==1 then targetsButton=node;break end
+ end
+ targetsButton.Activated:Fire()
+ check(objectiveControl("TextBox","Search by name") and editDialog.ruleDetailActions,"the target picker uses compact search and fixed footer actions")
+ local targetSearch=objectiveControl("TextBox","Search by name")
+ targetSearch.Text="zone1"
+ targetSearch:GetPropertyChangedSignal("Text"):Fire()
+ check(objectiveControl("TextLabel","“zone1” uses the Objective zone marker type. Choose Scoring zone in Gameplay Markers to place a compatible target."),
+  "target search explains why a named destination cannot be used for entry scoring")
+ targetSearch.Text=" ZONE2 "
+ targetSearch:GetPropertyChangedSignal("Text"):Fire()
+ check(objectiveControl("TextButton","□  zone2").Parent.Visible,
+  "target search finds the named scoring zone despite casing and outer spaces")
+ for _,action in editDialog.ruleDetailActions:GetChildren() do
+  if action.Text=="Cancel" then action.Activated:Fire();break end
+ end
+ check(objectiveControl("TextLabel","PREREQUISITES") and not (controller.gameContexts:current().bindings or {})[scoring.objectives[1]],
+  "cancel returns to advanced settings without changing target bindings")
  local missing=#gameplay.readiness.missing
  check(missing>0 and #gameplay.readiness.invalid==0,"readiness reports an unbound scoring zone without a modal error")
  view.arenaDialog:hide()
- local zone
- controller:perform(function()
-  zone=controller.state:addMarker("ScoringZone",Vector3.new(80,0,0))
- end,"Created zone")
  controller.state:select(zone)
  controller:refresh()
  view.gameObjectRules.Activated:Fire()
@@ -1711,6 +1840,219 @@ do
  controller:history(true)
  check(#gameplay.readiness.missing<missing,"redo clears the missing requirement immediately")
  drain()
+
+ local function verifyGameSettings()
+ local currentGame=controller.gameContexts.active
+ controller.gameContexts:requestSwitch(nil)
+ view.worldProfile.Activated:Fire()
+ check(view.arenaDialog.title.Text=="WORLD SETTINGS / GLOBAL" and not view.gameRules.Visible,"Global opens world identity and policy settings")
+ for _,control in view.arenaDialog.list:GetDescendants() do
+  if control.Name=="Allow private competition" then control.Activated:Fire();break end
+ end
+ drain()
+ check(savedGames.defaults.world.privateCompetition==false,"Global private policy autosaves with the authoring envelope")
+ view.arenaDialog:hide()
+ controller:history(false)
+ check(not controller.gameContexts.defaults or not controller.gameContexts.defaults.world,"undo restores the prior Global policy")
+ controller.gameContexts:requestSwitch(currentGame)
+ check(view.gameRules.Visible,"selecting a named game exposes the Game Rules button")
+ view.gameRules.Activated:Fire()
+ local teamsPanel=dialogButton("Add custom teams").Parent
+ local racersPanel=dialogButton("Add individual racing").Parent
+ check(not teamsPanel.Visible and not racersPanel.Visible,"preset formats do not require extra capacity fields")
+ dialogButton("Custom team sizes…").Activated:Fire()
+ check(teamsPanel.Visible and not racersPanel.Visible,"team setup shows only per-team capacity")
+ dialogButton("Individual racing (no teams)…").Activated:Fire()
+ check(not teamsPanel.Visible and racersPanel.Visible,"individual racing shows only total racer limits")
+ dialogButton("Individual racing (no teams)…").Activated:Fire()
+ dialogButton("□  2v2").Activated:Fire()
+ drain()
+ check(#savedGames.games[2].definition.formats==2 and savedGames.games[2].definition.formats[2]=="two_vs_two"
+  and not (savedGames.games[1].definition or {}).formats,"formats autosave in the selected game only")
+ view.arenaDialog:hide()
+ local sections=require("WorldGameRuleSections")
+ local seen={}
+ local ruleCount=0
+ for _,section in sections.list do
+  for _,scope in if section.scoped then sections.scopes else {""} do
+   for _,key in sections.keys(section,scope) do
+    local id=key..scope
+    local spec=gameplay.schema.rules[id]
+    check(not seen[id] and spec~=nil and sections.control(key,spec)~=nil,"sections enumerate registered rules and controls exactly once")
+    check(#sections.help[key]>25 and #sections.helpText(key,spec,scope)>65,"each rule has contextual help")
+    seen[id]=true;ruleCount+=1
+   end
+  end
+ end
+ local expected=0
+ for id in gameplay.schema.rules do
+  expected+=1
+  check(seen[id],"registered rule is excluded from Game Rules: "..id)
+ end
+ check(ruleCount==81 and ruleCount==expected,"the Game Rules inventory matches all 81 schema rules")
+ for kind,handler in gameplay.schema.goalHandlers do
+  for key,spec in handler.parameters do
+   check(#sections.goalHelp[kind][key]>25 and #sections.objectiveHelp(kind,key,spec)>65,"each objective parameter has contextual help")
+  end
+ end
+ local function setting(class,text,fragment)
+  for _,node in view.arenaDialog.list:GetDescendants() do
+   if not node:IsA(class) then continue end
+   local value=if class=="TextBox" then node.PlaceholderText else node.Text
+   if value and (value==text or (fragment and value:find(text,1,true))) then return node end
+  end
+ end
+ local function ruleControl(name)
+  for _,node in view.arenaDialog.list:GetDescendants() do
+   if node:IsA("TextButton") and node.Name==name then return node end
+  end
+ end
+ gameplay:open("Match")
+ local modal=view.arenaDialog
+ modal.frame:FindFirstChild("CancelOutside").Activated:Fire()
+ check(modal.frame.Visible,"Game Rules stays open when the backdrop receives a click")
+ check(setting("TextBox","Spawn protection (s)")~=nil,"spawn protection can be edited with respawn enabled")
+ local minuteInput=setting("TextBox","Minutes (min)")
+ local secondsInput=setting("TextBox","Seconds (s)")
+ check(minuteInput.Text=="5" and secondsInput.Text=="0","the duration pair splits the inherited seconds value")
+ secondsInput.Text="37";secondsInput.FocusLost:Fire();drain()
+ check(controller.gameContexts:current().definition.rules.duration==337,"editing seconds retains the inherited minute component")
+ ruleControl("Reset_duration").Activated:Fire()
+ check(controller.gameContexts:current().definition.rules.duration==nil,"either duration input shares a single override reset")
+ ruleControl("respawn").Activated:Fire()
+ drain()
+ check(not setting("TextBox","Spawn protection (s)") and setting("TextLabel","Editing disabled while respawn is off",true),
+  "respawn off leaves the first deployment value visible and disables editing")
+ ruleControl("respawn").Activated:Fire()
+ drain()
+ check(setting("TextBox","Spawn protection (s)")~=nil,"reenabling respawn restores editing")
+ ruleControl("Reset_respawn").Activated:Fire()
+ local delay=setting("TextBox","Respawn delay (s)")
+ delay.Text="9";delay.FocusLost:Fire();drain()
+ local respawnRules=controller.gameContexts:current().definition.rules
+ check(respawnRules.respawnDelay==9 and respawnRules.spawnProtection==nil,"paired timing controls write independently")
+ ruleControl("Reset_respawnDelay").Activated:Fire()
+ check(controller.gameContexts:current().definition.rules.respawnDelay==nil,"paired timing reset removes just the edited key")
+ gameplay.contexts.defaults={rules={busDrivetrainMaximum=40}}
+ gameplay:change(function(game,definition)
+  definition.rules.busDrivetrainMaximum=0
+  definition.rules.environmentPoints=12
+  definition.rules.projectileTanksTeamB="None"
+  game.teamNames={alpha="Crossers",bravo="Defenders"}
+ end)
+ gameplay:open("Equipment")
+ check(setting("TextButton","▾ Bus limits · 1 active override",true)~=nil,"the bus section opens with an active count")
+ setting("TextButton","▾ Bus limits",true).Activated:Fire()
+ check(setting("TextBox","Drivetrain cap (%)")==nil,"collapsed bus controls are not rendered")
+ check(view.arenaDialog.ruleNav and #view.arenaDialog.ruleNav:GetChildren()==7,"six categories stay in their own navigation pane")
+ setting("TextButton","▸ Bus limits",true).Activated:Fire()
+ local drive=setting("TextBox","Drivetrain cap (%)")
+ check(drive.Text=="0" and ruleControl("Reset_busDrivetrainMaximum")~=nil,"zero is an explicit override")
+ for _,node in view.arenaDialog.list:GetDescendants() do
+  local caption=node.Parent and node.Parent:FindFirstChild("SettingLabel")
+  if node.Name=="SettingHelp" and caption and caption.Text=="Drivetrain cap" then
+   check(node.Position.X.Offset>=caption.Size.X.Offset+4,"help icon has its own space after the label")
+   node.Parent.AbsoluteSize=Vector2.new(95,24)
+   node.Parent:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+   check(caption.TextWrapped and node.Position.X.Offset+node.Size.X.Offset<=95,
+    "narrow rows wrap the caption and keep help inside the row")
+   node.MouseEnter:Fire()
+   check(view.arenaDialog.ruleHelp.Visible and view.arenaDialog.ruleHelp.Text:find("allocated to the drivetrain",1,true),"hover describes the runtime behavior")
+   node.MouseLeave:Fire()
+   check(not view.arenaDialog.ruleHelp.Visible,"unpinning allows help to hide on hover exit")
+   node.Activated:Fire()
+   check(view.arenaDialog.ruleHelp.Visible,"click pins the same help")
+   node.Activated:Fire()
+   break
+  end
+ end
+ drive.Text="101";drive.FocusLost:Fire()
+ check(drive.Text=="0" and setting("TextLabel","from 0 to 100",true).Visible,"percentage validation is inline")
+ ruleControl("Reset_busDrivetrainMaximum").Activated:Fire()
+ check(setting("TextBox","Drivetrain cap (%)").Text=="40" and setting("TextLabel","Inherited from Global"),
+  "reset removes the override and shows the Global value while keeping the section expanded")
+ view.arenaDialog:hide()
+ controller:history(false)
+ check(controller.gameContexts:current().definition.rules.busDrivetrainMaximum==0,"scoped undo restores an explicitly zero cap")
+ controller:history(true)
+ check(controller.gameContexts:current().definition.rules.busDrivetrainMaximum==nil,"redo restores inheritance")
+ gameplay:open("Equipment")
+ check(setting("TextBox","Drivetrain cap (%)")~=nil,"section state survives reopening the game")
+ ruleControl("WeaponPolicy_Any").Activated:Fire()
+ check(controller.gameContexts:current().definition.rules.equipment==nil,"selecting the effective weapon policy makes no edit")
+ local cannon=ruleControl("WeaponPolicy_CannonOnly")
+ check(cannon.Text:find("Cough cannon",1,true),"equipment choices use catalog display names")
+ cannon.Activated:Fire()
+ drain()
+ check(controller.gameContexts:current().definition.rules.equipment=="CannonOnly" and savedGames.games[2].definition.rules.equipment=="CannonOnly","weapon policy commits through autosave")
+ local search=view.arenaDialog.ruleToolbar:FindFirstChild("GameRuleSearch")
+ search.Text="environmental destruction"
+ search:GetPropertyChangedSignal("Text"):Fire()
+ check(setting("TextButton","▾ Environmental kill credit",true) and ruleControl("Reset_environmentPoints").Text:find("Dormant",1,true),
+  "search reveals cross-tab dormant overrides by human-readable label")
+ ruleControl("Reset_environmentPoints").Activated:Fire()
+ check(controller.gameContexts:current().definition.rules.environmentPoints==nil,"a dormant override can be reset")
+ search.Text="";search:GetPropertyChangedSignal("Text"):Fire()
+ gameplay:page("Combat")
+ local teamA=ruleControl("projectileTanksTeamA")
+ local teamB=ruleControl("projectileTanksTeamB")
+ check(teamA and teamB and teamB.Text:find("Damage no targets",1,true) and setting("TextLabel","Crossers"),
+  "the target matrix shows named scopes and individual effective policies")
+ teamA.Activated:Fire()
+ for _,node in teamA.Parent:GetDescendants() do
+  if node:IsA("TextButton") and node.Text=="Opposing tanks" and node.Parent.Visible then node.Activated:Fire();break end
+ end
+ drain()
+ local draft=controller.gameContexts:current().definition.rules
+ check(draft.projectileTanksTeamA=="Opponents" and draft.projectileTanksTeamB=="None" and draft.projectileTanks==nil,
+  "changing one matrix cell leaves the sibling and shared policy alone")
+ ruleControl("Reset_projectileTanksTeamA").Activated:Fire()
+ draft=controller.gameContexts:current().definition.rules
+ check(draft.projectileTanksTeamA==nil and draft.projectileTanksTeamB=="None","cell reset restores inheritance independently")
+ local matrixRow=ruleControl("projectileTanksTeamA")
+ while matrixRow and matrixRow.Name~="RuleColumns" do matrixRow=matrixRow.Parent end
+ check(matrixRow~=nil,"scoped cells use the shared responsive row")
+ for _,width in {360,780} do
+  matrixRow.AbsoluteSize=Vector2.new(width,40)
+  matrixRow:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+  check(matrixRow:FindFirstChild("UIListLayout").FillDirection==(if width==360 then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal),
+   "target cells reflow together on narrow panes")
+ end
+ local panel=view.arenaDialog.panel
+ local nav=view.arenaDialog.ruleNav
+ for _,width in {640,1240} do
+  panel.AbsoluteSize=Vector2.new(width,680)
+  panel:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+  check(nav.Size.X.Offset<width*.25 and view.arenaDialog.list.Position.X.Offset>nav.Size.X.Offset,
+   "the stationary navigation and scroll pane remain distinct at both widths")
+ end
+ local scroll=view.arenaDialog.list
+ scroll.CanvasPosition=Vector2.new(0,120)
+ setting("TextButton","▾ Projectile targeting",true).Activated:Fire()
+ check(scroll.CanvasPosition.Y==120,"collapsing a section preserves the current scroll position")
+ setting("TextButton","▸ Projectile targeting",true).Activated:Fire()
+ for _,control in view.arenaDialog.ruleToolbar:GetChildren() do
+  if control.Name=="GameRuleModified" then control.Activated:Fire() end
+ end
+ check(ruleControl("projectileTanksTeamB")~=nil and setting("TextBox","Drivetrain cap (%)")==nil,
+  "only-overridden filters inherited rows without hiding saved team overrides")
+ for _,control in view.arenaDialog.ruleToolbar:GetChildren() do
+  if control.Text=="Collapse all" then control.Activated:Fire() end
+ end
+ check(ruleControl("projectileTanksTeamB")==nil,"collapse all closes filtered sections")
+ view.arenaDialog.ruleReset.Activated:Fire()
+ draft=controller.gameContexts:current().definition.rules
+ check(draft.projectileTanksTeamB==nil and draft.equipment=="CannonOnly",
+  "category reset clears the current category while preserving a separate category's override")
+ for _,control in view.arenaDialog.ruleToolbar:GetChildren() do
+  if control.Text=="Undo" then control.Activated:Fire() end
+ end
+ check(controller.gameContexts:current().definition.rules.projectileTanksTeamB=="None","modal undo restores the category reset")
+ view.arenaDialog:hide()
+ drain()
+
+ end
+ verifyGameSettings()
 
  library.request=previous
  task.delay=originalDelay

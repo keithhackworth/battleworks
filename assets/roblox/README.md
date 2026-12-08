@@ -26,7 +26,7 @@ runtime resolver maps logical paths to physical bundle paths before cloning.
 No geometry is flattened, converted or copied into generated per-asset files.
 
 Do not add a placeholder model: the real one-time Studio export is required.
-See [the persistence workflow](../../docs/ASSET_PERSISTENCE.md) for safe export,
+See [the persistence workflow](../../docs/persistence/ASSET_PERSISTENCE.md) for safe export,
 verification and rebuilding. Keep existing Studio imports/backups until verified.
 
 Nested asset folders are supported and must match Studio's hierarchy. For example
@@ -38,4 +38,4 @@ Renaming a bundle file leaves its logical asset paths/IDs unchanged after rebuil
 the index. Existing individual filenames and registered IDs remain compatible.
 The `Builtin/`
 namespace is reserved for generated editor templates. See
-[canonical asset paths](../../docs/ASSET_PATHS.md).
+[canonical asset paths](../../docs/assets/PATHS.md).

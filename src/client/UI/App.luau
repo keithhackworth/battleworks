@@ -38,8 +38,13 @@ function App.new(parent, options)
 	local visibleLayout
 	local router
 	local editorView, arenaLobby = false, false
+	local editorMenuExpanded = false
 	local function updateVisibility()
-		gui.Enabled = not ((editorView or arenaLobby) and parent:GetAttribute("BattleWorksGameplayActive")==true)
+		local playing = parent:GetAttribute("BattleWorksGameplayActive") == true
+		gui.Enabled = not ((editorView or arenaLobby) and playing)
+		if editorView and options.onEditorMenu then
+			options.onEditorMenu(editorMenuExpanded and not playing)
+		end
 	end
 	local gameplayChanged = parent:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(updateVisibility)
 
@@ -52,7 +57,10 @@ function App.new(parent, options)
 			items = routes.items,
 			onClose = options.onClose,
 			onGameplayView = options.onGameplayView,
-			onEditorMenu = options.onEditorMenu,
+			onEditorMenu = function(expanded)
+				editorMenuExpanded = expanded
+				updateVisibility()
+			end,
 			onSelect = function(item)
 				local function navigate()
 					local ok, err = router:navigate(item.route)
@@ -81,9 +89,9 @@ function App.new(parent, options)
 		visibleLayout = layout
 		editorView = page.editor == true
 		arenaLobby = page.arenaLobby == true
-		updateVisibility()
 		root.BackgroundTransparency = if page.playground and not editorView then 1 else 0
 		if layout.setPlayground then layout:setPlayground(page.playground == true, editorView) end
+		updateVisibility()
 		layout.root.Visible = true
 	end
 

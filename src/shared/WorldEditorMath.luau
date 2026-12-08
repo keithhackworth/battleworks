@@ -50,6 +50,23 @@ function Math.ray(frame,size,pixel,fov)
  local v=Vector3.new((pixel.X/size.X*2-1)*size.X/size.Y*t,(1-pixel.Y/size.Y*2)*t,-1)
  return frame.Position,frame:VectorToWorldSpace(v).Unit
 end
+function Math.blockHit(frame,size,origin,direction)
+ local o=frame:PointToObjectSpace(origin)
+ local d=frame:VectorToObjectSpace(direction)
+ local near,far=0,5000
+ for _,axis in {"X","Y","Z"} do
+  local half=size[axis]/2
+  if math.abs(d[axis])<1e-8 then
+   if math.abs(o[axis])>half then return nil end
+  else
+   local a,b=(-half-o[axis])/d[axis],(half-o[axis])/d[axis]
+   near=math.max(near,math.min(a,b))
+   far=math.min(far,math.max(a,b))
+   if near>far then return nil end
+  end
+ end
+ return near
+end
 function Math.ground(origin,direction,height)
  if not origin or math.abs(direction.Y)<.00001 then return nil end
  local distance=((height or 0)-origin.Y)/direction.Y

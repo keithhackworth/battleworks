@@ -8,6 +8,7 @@ local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Authoring=require(Shared.WorldAuthoring)
 local WorldGame=require(Shared.WorldGameConfig)
 local Match=require(script.Parent.ArenaMatch)
+local Host=require(script.Parent.ArenaEditorHost)
 local Examples=require(script.Parent.ArenaExamples)
 local Setup={}
 
@@ -122,7 +123,7 @@ function Setup.options(service,options,actor,developer,input)
    result.formats[format]={eligible=check.eligible,issues=check.issues,teams=shape.teams,minPlayers=shape.minPlayers,maxPlayers=shape.maxPlayers,defaults=check.rules}
   end
   for id,rule in descriptor.rules do
-   if rule.privateOverride and mode.privateOverrides and table.find(mode.privateOverrides,id) then result.rules[id]=rule end
+   if not input.authoring and rule.privateOverride and mode.privateOverrides and table.find(mode.privateOverrides,id) then result.rules[id]=rule end
   end
   table.insert(choices,result)
  end
@@ -142,6 +143,7 @@ function Setup.editor(service,options,actor,developer,input)
  local compatibility=service:evaluate(mode,world.document.id,world,input.format,{editorTest=true,authored=input.authoring~=nil,privateRules=input.rules})
  verifyDeployment(options,world,mode,format,compatibility)
  assert(compatibility.eligible,table.concat(compatibility.issues,"; "))
+ local teams,maxPlayers=format.teams,format.maxPlayers
  local requested=input.participants
  local testRoster=input.testRoster
  if testRoster then
@@ -158,11 +160,20 @@ function Setup.editor(service,options,actor,developer,input)
     table.insert(requested,slot)
    end
   end
-  if format.maxPlayers then fill(nil,format.maxPlayers) else
-   local teams={}
-   for team in format.teams do table.insert(teams,team) end
-   table.sort(teams)
-   for _,team in teams do fill(team,format.teams[team]) end
+  local counts=Host.spawnCounts(world.document,mode.id,compatibility.rules.raceEnabled)
+  if maxPlayers then
+   maxPlayers=math.max(maxPlayers,counts[false] or 0)
+   assert(maxPlayers==1 or not compatibility.rules.raceResetWorld,"This race restores the world between attempts. Use one start or turn off world restoration to test every start.")
+   fill(nil,maxPlayers)
+  else
+   teams=table.clone(teams)
+   local order={}
+   for team,capacity in teams do
+    teams[team]=math.max(capacity,counts[team] or 0)
+    table.insert(order,team)
+   end
+   table.sort(order)
+   for _,team in order do fill(team,teams[team]) end
   end
  end
  Data.array(requested,1024)
@@ -192,7 +203,7 @@ function Setup.editor(service,options,actor,developer,input)
   assert(valid==true,reason or "Invalid mode participants")
  end
  if options.validateTanks then
-  local accepted,reason=options.validateTanks(world,mode,format.teams,participants,format.maxPlayers,compatibility.rules)
+  local accepted,reason=options.validateTanks(world,mode,teams,participants,maxPlayers,compatibility.rules)
   assert(accepted,reason or "The selected tanks cannot deploy")
  end
  local id=options.newId()
@@ -201,7 +212,7 @@ function Setup.editor(service,options,actor,developer,input)
   world={version=id,document=world.document,metadata=world.metadata},mode=mode,
   modeVersion=entry.version or entry.draftRevision,rules=compatibility.rules,objectives=compatibility.objectives,
   testPossession=testRoster~=nil,testBunny=testRoster~=nil and testRoster.behavior=="Bunny",
-  teams=format.teams,teamNames=entry.teamNames,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=participants,rewardEligible=false,
+  teams=teams,teamNames=entry.teamNames,minPlayers=format.minPlayers,maxPlayers=maxPlayers,participants=participants,rewardEligible=false,
  }),runtime
 end
 return Setup

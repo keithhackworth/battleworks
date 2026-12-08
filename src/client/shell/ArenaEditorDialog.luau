@@ -1,5 +1,4 @@
 local UIS=game:GetService("UserInputService")
-local Objectives=require(game.ReplicatedStorage.Shared.ArenaObjectives)
 local Formats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 local Components=require(game.ReplicatedStorage.Shared.ComponentCatalog)
 local ModeFields=require(script.Parent.ArenaModeFields)
@@ -34,10 +33,12 @@ function Dialog.new(parent,request)
  local self=setmetatable({request=request,epoch=0,parent=parent},Dialog)
  self.frame=make("Frame",parent,{Name="ArenaEditorModal",Visible=false,Active=true,Size=UDim2.fromScale(1,1),
   BackgroundColor3=Skin.recess,BackgroundTransparency=.25,ZIndex=24})
- local outside=make("TextButton",self.frame,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
- outside.Activated:Connect(function() if not self.testing then self:hide() end end)
+ local outside=make("TextButton",self.frame,{Name="CancelOutside",Text="",ZIndex=1,BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
+ outside.Activated:Connect(function() if not self.testing and not self.editingGameDetails and not self.editingGameRules then self:hide() end end)
  local panel=Skin.inset(self.frame,"ArenaEditorPanel")
  self.panel=panel
+ panel.Active=true
+ panel.ZIndex=outside.ZIndex+1
  panel.AnchorPoint=Vector2.new(.5,.5);panel.Position=UDim2.fromScale(.5,.5);panel.Size=UDim2.fromScale(.94,.94)
  self.panelLimit=make("UISizeConstraint",panel,{MaxSize=Vector2.new(700,730)})
  local header,title=Skin.header(panel,"ARENA")
@@ -71,10 +72,14 @@ function Dialog:hide(force)
   return false
  end
  self:releaseWorkspace()
+ self:endRulesLayout()
  if self.possessionShortcut then self.possessionShortcut:Disconnect();self.possessionShortcut=nil end
- self:clearTargetFooter()
  self.epoch+=1
  self.frame.Visible=false
+ self.editingGlobal=nil
+ self.editingGameDetails=nil
+ self.editingGameRules=nil
+ self.close.Text="Close"
  self.busy=false
  if self.testing then
   local id=self.testing
@@ -82,10 +87,15 @@ function Dialog:hide(force)
   task.spawn(function() pcall(self.request,"ArenaTestReturn",{matchId=id}) end)
  end
  MatchView.destroyRaceMarker(self.raceMarker);self.raceMarker=nil
+ if self.testDetailsConnection then self.testDetailsConnection:Disconnect();self.testDetailsConnection=nil end
  if self.hud then
   self.frame.Parent=self.parent
   self.frame.Size=UDim2.fromScale(1,1);self.frame.Position=UDim2.fromScale(0,0)
-  self.hud:Destroy();self.hud=nil
+  self.hud:Destroy();self.hud=nil;self.scoreBar=nil
+  self.testDetails=nil
+  self.frame.BackgroundTransparency=.25
+  self.panelLimit.MaxSize=Vector2.new(700,730)
+  self.list.Visible=true;self.status.Visible=true;self.close.Visible=true
  end
  return true
 end
@@ -113,16 +123,73 @@ function Dialog:send(action,payload,onSuccess,onStale,onError)
  end)
 end
 
-function Dialog:clearTargetFooter()
- if not self.targetFooter then return end
- Skin.release(self.targetSkin)
- self.targetFooter:Destroy()
- self.targetSkin=nil;self.targetFooter=nil
- self.close.Visible=true
+function Dialog:beginRulesLayout(detail)
+ if not detail then self.editingGameRules=true end
+ self.panelLimit.MaxSize=if detail then Vector2.new(784,760) else Vector2.new(1320,900)
+ self.title.TextSize=17
+ self.title.TextColor3=Skin.gold
+ self.header.Size=UDim2.new(1,-16,0,37)
+ self.close.BackgroundColor3=Skin.active
+ self.ruleSaveStatus=make("TextLabel",self.panel,{Text="",TextColor3=Skin.ink,Font=Skin.font,TextSize=13,
+  TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd,BackgroundTransparency=1,
+  Position=UDim2.new(0,10,1,-34),Size=UDim2.new(.5,-12,0,28)})
+ self.ruleCount=make("TextLabel",self.panel,{Text="",TextColor3=Skin.gold,Font=Skin.font,TextSize=13,
+  BackgroundTransparency=1,Position=UDim2.new(1,-344,1,-33),Size=UDim2.fromOffset(100,28)})
+ self.ruleFooter=make("Frame",self.panel,{Name="RuleFooter",BackgroundColor3=Skin.olive,BorderSizePixel=0,
+  Position=UDim2.new(0,8,1,-40),Size=UDim2.new(1,-16,0,1)})
+ if detail then
+  self.list.Position=UDim2.fromOffset(12,51)
+  self.list.Size=UDim2.new(1,-24,1,-127)
+  self.ruleDetailActions=make("Frame",self.panel,{Name="RuleDetailActions",BackgroundTransparency=1,
+   Position=UDim2.new(.36,0,1,-33),Size=UDim2.new(.64,-104,0,28)})
+  make("UIListLayout",self.ruleDetailActions,{FillDirection=Enum.FillDirection.Horizontal,
+   HorizontalAlignment=Enum.HorizontalAlignment.Right,SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)})
+  self.ruleSaveStatus.Size=UDim2.new(.35,-12,0,28)
+  return
+ end
+ self.ruleToolbar=make("Frame",self.panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(8,48),Size=UDim2.new(1,-16,0,60)})
+ self.ruleNav=make("ScrollingFrame",self.panel,{BackgroundColor3=Color3.fromRGB(20,24,16),BorderSizePixel=0,
+  AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=3,
+  ScrollingDirection=Enum.ScrollingDirection.Y})
+ make("UIListLayout",self.ruleNav,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+ local function fit()
+  local navWidth=math.clamp(math.floor(self.panel.AbsoluteSize.X*.18),94,184)
+  self.ruleCount.Visible=self.panel.AbsoluteSize.X>=530
+  local reserve=if self.ruleCount.Visible then 352 else 244
+  self.ruleSaveStatus.Size=UDim2.new(1,-reserve,0,28)
+  self.ruleNav.Position=UDim2.fromOffset(8,116)
+  self.ruleNav.Size=UDim2.new(0,navWidth,1,-192)
+  self.list.Position=UDim2.fromOffset(navWidth+18,116)
+  self.list.Size=UDim2.new(1,-navWidth-26,1,-192)
+ end
+ self.ruleResize=self.panel:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+ fit()
+ return self.ruleNav
+end
+
+function Dialog:endRulesLayout()
+ if not self.ruleFooter then return end
+ if self.ruleOnExit then self.ruleOnExit();self.ruleOnExit=nil end
+ if self.ruleResize then self.ruleResize:Disconnect();self.ruleResize=nil end
+ if self.ruleDetailActions then self.ruleDetailActions:Destroy();self.ruleDetailActions=nil end
+ self.ruleFooter:Destroy();self.ruleFooter=nil
+ self.ruleCount:Destroy();self.ruleCount=nil
+ if self.ruleReset then self.ruleReset:Destroy();self.ruleReset=nil end
+ self.title.TextSize=10
+ self.title.TextColor3=Skin.ink
+ self.header.Size=UDim2.new(1,-16,0,27)
+ self.close.BackgroundColor3=Skin.recess
+ if self.ruleToolbar then self.ruleToolbar:Destroy();self.ruleToolbar=nil end
+ self.ruleSaveStatus:Destroy();self.ruleSaveStatus=nil;self.ruleReadiness=nil
+ if self.ruleNav then self.ruleNav:Destroy();self.ruleNav=nil end
+ if self.ruleHelp then self.ruleHelp:Destroy();self.ruleHelp=nil;self.ruleHelpPinned=nil end
+ self.panelLimit.MaxSize=Vector2.new(700,730)
+ self.list.Position=UDim2.fromOffset(8,37)
+ self.list.Size=UDim2.new(1,-16,1,-113)
 end
 
 function Dialog:clear(keepScroll)
- self:clearTargetFooter()
+ self:endRulesLayout()
  for _,child in self.list:GetChildren() do if child:IsA("GuiObject") then child:Destroy() end end
  if not keepScroll then self.list.CanvasPosition=Vector2.zero end
  self.order=0
@@ -145,8 +212,8 @@ function Dialog:action(text,callback)
  return control
 end
 
-function Dialog:input(label,value,changed)
- self:label(label)
+function Dialog:input(label,value,changed,showLabel)
+ if showLabel~=false then self:label(label) end
  local field=self:add(make("TextBox",self.list,{Text=tostring(value or ""),PlaceholderText=label,ClearTextOnFocus=false,
   TextColor3=Skin.ink,BackgroundColor3=Skin.recess,BorderSizePixel=0,Font=Skin.font,TextSize=14,Size=UDim2.new(1,-8,0,32)}))
  field:GetPropertyChangedSignal("Text"):Connect(function() changed(field.Text) end)
@@ -179,254 +246,6 @@ function Dialog:rule(id,rule,value,values)
  end
 end
 
-local function toggleList(values,id,on)
- local index=table.find(values,id)
- if on and not index then table.insert(values,id) elseif not on and index then table.remove(values,index) end
-end
-local function optional(value) return value~="" and value or nil end
-local function shown(value,default) if value==nil then return default end return value end
-
-function Dialog:showWorld(info,keepScroll)
- self:clear(keepScroll)
- local metadata=info.metadata
- local draft={enabled=metadata.enabled,formats=Data.copy(metadata.formats),description=metadata.description,
-  thumbnail=metadata.thumbnail,modeRules=Data.copy(metadata.modeRules),objectiveBindings=Data.copy(metadata.objectiveBindings or {})}
- self:label("Private compatibility: "..(if info.privateReady then "Ready for private matches when available" else "Requirements not met"))
- self:label("Official catalog: "..(if info.changed then "Published with unpublished draft changes" elseif info.publication and info.publication.active then "Published"
-  elseif info.publicReady then "Ready for official publication" else "Requirements not met"))
- self:toggle("Arena eligibility",draft.enabled,function(value) draft.enabled=value end)
- self:label("SUPPORTED COMPETITION FORMATS")
- for _,format in info.formats do self:toggle(caption(format),table.find(draft.formats,format)~=nil,function(on) toggleList(draft.formats,format,on) end) end
- self:input("Arena description",draft.description,function(value) draft.description=value end)
- self:input("Roblox thumbnail asset ID",draft.thumbnail,function(value) draft.thumbnail=optional(value) end)
- for _,entry in info.modes do
-  self:label(entry.name..(if entry.draft then " (unpublished draft)" else "").." / "..(if entry.assigned and entry.policy=="RequiredWorld" then "Required world"
-   elseif entry.assigned then "Explicitly assigned" else caption(entry.policy)))
-  for _,id in keys(entry.formats) do
-   local format=entry.formats[id]
-   self:label(caption(id).." / "..format.status..(if format.compatible and not format.playable then " • Authoring only" else ""))
-   for _,issue in format.issues do
-    local marker=issue:match("^([%w_-]+) / position") or issue:match("^([%w_-]+): use a team") or issue:match("%(([%w_-]+)%)$")
-    if marker and self.onLocate then
-     self:label(issue)
-     self:action("Locate "..marker,function()
-      if self.onLocate(marker) then self:hide() else self.status.Text="Marker is unavailable in this draft." end
-     end)
-    else self:label(issue) end
-   end
-  end
-  if entry.objectives and #entry.objectives>0 then
-   self:label("OBJECTIVE BINDINGS")
-   local bindings=draft.objectiveBindings[entry.id] or {}
-   local function repaint()
-    draft.objectiveBindings[entry.id]=bindings
-    local nextInfo=table.clone(info)
-    nextInfo.metadata=draft
-    self:showWorld(nextInfo,true)
-   end
-   for _,objective in entry.objectives do
-    local chosen=bindings[objective.id] or {}
-    local names={}
-    for _,id in chosen do
-     local target=entry.targets[id]
-     local name=target and (if objective.cardinality=="Route" then target.checkpointGroup or target.name else target.name)
-     table.insert(names,name or "Missing target ("..id..")")
-    end
-    self:label(objective.name.." / "..Objectives.capabilities[objective.capability].." / "..Objectives.targetLabel(objective))
-    self:label(#names>0 and table.concat(names,if objective.cardinality=="Ordered" or objective.cardinality=="Route" then " → " else ", ") or "Unbound")
-    self:action("Choose targets for "..objective.name,function() self:objectiveTargets(entry,objective,chosen,function(targets)
-     bindings[objective.id]=targets
-     repaint()
-    end,repaint) end)
-    if self.onLocate and #chosen==1 and entry.targets[chosen[1]] then
-     self:action("Locate "..names[1],function() if self.onLocate(chosen[1]) then self:hide() end end)
-    end
-   end
-  end
-  for _,id in keys(entry.rules) do
-   local values=draft.modeRules[entry.id] or {}
-   local rule=entry.rules[id]
-   local function override()
-    draft.modeRules[entry.id]=values
-    values[id]=shown(values[id],entry.defaults[id])
-    self:showWorld({id=info.id,source=info.source,revision=info.revision,metadata=draft,modes=info.modes,formats=info.formats,
-     privateReady=info.privateReady,publicReady=info.publicReady,publication=info.publication,changed=info.changed},true)
-   end
-   if values[id]==nil then self:action("Override "..caption(id),override) else
-    self:rule(id,rule,values[id],values)
-    self:action("Reset "..caption(id).." to mode default",function()
-     values[id]=nil
-     if next(values)==nil then draft.modeRules[entry.id]=nil end
-     self:showWorld({id=info.id,source=info.source,revision=info.revision,metadata=draft,modes=info.modes,formats=info.formats,
-      privateReady=info.privateReady,publicReady=info.publicReady,publication=info.publication,changed=info.changed},true)
-    end)
-   end
-  end
- end
- self:action("Save Arena configuration",function()
-  self:send("ArenaSaveWorld",{id=info.source.id,revision=info.revision,sourceRevision=info.source.revision,sourceIdentity=info.source.identity,metadata=draft},function(response)
-   self:showWorld(response.world)
-   self.status.Text="Arena configuration saved."
-  end)
- end)
-end
-
-function Dialog:objectiveTargets(entry,objective,original,confirm,back)
- local targets=Data.copy(original)
- local kind=Objectives.targetKind(objective)
- local function targetName(target)
-  return if kind=="Route" and target.checkpointGroup then target.checkpointGroup else target.name
- end
- local query=""
- local ordering=false
- local function render()
-  self:clear(true)
-  self:label(objective.name.." / "..Objectives.targetLabel(objective))
-  if kind=="Route" then
-   local route={}
-   for _,id in targets do table.insert(route,entry.targets[id] and targetName(entry.targets[id]) or "Missing checkpoint") end
-   self:label(if #route==0 then "Select named checkpoints in the order players must reach them." else table.concat(route," → "))
-   if #route>0 then self:action("Clear checkpoint order",function() table.clear(targets);render() end) end
-   if #route>1 then
-    self:action(if ordering then "Hide reordering" else "Reorder route",function() ordering=not ordering;render() end)
-    if ordering then
-     for index=2,#route do
-      self:action("Move "..route[index].." before "..route[index-1],function()
-       targets[index],targets[index-1]=targets[index-1],targets[index]
-       render()
-      end)
-     end
-    end
-   end
-  end
-  if objective.capability=="Destructible" then self:label("Search the saved world. Enable Destructible in Physics for bridge pieces.") end
-  local search=self:input("Search target names",query,function(value) query=value end)
-  local style={on=function(_,signal,callback) return signal:Connect(callback) end}
-  self.targetSkin=style
-  Skin.field(style,search)
-  local rows={}
-  local empty
-  local function filter()
-   local shown=false
-   for control,name in rows do
-    control.Visible=name:lower():find(query:lower(),1,true)~=nil
-    shown=shown or control.Visible
-   end
-   if empty then empty.Visible=not shown end
-  end
-  if search then search:GetPropertyChangedSignal("Text"):Connect(function() query=search.Text;filter() end) end
-  local names={}
-  local function countName(target)
-   local name=target.name:lower()
-   names[name]=(names[name] or 0)+1
-  end
-  for _,target in entry.targets do if target.capability==objective.capability then countName(target) end end
-  if objective.capability=="Destructible" then
-   for _,target in entry.unavailableTargets or {} do countName(target) end
-  end
-  local function distinguish(target,caption)
-   return if names[target.name:lower()]>1 then caption.." ["..target.id.."]" else caption
-  end
-  local ids=keys(entry.targets)
-  table.sort(ids,function(a,b)
-   local left,right=entry.targets[a],entry.targets[b]
-   if kind=="Ordered" and left.sequence~=right.sequence then return (left.sequence or 0)<(right.sequence or 0) end
-   if left.name==right.name then return a<b end
-   return left.name<right.name
-  end)
-  local represented={}
-  if kind=="Route" then
-   for _,id in targets do
-    local target=entry.targets[id]
-    if target and target.checkpointGroup then represented[target.checkpointGroup]=id end
-   end
-  end
-  for _,id in ids do
-   local target=entry.targets[id]
-   if target.capability~=objective.capability then continue end
-   local group=if kind=="Route" then target.checkpointGroup else nil
-   if group then
-    if represented[group] and represented[group]~=id then continue end
-    represented[group]=id
-   end
-   local title=if target.sequence and kind~="Route" then tostring(target.sequence)..". "..target.name else targetName(target)
-   local control=self:action((if table.find(targets,id) then "Selected  •  " else "")..distinguish(target,title),function()
-    local index=table.find(targets,id)
-    if index then table.remove(targets,index)
-    elseif kind=="One" then targets={id}
-    else
-     table.insert(targets,id)
-     if kind=="Ordered" then
-      local positions={}
-      for order,targetId in ids do positions[targetId]=order end
-      table.sort(targets,function(a,b) return (positions[a] or math.huge)<(positions[b] or math.huge) end)
-     end
-    end
-    render()
-   end)
-   Skin.button(style,control,{size=13})
-   Skin.select(control,table.find(targets,id)~=nil)
-   rows[control]=title.." "..target.name.." "..id
-  end
-  if objective.capability=="Destructible" then
-   for _,target in entry.unavailableTargets or {} do
-    local row=self:label(distinguish(target,target.name).." · "..target.issue)
-    rows[row]=target.name.." "..target.id
-   end
-  end
-  empty=self:label("No matches in this saved world. Save any naming or Physics edits and reopen Arena Configuration.")
-  filter()
-  if kind=="Group" then
-   local groups={}
-   for _,id in ids do
-    local target=entry.targets[id]
-    if target.capability==objective.capability and target.group then
-     groups[target.group]=groups[target.group] or {}
-     table.insert(groups[target.group],id)
-    end
-   end
-   for _,group in keys(groups) do
-    local members=groups[group]
-    local action=self:action("Select group • "..group.." ("..#members..")",function() targets=Data.copy(members);render() end)
-    Skin.button(style,action,{size=13})
-    rows[action]=group
-   end
-  end
-  if kind=="One" then
-   self:action("Match by Name",function()
-    local matches={}
-    for id,target in entry.targets do
-     if target.capability==objective.capability and target.name:lower()==objective.name:lower() then table.insert(matches,id) end
-    end
-    if #matches~=1 then self.status.Text="No unique compatible target has that name.";return end
-    targets=matches;render()
-   end)
-  end
-  self.close.Visible=false
-  local footer=make("Frame",self.panel,{Name="ObjectiveTargetActions",BackgroundTransparency=1,
-   Position=UDim2.new(0,8,1,-33),Size=UDim2.new(1,-16,0,28)})
-  self.targetFooter=footer
-  local cancel=button(footer,"Cancel")
-  cancel.Size=UDim2.fromOffset(90,28)
-  Skin.button(style,cancel,{size=13})
-  cancel.Activated:Connect(back)
-  local apply=button(footer,"Use Selected Targets")
-  apply.Size=UDim2.fromOffset(164,28);apply.Position=UDim2.new(1,-164,0,0)
-  Skin.button(style,apply,{size=13,gold=true})
-  apply.Activated:Connect(function() confirm(targets) end)
-  filter()
- end
- render()
-end
-
-function Dialog:openWorld(id,dirty)
- if not self:hide() then return end
- self:clear();self.status.Text=""
- self.frame.Visible=true;self.title.Text="WORLD SETTINGS  /  ARENA CONFIGURATION"
- if dirty then self:label("Save current world edits before changing Arena configuration.") return end
- self:send("ArenaWorld",{id=id},function(response) self:showWorld(response.world) end)
-end
-
 function Dialog:showGames(data)
  self:clear()
  self:label("GAME MODE MANAGER")
@@ -453,6 +272,7 @@ end
 
 function Dialog:editMode(data,mode,revision)
  self:releaseWorkspace()
+ self:endRulesLayout()
  self:clear()
  local implementation
  for _,entry in data.implementations do
@@ -528,7 +348,10 @@ function Dialog:testConfiguration(document,mode,formatId,participants,authored,d
  if developer then
   for _,participant in participants do if participant.kind=="Player" then table.insert(tanks,participant) end end
   if #tanks>0 then
-   self:toggle("Fill roster and enable possession",false,function(value)
+   roster=true
+   local stock=if format.defaults and format.defaults.equipment=="GatlingOnly" then "stock:Rattler" else "stock:Boomer"
+   for index,tank in tanks do if tank.tankId==stock then selectedTank=index;break end end
+   self:toggle("Fill every spawn and enable possession",true,function(value)
     roster=value
     for _,control in rosterControls do control.Visible=value end
     for _,control in slotControls do control.Visible=not value end
@@ -541,7 +364,6 @@ function Dialog:testConfiguration(document,mode,formatId,participants,authored,d
     behavior=if behavior=="Idle" then "Bunny" else "Idle"
     button.Text=if behavior=="Idle" then "Unpossessed / Idle" else "Unpossessed / Assigned Bunny program"
    end))
-   for _,control in rosterControls do control.Visible=false end
   end
  end
  local slotNumber=0
@@ -562,6 +384,7 @@ function Dialog:testConfiguration(document,mode,formatId,participants,authored,d
    end))
   end
  end
+ for _,control in slotControls do control.Visible=not roster end
  local rules={}
  for _,id in keys(format.defaults or {}) do
   if mode.rules[id] then self:rule(id,mode.rules[id],format.defaults[id],rules)
@@ -589,15 +412,37 @@ function Dialog:showMatch(match,developer)
   self.hud=make("ScreenGui",player:WaitForChild("PlayerGui"),{Name="ArenaTestHUD",DisplayOrder=111,ResetOnSpawn=false,
    ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets})
   self.frame.Parent=self.hud
+  self.scoreBar=MatchView.createScoreBar(self.hud)
+  self.scoreBar.Position=UDim2.new(.5,0,0,46)
+  self.testDetails=button(self.panel,"Details")
  end
+ local expanded=false
  local function resize()
   if not self.hud then return end
   local results=match.state=="Results"
-  self.frame.Size=if results then UDim2.fromScale(1,1) else UDim2.new(.48,0,.52,0)
-  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.fromScale(.52,0)
+  self.frame.Size=if results then UDim2.fromScale(1,1) else UDim2.new(.45,0,if expanded then .48 else 0,if expanded then 0 else 40)
+  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.new(.55,0,0,78)
+  self.frame.BackgroundTransparency=if results then .25 else 1
+  self.panelLimit.MaxSize=if results then Vector2.new(700,730) else Vector2.new(340,350)
+  self.testDetails.Visible=not results
+  self.testDetails.Position=UDim2.new(1,-99,0,5)
+  self.testDetails.Size=UDim2.fromOffset(91,27)
+  self.testDetails.Text=if expanded then "Collapse" else "Details"
+  self.testDetails.ZIndex=self.header.ZIndex+1
+  self.list.Visible=results or expanded
+  self.status.Visible=results or expanded
+  self.close.Visible=results or expanded
+  MatchView.updateScoreBar(self.scoreBar,match)
  end
  resize()
  self:clear()
+ if self.testDetailsConnection then self.testDetailsConnection:Disconnect();self.testDetailsConnection=nil end
+ if self.testDetails then
+  self.testDetailsConnection=self.testDetails.Activated:Connect(function()
+   expanded=not expanded
+   resize()
+  end)
+ end
  self.title.Text="ARENA TEST"
  self.raceMarker=MatchView.updateRaceMarker(self.raceMarker,match,self.hud and self.hud.Parent)
  local indicator,previous,nextTank,loadout,showLoadout

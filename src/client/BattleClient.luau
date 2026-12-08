@@ -95,6 +95,16 @@ ide.gui.Enabled=false
 ide.garageOnly=royale
 local touch=controller.providers.Touch
 ide:fitAboveTouchDrive(touch.root,touch.sticks.Drive.frame)
+if not royale then
+ local ui=game:GetService("UserInputService")
+ ui.InputBegan:Connect(function(event,processed)
+  if processed or event.KeyCode~=Enum.KeyCode.N or not active or not battleState.sandbox
+   or controller.textEntryActive or controller.menuOpen or ui:GetFocusedTextBox() or self:isBunnyEditorOpen() then return end
+  controller:release()
+  local previous=ui:IsKeyDown(Enum.KeyCode.LeftShift) or ui:IsKeyDown(Enum.KeyCode.RightShift)
+  selectTank:FireServer(if previous then "SandboxPrevious" else "SandboxNext")
+ end)
+end
 bwRuntimeState.OnClientEvent:Connect(function(id,reading) if active and (not royale or (driving and id==selectedId and reading.controlEpoch==controlEpoch)) then ide:receiveRuntime(id,reading) end end)
 local resetButton=Instance.new("TextButton")
 resetButton.Name="ResetBattle"; resetButton.Text="Reset Battle"

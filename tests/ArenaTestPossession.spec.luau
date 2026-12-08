@@ -124,6 +124,7 @@ print("Developer roster, team-independent possession, preserved control state, d
 sessions:request(nil,41,true,"ArenaTestReturn",{matchId=started.id})
 local world=Data.copy(input.document)
 world.schemaVersion=2;world.spawns={}
+table.remove(world.gameplay.markers);table.remove(world.gameplay.markers)
 local pads={}
 for index=1,3 do
  local id="pad_"..index
@@ -167,3 +168,23 @@ individual.format="individual_1_3"
 local solo=Setup.editor(service,sessions.options,41,true,individual)
 assert(next(solo.teams)==nil and #solo.participants==3 and solo.participants[1].userId==41)
 print("Asymmetric cooperative occupancy, team visibility, and individual test rosters passed")
+
+
+local expanded=Data.copy(input)
+local group=Markers.new("TeamSpawnGroup","extra_starts",64,0)
+group.team="bravo";group.capacity=2
+table.insert(expanded.document.gameplay.markers,group)
+local full=Setup.editor(service,sessions.options,41,true,expanded)
+assert(full.teams.alpha==3 and full.teams.bravo==5 and #full.participants==8)
+assert(full.participants[8].team=="bravo" and full.participants[8].id=="test_8")
+for index=1,4 do
+ local start=Markers.new("RaceStart","race_start_"..index,index*12,24)
+ table.insert(individual.authoring.global.gameplay.markers,start)
+end
+local fullRace=Setup.editor(service,sessions.options,41,true,individual)
+assert(fullRace.maxPlayers==4 and #fullRace.participants==4,"all individual race starts are filled")
+sessions:request(nil,41,true,"ArenaTestReturn",{matchId=coop.id})
+local filled=sessions:start(service,41,true,expanded)
+assert(filled.possession.total==8 and host.active.tanks.test_7 and host.active.tanks.test_8)
+assert(host.active.tanks.test_7.state.position.X~=host.active.tanks.test_8.state.position.X)
+print("Developer tests fill extra spawn group positions and individual starts")

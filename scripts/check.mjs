@@ -335,6 +335,11 @@ try {
         }
         setup=setup.replace(' require("ServerEntrypoint")',(await readFile('tests/BuilderIntegrationSetup.luau','utf8'))+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?'\n'+await readFile('tests/PlayerWorldIntegrationSetup.luau','utf8'):'')+(suite==='TeamWorldServerIntegration'?'\n'+await readFile('tests/TeamWorldSetup.luau','utf8'):'')+'\n require("ServerEntrypoint")');
         tests+='\ndo\nlocal builderCatalog='+lua(catalog)+'\nlocal builderItems='+lua(items)+'\nlocal builderSettings='+lua(manifest.builderSettings)+'\nlocal builderPublished='+String(published)+'\n'+setup;
+        if(suite==='PlayerWorldServerIntegration'){
+          const chunks=JSON.parse(await readFile('assets/editor-catalog.model.json','utf8')).Children;
+          const catalog=JSON.parse(chunks.map(chunk=>chunk.Properties.Value).join(''));
+          tests+='\nlocal sandboxProfiles='+lua(catalog.filter(item=>['Forest/rocks-low','Forest/rope_bridge'].includes(item.model)))+'\n';
+        }
         tests+=await readFile('tests/'+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?suite:'BuilderServerIntegration')+'.spec.luau','utf8')+'\nend\n';
       } else if (suite === 'SwappedWeapons' || suite === 'RestoredLoadouts' || suite === 'IceWind' || suite === 'Multiplayer' || suite === 'ShellServerIntegration') {
         // Reuse the real server/transform setup, replacing only scenario assertions.

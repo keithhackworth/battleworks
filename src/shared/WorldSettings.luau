@@ -4,6 +4,7 @@ local Geometry=require(script.Parent.WorldObjectGeometry)
 local Tunnel=require(script.Parent.WorldTunnel)
 local Heightfield=require(script.Parent.WorldHeightfield)
 local Traversal=require(script.Parent.TerrainTraversal)
+local Markers=require(script.Parent.GameplayMarkers)
 local defaultChassis=require(script.Parent.ComponentCatalog)["chassis.standard"].Properties
 function Settings.deepWater(v,p,chassis)
  if not v.terrain or not v.terrain.water then return false end
@@ -111,14 +112,72 @@ function Settings.spawn(v,kind,index,bodies)
  end
  error("No safe spawn available for "..kind)
 end
+-- Sandbox accepts both numbered starts and the gameplay markers authors can
+-- place in the same editor. These anchors only exist in runtime settings.
+function Settings.sandboxStarts(document)
+ local starts=table.clone(document.spawns)
+ for _,marker in Markers.list(document) do
+  if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" and marker.kind~="IndividualSpawn" and marker.kind~="RaceStart" then continue end
+  local capacity=marker.capacity or 1
+  local heading=math.rad(marker.heading)
+  local properties=marker.properties or {}
+  for index=1,capacity do
+   local offset=(index-(capacity+1)/2)*(properties.spacing or 0)
+   table.insert(starts,{position={marker.position[1]+math.cos(heading)*offset,0,marker.position[3]+math.sin(heading)*offset},
+    heading=marker.heading,elevation=properties.elevation})
+  end
+ end
+ return starts
+end
+
+function Settings.spawnBlocked(position,body,radius,elevated)
+ radius=radius or 6
+ if not Settings.blocked(position,body,radius) then return false end
+ local surface=body.surface
+ if elevated and surface and surface.vertices and not surface.wall then
+  local centerHeight=Geometry.planeHeight(surface,position.X,position.Z)
+  if centerHeight then
+   -- The prism's highest vertex can be well outside the tank footprint.
+   local slope=Vector2.new(surface.up.X,surface.up.Z).Magnitude/surface.up.Y
+   local highestNearby=math.min(surface.position.Y+surface.extents.Y,centerHeight+slope*radius)
+   if highestNearby<=position.Y+.5 then return false end
+  end
+ end
+ if not body.polygon then return true end
+ local x,z=position.X-body.state.position.X,position.Z-body.state.position.Z
+ local inside=true
+ local previous=body.polygon[#body.polygon]
+ for _,point in body.polygon do
+  local dx,dz=point.x-previous.x,point.z-previous.z
+  local px,pz=x-previous.x,z-previous.z
+  local length=dx*dx+dz*dz
+  if length>0 then
+   local t=math.clamp((px*dx+pz*dz)/length,0,1)
+   if (px-dx*t)^2+(pz-dz*t)^2<radius^2 then return true end
+   if dx*pz-dz*px<0 then inside=false end
+  end
+  previous=point
+ end
+ return inside
+end
+
 -- Tank-only test anchors. Never add them to saved settings or the published
 -- marker list. Use actual collider bodies so high bridge decks stay passable.
-function Settings.sandboxSpawn(v,kind,index,bodies)
+function Settings.sandboxSpawn(v,kind,index,bodies,anchor)
  local radius=7
  local function candidate(x,z,elevation,heading)
   if math.abs(x)>v.width/2-radius or math.abs(z)>v.depth/2-radius then return end
   local y=elevation or Heightfield.sample(v.terrain,v.width,v.depth,x,z)
-  if elevation and not Settings.elevatedSupport(bodies,x,elevation,z) then return end
+  if elevation then
+   if not Settings.elevatedSupport(bodies,x,elevation,z) then return end
+   -- The saved marker may round a fitted surface slightly down. Seat the
+   -- tank on the authoritative center height before testing hull clearance.
+   for _,body in bodies do
+    local top=body.surface and Geometry.support(body.surface,x,z,elevation+.05)
+    if top then y=math.max(y,top) end
+   end
+   y+=.001
+  end
   for _,offset in {{0,0},{-radius,0},{radius,0},{0,-radius},{0,radius}} do
    local px,pz=x+offset[1],z+offset[2]
    local ground,dx,dz=Heightfield.sample(v.terrain,v.width,v.depth,px,pz,true)
@@ -132,18 +191,20 @@ function Settings.sandboxSpawn(v,kind,index,bodies)
    end
   end
   local position=Vector3.new(x,y,z)
-  for _,body in bodies do if not body.plane and Settings.blocked(position,body,radius) then return end end
+  for _,body in bodies do if not body.plane and Settings.spawnBlocked(position,body,radius,elevation~=nil) then return end end
   return position,-math.rad(heading)
  end
+ if anchor then return candidate(anchor.position[1],anchor.position[3],anchor.elevation,anchor.heading) end
  local preferred
- for _,anchor in v.spawns do
+ local starts=v.sandboxStarts or v.spawns
+ for _,anchor in starts do
   if anchor.tank==kind or anchor.slot==(index-1)%5+1 then preferred=anchor;break end
  end
  if preferred then
   local p,yaw=candidate(preferred.position[1],preferred.position[3],preferred.elevation,preferred.heading)
   if p then return p,yaw end
  end
- for _,anchor in v.spawns do
+ for _,anchor in starts do
   if anchor==preferred then continue end
   local p,yaw=candidate(anchor.position[1],anchor.position[3],anchor.elevation,anchor.heading)
   if p then return p,yaw end

@@ -7,11 +7,6 @@ local Rules=require(script.Parent.ArenaRules)
 local Config={}
 Config.runtime="team_deathmatch"
 Config.markerCapabilities={RaceCheckpoint="Checkpoint",RaceFinish="Finish",ScoringZone="ScoringZone",OccupancyZone="OccupancyZone",ObjectiveZone="Destination"}
-Config.commonRules={
- Match={"duration","scoreLimit","respawn","respawnDelay","overtime"},
- Combat={"weapons","weaponDamage","contactDamage","collisionDamage","friendlyFire","environmentKills","environmentPoints","enemyScore"},
- Racing={"raceLaps","raceAttempts","raceDuration","raceAttemptDuration","raceOutcome","raceFinishPolicy","raceGrace","raceStagger"},
-}
 
 function Config.teamName(game,team)
  local names=game.teamNames or {}
@@ -49,7 +44,7 @@ function Config.requirement(game,id,name,capability,cardinality)
  return item
 end
 
-function Config.enableRace(game,enabled)
+function Config.enableRace(game,enabled,defaults)
  local definition=Config.editDefinition(game)
  local rules=definition.rules
  rules.raceEnabled=enabled
@@ -57,10 +52,16 @@ function Config.enableRace(game,enabled)
   -- Dormant course bindings remain authored and are ignored in the compiled mode.
   return
  end
- rules.raceRoute=rules.raceRoute or "race_course"
- rules.raceFinish=rules.raceFinish or "race_finish"
- Config.requirement(game,rules.raceRoute,"Course checkpoints","Checkpoint","Route")
- Config.requirement(game,rules.raceFinish,"Finish line","Finish","One")
+ local inherited=defaults and defaults.rules or {}
+ for _,item in {
+  {"raceRoute","race_course","Course checkpoints","Checkpoint","Route"},
+  {"raceFinish","race_finish","Finish line","Finish","One"},
+ } do
+  local key,id,name,capability,cardinality=table.unpack(item)
+  if rules[key]==nil and (inherited[key]==nil or inherited[key]=="") then rules[key]=id end
+  local selected=rules[key] or inherited[key]
+  if selected and selected~="" then Config.requirement(game,selected,name,capability,cardinality) end
+ end
 end
 
 function Config.activeRequirements(mode)
@@ -88,8 +89,8 @@ function Config.prepare(game,defaults)
  local format=mode.formats[1]
  local individual=type(format)=="table" and type(format.teamSizes)=="table" and #format.teamSizes==0
  for _,goal in mode.goals or {} do
-  if goal.kind=="DestructionPoints" then
-   goal.scope=individual and "EachParticipant" or "EachTeam"
+  if goal.kind=="DestructionPoints" and individual and goal.scope=="EachTeam" then
+   goal.scope="EachParticipant"
   end
  end
  if not mode.rules.raceEnabled then
@@ -150,7 +151,7 @@ function Config.readiness(document,game,schema,defaults)
   for _,id in goal.objectives or {} do if not requirementIds[id] then table.insert(missing,goal.name..": choose a target requirement.") end end
   for _,id in goal.dependsOn or {} do if not goalIds[id] then table.insert(missing,goal.name..": choose a prerequisite.") end end
  end
- if rules.raceEnabled and (not rules.raceRoute or not rules.raceFinish) then table.insert(missing,"Choose race checkpoints and a finish line.") end
+ if rules.raceEnabled and ((rules.raceRoute or "")=="" or (rules.raceFinish or "")=="") then table.insert(missing,"Choose race checkpoints and a finish line.") end
  if not rules.raceEnabled then
   for _,goal in mode.goals or {} do if goal.kind=="FinishRace" then table.insert(missing,goal.name..": enable racing.") end end
  end

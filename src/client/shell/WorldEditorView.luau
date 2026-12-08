@@ -35,7 +35,7 @@ end
 function View.new(context)
  local self=setmetatable({connections={},paletteConnections={},thumbnails={},fields={},fieldLabels={},displayedFields={},callbacks={},buttons={}},View)
  local frame=make("Frame",context.parent,{Name="World Editor",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(30,36,24),BorderSizePixel=0,Visible=false});self.frame=frame
- local viewport=make("ViewportFrame",frame,{Name="EditorViewport",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(52,66,44),BorderSizePixel=0,Ambient=Color3.fromRGB(170,180,190),LightColor=Color3.fromRGB(255,239,210),LightDirection=Vector3.new(-1,-1,-1),Active=false});self.viewport=viewport
+ local viewport=make("ViewportFrame",frame,{Name="EditorViewport",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(52,66,44),BorderSizePixel=0,Ambient=Color3.fromRGB(170,180,190),LightColor=Color3.fromRGB(255,239,210),LightDirection=Vector3.new(-1,-1,-1),Active=true});self.viewport=viewport
  local scale=make("Frame",viewport,{Name="TankScale",AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-10,1,-10),Size=UDim2.fromOffset(112,108),BackgroundColor3=panel,BackgroundTransparency=.12,BorderSizePixel=0});self.tankScaleCard=scale
  make("UICorner",scale,{CornerRadius=UDim.new(0,6)})
  self.tankScaleViewport=make("ViewportFrame",scale,{Name="TankPreview",Size=UDim2.new(1,0,1,-40),BackgroundTransparency=1,Ambient=Color3.fromRGB(170,180,190),LightDirection=Vector3.new(-1,-1,-1)})
@@ -294,13 +294,23 @@ function View:showTerrainPreferences(brush)
  end
 end
 function View:on(event,callback) table.insert(self.connections,event:Connect(callback)) end
-function View:message(message, invalid)
- local caption=tostring(message):gsub("^.-:%d+:%s*","")
+function View:renderMessage()
+ local caption=self.statusPreview or self.statusMessage or self.status.Text
  if self.status.Text~=caption then
   self.status.Text=caption
   self.status.Parent.CanvasPosition=Vector2.zero
  end
- self.status.TextColor3=if invalid then Skin.error else Skin.ink
+ self.status.TextColor3=if not self.statusPreview and self.statusInvalid then Skin.error else Skin.ink
+end
+function View:message(message, invalid)
+ self.statusMessage=tostring(message):gsub("^.-:%d+:%s*","")
+ self.statusInvalid=invalid
+ self:renderMessage()
+end
+function View:previewMessage(message)
+ if not self.statusPreview and not self.statusMessage then self.statusMessage=self.status.Text end
+ self.statusPreview=message
+ self:renderMessage()
 end
 function View:setJsonOpen(open)
  self.overlay.Visible=open

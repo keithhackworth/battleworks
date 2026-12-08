@@ -1,0 +1,55 @@
+# Matchmaking, voting, and handoff
+
+## Admission failure and selection worker rules
+
+Use atomic MemoryStore updates for user, tank and equipment assignments. A cancellation must fence admission and allow a claimed destination to stop gameplay before equipment is released. Deploy only after all required arrivals. Start countdown only after all required participants enter the battlefield. Insufficient pre-match participation cancels the match and returns eligible players to matchmaking with priority where practical. Preserve lobby membership and rematch configuration when the origin job is available. Exercise unauthorized, duplicate and late arrivals, overlapping launches for the same account or tank, and abandoned reservations.
+
+Default ballot deadline is 15 seconds. Sample eligible worlds uniformly without replacement by default. Authenticated origins submit ballot ID and choice index. Use a short fenced selection lease so competing workers avoid duplicate catalog scans. Poll only in origins with participants, back off on failures, and expire unfinished selection and preparation automatically. Exercise simultaneous vote changes and final votes, expiry, service throttling, and withdrawal during each ballot and at pinning.
+
+Queues are formed by playlist and supported team format. A lobby records participants, team assignments, selected tanks, readiness, a versioned candidate set, voting state, and deadlines. Voting is server-owned, accepts one vote per participant, resolves ties deterministically or through the registered server policy, and skips world voting when the selected game/world policy leaves no choice.
+
+Before handoff, revalidate eligibility, tank/equipment readiness, world and game versions, participant capacity, and permissions. Reserve resources only after validation; release them on cancellation, disconnect, failed handoff, completion, or server failure. The match host receives an authorized pinned reference, not an editable world document. Private matches are access-controlled and progression-disabled unless a later approved policy changes that boundary.
+
+Start with `ArenaQueue`, `ArenaVoting`, `ArenaPublicMatchmaking`, `ArenaPrivateLobby`, `ArenaTransport`, and `ArenaRobloxTransport`. Target `ArenaTransport.spec.luau` and the Arena phase groups.
+
+## Ballot and queue transitions
+
+1. Queue admission records participant identity, queue priority, playlist, supported format, selected tank, readiness, and the origin job. Duplicate requests are idempotent.
+2. Candidate selection snapshots the eligible active published game/world pairs and the format before opening a ballot. Assigned-world and required-world policies are applied before sampling. A single eligible candidate skips voting.
+3. The ballot records phase, deadline, immutable candidate manifest, one vote per participant, replacement votes, and the committed winner in the same atomic membership record. A final participant vote may close the ballot early. Expiry resolves a no-vote ballot.
+4. Ties and no-vote outcomes use the server voting policy. The current implementation uses random selection among tied candidates. Do not use client randomness or candidate order as an implicit tie policy.
+5. Before preparation commit, re-read active publication pointers and validate the winning pair. If withdrawal or incompatibility occurs, cancel the offer and return eligible participants with their original queue priority. After pinning, later drafts, republishes, and pointer withdrawals do not change the match.
+
+## Reserved-server admission and leases
+
+The origin validates readiness, acquires expiring tank/equipment leases, and pins the world/game/configuration before releasing travel. The destination verifies the authenticated account assignment, reserved-server ID, job identity, match ID, and pinned snapshot before admitting a participant. Client teleport data identifies a route or request and does not grant admission authority.
+
+Preparation and deployment wait for required arrivals. Countdown uses the arrival gate above. Expiry ends the wait and follows insufficient-participation cleanup. `ArenaAdmissionTimeout` is 30 seconds by default with a 5–120 second range. `ArenaReconnectTimeout` is 60 seconds by default with a 10–180 second range.
+
+Lease updates use ownership tokens. Partial preparation rolls back claimed leases. An active destination renews leases. Cancellation first fences admission and gameplay, then releases equipment and tank leases. A crashed or abandoned match relies on bounded lease and snapshot expiry. Normal closure deletes the distributed snapshot after results are committed.
+
+## Reconnect and terminal cleanup
+
+Within the reconnect window, a participant returns to the same match and reattaches to the current tank or waits for its ordinary respawn. Team, score, equipment, and participant identity remain in the destination match instance. After expiry, the match cancels or applies the registered mode’s disconnect policy. Return routing offers the origin lobby job when available and a public-server fallback when it is not. Private sessions issue no competitive rewards or records.
+
+Acceptance includes simultaneous formation workers, same-platform and mixed-platform parties, duplicate admission, missing arrivals, synchronous and asynchronous teleport errors, reservation recovery after crash, alive and awaiting-respawn reconnect, expiration, withdrawal concurrent with final pinning, and cleanup after cancellation.
+
+## Voting configuration
+
+- **Configuration and rollout.** `ArenaVoteDuration` defaults to 15 seconds (5–60), `ArenaWorldVoteCandidates` defaults to 3 (2–12), and `ArenaQueueCapacity` defaults to 40 (2–40) under `ServerStorage/BattleWorksStudio`.
+
+## Native private admission acceptance
+
+**Native Studio multi-client**
+
+1. Open two clients in the same server and run the existing local private lobby. Invite, assign, select owned tanks, confirm readiness, and verify countdown remains blocked until both enter.
+2. Repeat through World Editor → Play With Friends from a saved unpublished world. Check results, rematch, return to the editor, and confirm the saved world and tanks remain intact.
+3. Try an expired invitation, another account’s code, changed equipment after readiness, and a missing second participant. Check cleanup and reserved equipment release.
+
+**Published Roblox experience with separate accounts**
+
+1. Start in different server jobs. Invite an online friend through the prompt and an offline friend through a notification. Test direct code entry, revocation, expiration, and a third account entering the same code.
+2. Verify both players reach the same reserved match instance. Use unauthorized, duplicate, and late arrivals. Check that no countdown starts until the complete roster has deployed.
+3. Force synchronous and asynchronous teleport failures at each leg. Check the retry status and actions, admission timeout, origin-job return, and fallback when the origin server has closed.
+4. Disconnect and reconnect while alive and while awaiting respawn. Verify equipment, participant identity, team, health, and scores remain associated with the existing match. Repeat after the window expires.
+5. Start overlapping launches from different servers with the same account or tank, including a deliberately failed partial reservation. Stop a match server without orderly cleanup and verify the expired leases become reusable.

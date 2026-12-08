@@ -39,7 +39,8 @@ function F.solve(boxes,position,yaw,shape)
  local candidates={};local highest=-math.huge
  for _,box in boxes do
   local h=Geometry.planeHeight(box,position.X,position.Z)
-  if h and h<=position.Y+Geometry.MaxStep+.001 then
+  local step=Geometry.MaxStep+(if Geometry.fittedSeam(box,position.Y) then Geometry.SeamStep else 0)
+  if h and h<=position.Y+step+.001 then
    local e=box.extents
    local radius=(shape.ContactWidth+shape.ContactLength)/2
    if not e or (math.abs(position.X-box.position.X)<=e.X+radius and math.abs(position.Z-box.position.Z)<=e.Z+radius) then

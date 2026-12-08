@@ -113,17 +113,10 @@ local publicOffer=player:GetAttributeChangedSignal("ArenaPublicOffer"):Connect(f
  end)
 end)
 
-local gameplayChanged=playerGui:GetAttributeChangedSignal("BattleWorksGameplayActive"):Connect(function()
-	if not app or app.router:current()~="world_editor" then return end
-	local active=playerGui:GetAttribute("BattleWorksGameplayActive")==true
-	setCursorActive(not active)
-end)
-
 open.Activated:Connect(start)
 if startAtHome then task.defer(function() start();openArenaArrival() end) end
 
 launcher.Destroying:Connect(function()
-	gameplayChanged:Disconnect()
 	arenaArrival:Disconnect()
  publicOffer:Disconnect()
 	setCursorActive(false)

@@ -1,7 +1,7 @@
 -- Oriented native bounding boxes, shared by authoring and server world contacts.
 -- Position retains the existing placement contract: lowest visual point, not pivot.
 local Traversal=require(script.Parent.TerrainTraversal)
-local G={MaxStep=1.5,MinSupportNormal=Traversal.MinSupportNormal}
+local G={MaxStep=1.5,SeamStep=.2,MinSupportNormal=Traversal.MinSupportNormal}
 local function dot(a,b)return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
 function G.axes(rotation)
  local x,y,z=math.rad(rotation[1]),math.rad(rotation[2]),math.rad(rotation[3])
@@ -138,13 +138,25 @@ function G.support(box,x,z,maxHeight)
  local point=topPoint(box,x,z,false)
  return if point and point.Y<=maxHeight+.001 then point.Y else nil
 end
+-- A short fitted face whose underside meets the existing surface is a
+-- step at a seam. Taller prisms and elevated overhangs keep their clearance.
+function G.fittedSeam(box,y)
+ if not box.vertices then return false end
+ local e=box.extents
+ return math.abs(box.position.Y-e.Y-y)<=G.SeamStep+.001 and e.Y*2<=G.MaxStep+G.SeamStep+.001
+end
 function G.canTraverse(box,position,radius,state)
  local e=box.extents;radius=radius or 0
  if e and (math.abs(position.X-box.position.X)>e.X+radius or math.abs(position.Z-box.position.Z)>e.Z+radius) then return false end
  -- A short bevel/riser obeys the same step allowance as a short block. It
  -- still supplies no walkable plane; the adjoining top must support the tank.
- if box.vertices and box.up.Y<G.MinSupportNormal-1e-6 then return box.position.Y+e.Y<=position.Y+G.MaxStep+.001 end
- local point=topPoint(box,position.X,position.Z,true)
+ local riser=box.vertices and box.up.Y<G.MinSupportNormal-1e-6
+ local point=if riser then Vector3.new(
+  math.clamp(position.X,box.position.X-e.X,box.position.X+e.X),
+  box.position.Y+e.Y,
+  math.clamp(position.Z,box.position.Z-e.Z,box.position.Z+e.Z))
+  else topPoint(box,position.X,position.Z,true)
+ if point and G.fittedSeam(box,position.Y) then return true end
  local support=position.Y
  if point and state and state.surface=="Structure" and (state.lift or 0)<.001 then
   -- The nose reaches a platform before the chassis center. Compare that edge
@@ -157,6 +169,14 @@ function G.canTraverse(box,position,radius,state)
   local roll=math.clamp(state.groundRoll or 0,-limit,limit)
   support+=(-s*dx-c*dz)*math.tan(pitch)+(c*dx-s*dz)*math.tan(roll)
  end
- return point and point.Y<=support+G.MaxStep+.001
+ -- A downward suspension pitch must not turn a small offset at the next
+ -- fitted surface into a wall. Keep the existing projected step test for
+ -- larger rises and use the actual chassis height for the seam allowance.
+ local clearance=support+G.MaxStep
+ if state and state.surface=="Structure" and (state.lift or 0)<.001 then
+  clearance=math.max(clearance,position.Y+G.SeamStep)
+  if point and G.fittedSeam(box,support) then return true end
+ end
+ return point and point.Y<=clearance+.001
 end
 return G

@@ -7,6 +7,10 @@ local Catalog=require("ArenaCatalog")
 local Service=require("ArenaService")
 local Editor=require("ArenaEditorService")
 local View=require("ArenaMatchView")
+assert(View.scoreText({raceViewer="pilot",scores={alpha=0,bravo=2},
+ teamNames={alpha="Team A",bravo="Team B"},individualScores={pilot=1}})
+ =="Team A  0   •   Team B  2   •   Your points  1")
+assert(View.scoreText({individual=true,raceViewer="pilot",scores={pilot=0,other=2}})=="Your score  0")
 
 local calls={}
 local function note(value) table.insert(calls,value) end

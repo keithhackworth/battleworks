@@ -100,9 +100,15 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
    return finish("incompatible","Contact Effects on "..(object.name or object.id).." require a scoring team in this format")
   end
  end
- local ok,rules=pcall(Rules.resolve,impl.rules,mode.rules,world.metadata.modeRules[mode.id],registry.resolveReference,{
-  worldPermissions=mode.worldOverrides,privatePermissions=mode.privateOverrides,privateRules=options.privateRules,
- })
+ if options.authored and next(options.privateRules or {}) then
+  return finish("incompatible","Change the rules in World Editor before testing or publishing this game.")
+ end
+ local worldRules,permissions
+ if not options.authored then
+  worldRules=world.metadata.modeRules[mode.id]
+  permissions={worldPermissions=mode.worldOverrides,privatePermissions=mode.privateOverrides,privateRules=options.privateRules}
+ end
+ local ok,rules=pcall(Rules.resolve,impl.rules,mode.rules,worldRules,registry.resolveReference,permissions)
  if not ok then return finish("missingConfiguration",tostring(rules):gsub("^.-:%d+:%s*","")) end
  local runtime=registry:runtime(mode.implementation,mode.implementationVersion)
  if runtime and runtime.validateRules then

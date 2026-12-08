@@ -28,6 +28,7 @@ local function mount(context)
  local hud=Instance.new("ScreenGui")
  hud.Name="PrivateArenaHUD";hud.Enabled=false;hud.ResetOnSpawn=false;hud.Parent=playerGui
  context.scope:add(hud)
+ local scoreBar=MatchView.createScoreBar(hud)
  local hudPanel=Instance.new("ScrollingFrame")
  hudPanel.Name="ObjectiveProgress";hudPanel.AnchorPoint=Vector2.new(1,0)
  hudPanel.Size=UDim2.new(.46,-10,.44,0);hudPanel.Position=UDim2.new(1,-10,0,50)
@@ -554,6 +555,7 @@ local function mount(context)
      racing=match~=nil and match.race~=nil and match.state~="Results"
      hud.Enabled=match~=nil and match.state~="Results" and playerGui~=nil and playerGui:GetAttribute("BattleWorksGameplayActive")==true
      if hud.Enabled then reading.Text=MatchView.summary(match) end
+     MatchView.updateScoreBar(scoreBar,if hud.Enabled then match else nil)
      raceMarker=MatchView.updateRaceMarker(raceMarker,if hud.Enabled then match else nil,playerGui)
      local http=game:GetService("HttpService")
      local function key(data)

@@ -50,8 +50,12 @@ end
 
 function Service:validateGames(document)
  local envelope=Authoring.load(document)
+ local schema=Definitions.worldAuthoring()
+ if envelope.defaults and envelope.defaults.rules then
+  GameConfig.validateValues({id="defaults",name="Global",definition={rules=envelope.defaults.rules}},schema)
+ end
  for _,game in envelope.games do
-  GameConfig.validateValues(game,Definitions.worldAuthoring())
+  GameConfig.validateValues(game,schema)
   local resolved,_,issues=Authoring.resolve({authoringVersion=1,global=envelope.global,games={game}},game.id)
   self:validate(sandboxGeometry(resolved,issues))
  end
@@ -104,6 +108,14 @@ function Service:validate(document)
 end
 -- Server-only adapter for Arena publication. The Arena service authorizes the
 -- publisher before asking for this explicitly pinned private draft revision.
+function Service:privateCompetitionAllowed(owner,entry)
+ local identity=entry.document.gameplay and entry.document.gameplay.sourceIdentity
+ if not identity then return true end
+ local sidecar=self:authoringStore():load(owner,entry.document.id)
+ local settings=sidecar and sidecar.document.global.gameplay.sourceIdentity==identity and sidecar.document.defaults
+ return not settings or not settings.world or settings.world.privateCompetition~=false
+end
+
 function Service:loadArenaGameSource(owner,id,worldRevision,gameRevision)
  local entry=self.store:load(owner,id)
  local sidecar=self:authoringStore():load(owner,id)

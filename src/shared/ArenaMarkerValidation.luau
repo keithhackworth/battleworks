@@ -6,6 +6,7 @@ local Materials=require(script.Parent.TerrainMaterials)
 local Settings=require(script.Parent.WorldSettings)
 local Components=require(script.Parent.VehicleComponents)
 local Geometry=require(script.Parent.WorldObjectGeometry)
+local Contacts=require(script.Parent.VehicleContacts)
 local Validation={}
 
 function Validation.course(markers,group)
@@ -33,7 +34,15 @@ function Validation.collisionBoxes(document,specs)
    local f=collider.fractions
    local source=Geometry.from(entry.position,entry.rotation,bounds,entry.scale,{f.X,f.Y,f.Z})
    local boxes=if collider.fit=="faces" then Geometry.faces(source,collider.faces,collider.bases,collider.walls) else Geometry.cells(source,collider.boxes)
-   for _,box in boxes do table.insert(result,{id=entry.id,box=box,heading=math.rad(entry.rotation[2])}) end
+   for _,box in boxes do
+    local colliderBody
+    if box.points then
+     local extent=box.extents.Y
+     colliderBody=Contacts.polygon(entry.id,box.points,box.position.Y-extent,box.position.Y+extent,box.wall)
+     if colliderBody then colliderBody.surface=box end
+    end
+    table.insert(result,{id=entry.id,name=entry.name,box=box,heading=math.rad(entry.rotation[2]),colliderBody=colliderBody})
+   end
   end
  end
  return result
@@ -56,7 +65,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
   if ContactEffects.blocks(object) then
    local bounds={}
    for i,size in object.bounds do bounds[i]=size*(object.stretch and object.stretch[i] or 1) end
-   table.insert(bodies,{id=object.id,box=Geometry.from(object.position,object.rotation,bounds,object.scale),heading=math.rad(object.rotation[2])})
+   table.insert(bodies,{id=object.id,name=object.name,box=Geometry.from(object.position,object.rotation,bounds,object.scale),heading=math.rad(object.rotation[2])})
   end
  end
  for _,marker in markers do
@@ -84,7 +93,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
     local up=support.box.up
     return best,-up.X/up.Y,-up.Z/up.Y,true
    end
-   local function fail(reason) return false,marker.id.." / position "..slot..": "..reason end
+   local function fail(reason) return false,(marker.name or marker.id).." / position "..slot..": "..reason end
    if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary") end
    local y=supportAt(x,z)
    if not y then return fail("choose an elevation with fitted solid support") end
@@ -113,8 +122,12 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
      if rating=="Impossible" or rating=="Treads" and vehicle.Mobility.Kind~="Tracked" then return fail("choose terrain traversable by the permitted tanks") end
     end
    end
+   local position=Vector3.new(x,if anchor then math.max(anchor,y)+.001 else y,z)
    for _,body in bodies do
-    if not supporting[body] and Geometry.spawnBlocked(body.box,body.heading,{x,y,z},clearance) then return fail("clear solid asset "..body.id) end
+    if supporting[body] then continue end
+    local blocked=if body.box.points then body.colliderBody and Settings.spawnBlocked(position,body.colliderBody,clearance,anchor~=nil)
+     else Geometry.spawnBlocked(body.box,body.heading,{position.X,position.Y,position.Z},clearance)
+    if blocked then return fail("tank spawn needs clearance from solid asset "..(body.name or body.id)) end
    end
   end
  end

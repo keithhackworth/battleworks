@@ -596,7 +596,7 @@ function Workspace:pickAssignedWorlds(selection)
    selected()
    row.Activated:Connect(function()
     if not world.arenaId then
-     status.Text="“"..world.name.."” needs Arena setup. Open it in World Editor, then go to World → Arena Configuration and click Save Arena configuration. Reopen Games to assign it."
+     status.Text="“"..world.name.."” does not have a legacy Arena world record. Create and publish a game in the World Editor instead."
      return
     end
     local at=table.find(pending,world.arenaId)
@@ -815,7 +815,7 @@ function Workspace:goalControls()
    Skin.select(choice,goal.scope==scope[1])
   end
   if goal.kind=="ZoneEntryScoring" then
-   self:help("Link a Scoring Zone requirement below. Bind its placed markers in the world's Arena Configuration. Scoring does not require tank destruction.")
+   self:help("Link a Scoring Zone requirement below. For new games, bind placed markers in World Editor → Game Rules → Objectives. Scoring does not require tank destruction.")
   end
   local schema=handlers[goal.kind].parameters
   local parameterIds={}
@@ -962,7 +962,7 @@ function Workspace:goalControls()
  end
  if page=="World Objectives" then
  self:heading("World objective requirements")
- self:help("Add a requirement here. Then open World Settings → Arena Configuration → Objective Bindings to pick named assets on the saved map.")
+ self:help("For new games, use World Editor → Game Rules → Objectives to bind named assets on the map.")
  local objectives=self.mode.objectiveRequirements or {}
  for index,objective in objectives do
   self:help(objective.name.." • "..Objectives.capabilities[objective.capability].." • "..Objectives.targetLabel(objective))

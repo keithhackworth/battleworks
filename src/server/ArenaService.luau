@@ -178,6 +178,87 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
  return self.catalog:publish(kind,id,publicationRevision,draftRevision,actor,value,summary)
 end
 
+-- Produce an editable copy of explicit legacy pairings. The caller applies it
+-- through the normal world/game save worker. Old drafts and versions remain
+-- addressable throughout migration, including while an old match is pinned.
+function Service:legacyGameMigration(actor,request)
+ Data.keys(request,{worldId=true,worldRevision=true,sourceIdentity=true})
+ assert(Authoring.validWorldId(request.worldId) and Data.id(request.sourceIdentity) and Data.finite(request.worldRevision)
+  and request.worldRevision%1==0 and request.worldRevision>0,"Save this world before importing legacy setup.")
+ local document=self.loadWorld(actor,request.worldId,request.worldRevision,request.sourceIdentity)
+ assert(document.gameplay.sourceIdentity==request.sourceIdentity,"The world was replaced. Reopen it before importing.")
+ local id,draft=self:findWorldDraft(actor,actor,request.worldId,request.sourceIdentity)
+ if not draft then return {games={},needsReview={}} end
+ local metadata=draft.value.metadata
+ local result={games={},needsReview={},description=metadata.description,
+  world={thumbnail=metadata.thumbnail,officialCatalog=metadata.enabled}}
+ local candidates={}
+ local sourceModes={}
+ for _,pointer in self:listPublished("mode") do
+  local published=self:getPublished("mode",pointer.id,pointer.version)
+  if published and published.publisher==actor then candidates[pointer.id]=published.value end
+  if published then sourceModes[pointer.id]=published.value end
+ end
+ for _,entry in self:listDrafts(actor,"mode") do candidates[entry.id]=entry.value;sourceModes[entry.id]=entry.value end
+ for modeId,mode in sourceModes do
+  local selection=mode.selection
+  local linked=selection.worldId==id or table.find(selection.worldIds or {},id)~=nil
+   or metadata.modeRules[modeId]~=nil or (metadata.objectiveBindings or {})[modeId]~=nil
+  if not linked then
+   if mode.enabled and selection.policy=="AnyCompatibleWorld" then table.insert(result.needsReview,mode.name.." · automatic legacy rotation") end
+   continue
+  end
+  if not candidates[modeId] or mode.implementation~=WorldGame.runtime or mode.implementationVersion~=1 or mode.archived or not mode.enabled then
+   table.insert(result.needsReview,mode.name.." · ownership, enabled state or implementation requires review")
+   continue
+  end
+  local formats={}
+  for _,format in mode.formats do
+   if table.find(metadata.formats,Formats.id(format)) then table.insert(formats,Data.copy(format)) end
+  end
+  if #formats==0 then
+   table.insert(result.needsReview,mode.name.." · no shared competition format")
+   continue
+  end
+  local schema=self.registry:get(mode.implementation,mode.implementationVersion)
+  local ok,rules=pcall(Rules.resolve,schema.rules,mode.rules,metadata.modeRules[modeId],self.registry.resolveReference,
+   {worldPermissions=mode.worldOverrides})
+  if not ok then table.insert(result.needsReview,mode.name.." · "..tostring(rules));continue end
+  local definition=Data.copy(mode)
+  definition.schemaVersion=nil;definition.id=nil;definition.name=nil;definition.selection=nil
+  definition.worldOverrides=nil;definition.archived=nil
+  definition.formats=formats;definition.rules=rules
+  local game={id=modeId,name=mode.name,definition=definition,
+   bindings=Data.copy((metadata.objectiveBindings or {})[modeId])}
+  local prepared=WorldGame.prepare(game)
+  if #prepared.objectiveRequirements~=#(mode.objectiveRequirements or {}) then
+   table.insert(result.needsReview,mode.name.." · legacy compatibility requirements need a game objective or target rule")
+   continue
+  end
+  local compatible,problem=pcall(self.registry.normalize,self.registry,prepared,true)
+  if not compatible then
+   table.insert(result.needsReview,mode.name.." · "..tostring(problem):gsub("^.-:%d+:%s*",""))
+   continue
+  end
+  table.insert(result.games,game)
+ end
+ for modeId in metadata.modeRules do
+  if not sourceModes[modeId] then table.insert(result.needsReview,modeId.." · legacy rule source is unavailable") end
+ end
+ for modeId in metadata.objectiveBindings or {} do
+  if not sourceModes[modeId] and not metadata.modeRules[modeId] then table.insert(result.needsReview,modeId.." · legacy binding source is unavailable") end
+ end
+ if next(metadata.markers) or next(metadata.capabilities) then
+  -- These legacy-only records can affect target/spawn selection. A migration
+  -- cannot infer stable world-entity identities from the detached catalog data.
+  table.insert(result.needsReview,"Legacy catalog markers or capabilities require manual review.")
+  table.clear(result.games)
+ end
+ table.sort(result.games,function(a,b) return a.id<b.id end)
+ table.sort(result.needsReview)
+ return result
+end
+
 function Service:gamePublication(actor,request,publish)
  Data.keys(request,{worldId=true,worldRevision=true,gameRevision=true,gameId=true,publicationRevision=true})
  assert(Authoring.validWorldId(request.worldId) and Data.id(request.gameId),"Select a saved game")
@@ -194,6 +275,8 @@ function Service:gamePublication(actor,request,publish)
  source.identity=identity
  local id=self.catalog:gameIdentity(actor,identity,request.gameId,false)
  if not publish then return id and self.catalog:getPointer("game",id) end
+ local policy=Data.copy(envelope.defaults and envelope.defaults.world) or {}
+ assert(policy.officialCatalog~=false,"Enable official catalog publication in Global World Settings.")
  local document,draft=Authoring.playable(envelope,request.gameId,function(world) return world end)
  assert(draft,"Game configuration unavailable")
  local specs
@@ -207,7 +290,7 @@ function Service:gamePublication(actor,request,publish)
  local world={document=document,metadata=metadata,bodies=bodies}
  local restrictions={}
  for _,formatId in formats do
-  local result=Compatibility.evaluate(self.registry,mode,document.id,world,formatId)
+  local result=Compatibility.evaluate(self.registry,mode,document.id,world,formatId,{authored=true})
   assert(result.eligible and result.playable,Formats.label(formatId)..": "..table.concat(result.issues,"; "))
   local shape=Formats.find(mode,formatId,implementation)
   if self.checkDeployment then
@@ -230,9 +313,9 @@ function Service:gamePublication(actor,request,publish)
  local category=publicText(self,actor,draft.category,64)
  id=id or self.catalog:gameIdentity(actor,identity,request.gameId,true)
  return self.catalog:publish("game",id,request.publicationRevision,source.gameRevision,actor,
-  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames},
-  {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail,
-   restrictions=restrictions,worldRevision=source.revision,gameRevision=source.gameRevision})
+  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames,worldPolicy=policy},
+  {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail or policy.thumbnail,
+   restrictions=restrictions,privateCompetition=policy.privateCompetition,worldRevision=source.revision,gameRevision=source.gameRevision})
 end
 
 function Service:setActive(actor,kind,id,expected,active)

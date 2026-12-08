@@ -62,7 +62,7 @@ function R:canSwitchMode(tank)
 end
 function R:reading(member,message)
  local tank=member.tank
- return {requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,canSwitchMode=tank~=nil and self:canSwitchMode(tank),tankName=tank and tank.state.tankName,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
+ return {sandbox=tank~=nil and tank.sandbox==true and tank.owner==member.player.UserId,requestId=member.lastRequest,revision=member.revision,selected=if tank then tank.id else nil,epoch=if tank then tank.state.controlEpoch else nil,generation=if tank then tank.state.generation else nil,controlMode=if tank then tank.state.controlMode else nil,canSwitchMode=tank~=nil and self:canSwitchMode(tank),tankName=tank and tank.state.tankName,personality=if tank then tank.state.personalityName else nil,mode=if not member.inBattle then "Menu" elseif tank then "Tank" else "OnFoot",message=message}
 end
 function R:notify(member,message)
  self.options.notify(member.player,self:reading(member,message))
@@ -277,10 +277,16 @@ function R:join(member,experiment,destination)
 end
 function R:request(player,action,requestId,id,epoch)
  local member=self.members[player.UserId]
- if not member or (action~="Sync" and action~="Enter" and action~="Exit" and action~="Menu" and action~="Join" and action~="Auto" and action~="Manual") or type(requestId)~="number" or requestId~=requestId or requestId%1~=0 or requestId<1 or requestId>1e9 or requestId<=member.lastRequest then return false end
+ if not member or (action~="Sync" and action~="Enter" and action~="Exit" and action~="Menu" and action~="Join" and action~="Auto" and action~="Manual" and action~="SandboxNext" and action~="SandboxPrevious") or type(requestId)~="number" or requestId~=requestId or requestId%1~=0 or requestId<1 or requestId>1e9 or requestId<=member.lastRequest then return false end
  member.lastRequest=requestId
  if action=="Sync"then
   local now=os.clock();if now-(member.lastSync or -math.huge)<.5 then return false end;member.lastSync=now;self:notify(member);return true
+ elseif action=="SandboxNext" or action=="SandboxPrevious" then
+  local tank=self:controlled(player,id,epoch)
+  if not tank or not tank.sandbox or tank.owner~=player.UserId then return false end
+  local target=Battle.sandboxTarget(self.options.tanks,player.UserId,tank,if action=="SandboxNext" then 1 else -1)
+  if target then self:possessTestTank(member,target.tank,true) end
+  return target~=nil
  elseif action=="Auto"or action=="Manual"then
   local tank=self:controlled(player,id,epoch)
   if not tank or not self:canSwitchMode(tank) then return false end
@@ -381,7 +387,7 @@ local function clearPossessionInput(tank)
 end
 
 function R:possessTestTank(member,tank,manual)
- assert(member.inBattle and tank.arenaTestPossessable and (not tank.occupant or tank.occupant==member.player.UserId),"Test tank unavailable")
+ assert(member.inBattle and (tank.arenaTestPossessable or (tank.sandbox and tank.owner==member.player.UserId)) and (not tank.occupant or tank.occupant==member.player.UserId),"Test tank unavailable")
  local previous=member.tank
  if previous==tank then return end
  if previous then
@@ -397,7 +403,7 @@ function R:possessTestTank(member,tank,manual)
   BW.sync(previous)
  end
  clearPossessionInput(tank)
- tank.arenaManualOverride=manual or nil
+ tank.arenaManualOverride=if tank.arenaTestPossessable and manual then true else nil
  -- Keep the interpreter in place. The fixed step suspends it during the lease.
  if manual then tank.state.bwRunning=false else tank.requireFireRelease=false end
  self:seatReplacement(member,tank,nil,if manual then "Manual" else "Auto")

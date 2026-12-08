@@ -440,7 +440,7 @@ local function findSpawn(tank)
  end
  if worldSettings and worldSettings.sandboxOwner then
   if worldObjects then worldObjects:sandboxHazards(bodies) end
-  return WorldSettings.sandboxSpawn(worldSettings,tank.kind,tank.spawnIndex,bodies)
+  return WorldSettings.sandboxSpawn(worldSettings,tank.kind,tank.spawnIndex,bodies,tank.sandboxAnchor)
  end
  local preferred,yaw=Battle.pose(mapSize,tank.spawnIndex,tank.kind)
  if isLab and tank.public then preferred,yaw=Lab.pose(tank.spawnIndex) end
@@ -745,12 +745,32 @@ local function addPlayer(player)
 	local battle=Battle.new(player.UserId,spawnCount); battles[player.UserId]=battle
  local sandbox=worldSettings and worldSettings.sandboxOwner~=nil
  battle.multiplayer=multiplayer or sandbox==true
- for _,kind in if sandbox then {"Boomer"} else {"Boomer","Rattler"} do
+ if sandbox then
+  for index,anchor in worldSettings.sandboxStarts do
+   local kind=anchor.tank or (if not battle.tanks[Battle.id(player.UserId,"Boomer")] then "Boomer" else "Rattler")
+   local id=Battle.id(player.UserId,kind)
+   if battle.tanks[id] then id..=":sandbox:"..index end
+   local position,yaw=findSpawn({kind=kind,spawnIndex=index,sandboxAnchor=anchor})
+   if position then
+    local tank=createTank(id,player,kind,index,nil,{x=position.X,y=position.Y,z=position.Z,yaw=yaw})
+    tank.sandbox=true;tank.findSpawn=findSpawn
+    battle.tanks[id]=tank
+   end
+  end
+  if not next(battle.tanks) then
+   local id=Battle.id(player.UserId,"Boomer")
+   local tank=createTank(id,player,"Boomer",spawnCount)
+   tank.sandbox=true;battle.tanks[id]=tank
+  elseif not battle.tanks[battle.selected] then
+   Battle.select(battle,"Rattler")
+  end
+  return
+ end
+ for _,kind in {"Boomer","Rattler"} do
   local id=Battle.id(player.UserId,kind)
   local tank=createTank(id,player,kind,spawnCount)
   battle.tanks[id]=tank
-  tank.sandbox=sandbox
-  if not sandbox then applyGarageConfiguration(player,tank) end
+  applyGarageConfiguration(player,tank)
  end
 end
 
@@ -1232,7 +1252,7 @@ end)
 selectTank.OnServerEvent:Connect(function(player,kind)
  if isRoyale then return end
 	local battle=battles[player.UserId]
-	if not battle or (kind~="Boomer" and kind~="Rattler") then return end
+	if not battle or type(kind)~="string" then return end
  Battle.select(battle,kind)
 end)
 local function acceptBWRequest(tank,id)
@@ -1569,6 +1589,7 @@ local function installPlayerWorld(player,document,specs,settings,action)
  settings.labelAuthor=player.UserId
  local sandbox=action=="SandboxPlay"
  settings.sandboxOwner=if sandbox then player.UserId else nil
+ if sandbox then settings.sandboxStarts=WorldSettings.sandboxStarts(document) end
  settings.disableConfigurationZones=sandbox or action=="ArenaTest" or action=="ArenaTestReset"
  local candidate,staging=stageWorld(specs,settings)
  if action=="ArenaTest" or action=="ArenaTestReset" then
@@ -1777,18 +1798,27 @@ if isRoyale then
    end
    if worldSettings and worldSettings.sandboxOwner then
     local userId=member.player.UserId
-    local kind,assembly=RoyaleConfig.loadout(1)
-    local position,yaw=findSpawn({kind=kind,spawnIndex=1,characterUserId=userId})
-    if not position then return nil,"No safe tank start is currently free." end
-    local tank=createTank("sandbox:"..userId,nil,kind,1,assembly,{x=position.X,y=position.Y,z=position.Z,yaw=yaw})
-    tank.id="sandbox:"..userId;tank.sandbox=true;tank.owner=userId;tank.findSpawn=findSpawn
+    local first
     local session=sessions[userId]
-    tank.state.generation=session.generation
-    session.generation+=1
-    tank.slot={id=tank.id,index=0,epoch=0,generation=tank.state.generation,kind=kind,assembly=assembly,tank=tank}
-    tank.tankName=kind;tank.state.tankName=kind
-    royale:attachPrompt(tank)
-    return tank
+    local function populate(index,anchor)
+     local kind,assembly=RoyaleConfig.loadout(index)
+     local position,yaw=findSpawn({kind=kind,spawnIndex=index,characterUserId=userId,sandboxAnchor=anchor})
+     if not position then return end
+     local id="sandbox:"..userId..(if first then ":"..index else "")
+     local tank=createTank(id,nil,kind,index,assembly,{x=position.X,y=position.Y,z=position.Z,yaw=yaw})
+     if not tank then return end
+     tank.id=id;tank.sandbox=true;tank.owner=userId;tank.findSpawn=findSpawn
+     tank.state.controlEpoch=0
+     tank.state.generation=session.generation
+     session.generation+=1
+     tank.slot={id=id,index=0,epoch=0,generation=tank.state.generation,kind=kind,assembly=assembly,tank=tank}
+     tank.tankName=kind;tank.state.tankName=kind
+     royale:attachPrompt(tank)
+     first=first or tank
+    end
+    for index,anchor in worldSettings.sandboxStarts do populate(index,anchor) end
+    if not first then populate(1) end
+    return first,if first then nil else "No safe tank start is currently free."
    end
    return deployOwned(member,id)
   end,
@@ -2284,7 +2314,7 @@ RunService.Heartbeat:Connect(function(dt)
             end
         end
         local battleStates={}
-		for owner,battle in battles do battleStates[tostring(owner)]={selected=battle.selected,winner=battle.winner,multiplayer=battle.multiplayer,royale=battle.royale,controlRevision=battle.controlRevision,score=if royale then royale.scores[owner] else nil} end
+		for owner,battle in battles do battleStates[tostring(owner)]={selected=battle.selected,winner=battle.winner,multiplayer=battle.multiplayer,royale=battle.royale,controlRevision=battle.controlRevision,sandbox=worldSettings and worldSettings.sandboxOwner==owner,score=if royale then royale.scores[owner] else nil} end
 		snapshot:FireAllClients(states,battleStates,if royale then royale.scoreRevision else nil,if royale then royale.tankScores else nil)
 		profileEnd()
 	end

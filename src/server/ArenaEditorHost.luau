@@ -38,6 +38,12 @@ local function deployment(document,modeId,racing)
  return points
 end
 
+function Host.spawnCounts(document,modeId,racing)
+ local counts={}
+ for team,positions in deployment(document,modeId,racing) do counts[team]=#positions end
+ return counts
+end
+
 function Host.checkDeployment(world,modeId,teams,vehicles,maxPlayers,rules)
  local racing=rules and rules.raceEnabled
  local points=deployment(world.document,modeId,racing)

@@ -72,6 +72,7 @@ function Lobby:world(service,lobby)
   assert(pointer and pointer.active,"Published game is unavailable")
   local snapshot=assert(service:getPublished("game",choice.id,choice.version),"Published game version unavailable")
   local value=snapshot.value
+  assert(not value.worldPolicy or value.worldPolicy.privateCompetition~=false,"This game’s published world does not allow private competition.")
   local document,specs=self.options.setup.validateWorld(value.document)
   value.document=document
   value.bodies=specs and MarkerValidation.collisionBoxes(document,specs)
@@ -85,6 +86,10 @@ function Lobby:world(service,lobby)
  end
  local saved=assert(self.options.worlds.store:load(lobby.host,choice.id),"Saved world unavailable")
  assert(saved.revision==choice.revision,"Saved world changed. Select its latest revision.")
+ local worlds=self.options.worlds
+ if worlds.privateCompetitionAllowed then
+  assert(worlds:privateCompetitionAllowed(lobby.host,saved),"Enable private competition in Global World Settings.")
+ end
  local identity=saved.document.gameplay and saved.document.gameplay.sourceIdentity
  assert(not lobby.sourceIdentity or lobby.sourceIdentity==identity,"Saved world was replaced. Select it again.")
  local document,bodies=service.loadWorld(lobby.host,choice.id,choice.revision,identity)
@@ -102,7 +107,7 @@ function Lobby:choices(service,lobby)
  end
  if service.authoredRotation==true then
   for _,item in service:listPublished("game") do
-   if item.active then
+   if item.active and item.summary.privateCompetition~=false then
     table.insert(worlds,{kind="Game",id=item.id,version=item.version,name=item.summary.name,
      worldName=item.summary.worldName,category=item.summary.category})
    end

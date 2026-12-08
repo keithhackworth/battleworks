@@ -7,6 +7,52 @@ local function sorted(record)
  return keys
 end
 
+function View.scoreText(match)
+ local scores={}
+ local own=match.raceViewer
+ if match.individual then
+  if own and match.scores and match.scores[own]~=nil then
+   table.insert(scores,"Your score  "..match.scores[own])
+  end
+ else
+  for _,id in sorted(match.scores) do
+   table.insert(scores,((match.teamNames or {})[id] or ("Team "..id)).."  "..match.scores[id])
+  end
+  if own and match.individualScores and match.individualScores[own]~=nil then
+   table.insert(scores,"Your points  "..match.individualScores[own])
+  end
+ end
+ return table.concat(scores,"   •   ")
+end
+
+function View.createScoreBar(parent)
+ local bar=Instance.new("TextLabel")
+ bar.Name="ArenaScore"
+ bar.AnchorPoint=Vector2.new(.5,0)
+ bar.Position=UDim2.new(.5,0,0,8)
+ bar.Size=UDim2.new(.9,0,0,30)
+ bar.BackgroundColor3=Color3.fromRGB(31,40,25)
+ bar.TextColor3=Color3.fromRGB(255,224,140)
+ bar.Font=Enum.Font.GothamBold
+ bar.TextSize=14
+ bar.TextTruncate=Enum.TextTruncate.AtEnd
+ bar.BorderSizePixel=0
+ bar.ZIndex=30
+ bar.Visible=false
+ bar.Parent=parent
+ local limit=Instance.new("UISizeConstraint")
+ limit.MaxSize=Vector2.new(520,30)
+ limit.Parent=bar
+ return bar
+end
+
+function View.updateScoreBar(bar,match)
+ if not bar then return end
+ local score=if match and match.state~="Results" then View.scoreText(match) else ""
+ bar.Text=score
+ bar.Visible=score~=""
+end
+
 local function values(lines,record,prefix)
  for _,key in sorted(record) do
   local value=record[key]

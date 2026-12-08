@@ -119,5 +119,13 @@ for z=endZ+2,endZ-4,-.1 do
  local height=F.solve(faces,Vector3.new(0,expected,z),0,shape)
  check(height and height>=expected-.001 and height<top+2,"flat/ramp join supports full footprint throughout transition")
 end
+-- The nose is pitched down as it leaves a curved deck. The next surface
+-- is a small lip relative to the chassis even when it is above that projection.
+local descending={surface="Structure",lift=0,yaw=-math.pi/2,groundPitch=-math.rad(30)}
+local seamOrigin=Vector3.new(0,10,0)
+check(G.canTraverse(box(14,10.2,0,20,20),seamOrigin,7,descending),
+ "a 0.2 stud lip remains traversable when approaching from a downward pitch")
+check(not G.canTraverse(box(14,10.4,0,20,20),seamOrigin,7,descending),
+ "the seam allowance does not pass a larger lip when the projected step test fails")
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt
 print(string.format("Footprint support regressions passed: %d assertions",count))

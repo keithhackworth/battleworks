@@ -3,6 +3,7 @@ local Contexts=require(Shared.WorldEditorContexts)
 local State=require(Shared.WorldEditorState)
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
+local Skin=require(script.Parent.WorldEditorSkin)
 local Games={}
 Games.__index=Games
 
@@ -25,11 +26,30 @@ local function label(path)
 end
 
 function Games.new(editor)
- return setmetatable({editor=editor,globalState=editor.state,games={},workspaces={},serial=0},Games)
+ local self=setmetatable({editor=editor,globalState=editor.state,games={},workspaces={},serial=0},Games)
+ self:attachGlobalHistory()
+ return self
+end
+
+function Games:attachGlobalHistory()
+ self.globalState.historyCodec={
+  encode=function(document) return {document=State.copy(document),defaults=State.copy(self.defaults)} end,
+  decode=function(value) self.defaults=State.copy(value.defaults);return State.copy(value.document) end,
+ }
+end
+
+function Games:editDefaults(edit)
+ local before=self.globalState:snapshot()
+ local defaults=State.copy(self.defaults) or {}
+ edit(defaults)
+ self.defaults=defaults
+ self.globalState:record(before)
+ self.editor:refresh()
 end
 
 function Games:reset(document)
  self.globalState=self.editor.state
+ self:attachGlobalHistory()
  self:watch(self.globalState)
  self.games=document and State.copy(document.games) or {}
  self.defaults=document and State.copy(document.defaults)
@@ -217,9 +237,12 @@ function Games:menu()
    add(caption..(if game.id==self.active then " ✓" else ""),function() self:requestSwitch(game.id) end)
   end
   add("New game",function() self:details(nil) end)
+  if not self.active and view.gamesMenu.Visible and view.arenaDialog.request then
+   add("Import legacy Arena setup",function() self:legacyMigration() end)
+  end
   local game=self:current()
   if game then
-   add("Game Settings",function() self.editor.gameEditor:open() end)
+   add("Game Rules",function() self.editor.gameEditor:open() end)
    add("Manage this game",function() self:details(self:current()) end)
    if #(game.exclusions or {})>0 then add("Excluded objects",function() self:excludedMenu() end) end
   end
@@ -227,18 +250,90 @@ function Games:menu()
  view:showAuthoringChoices(choices)
 end
 
+function Games:legacyMigration()
+ local editor=self.editor
+ local dialog=editor.view.arenaDialog
+ local library=editor.library
+ local world=self:global()
+ if not library:isAutosaved(world.id) then editor.view:message("Save the world before importing legacy Arena setup.");return end
+ dialog:clear();dialog.frame.Visible=true;dialog.title.Text="IMPORT LEGACY ARENA SETUP"
+ local epoch=dialog.epoch
+ library:flush(function(ok,revision)
+  if dialog.epoch~=epoch or not dialog.frame.Visible or self:global()~=world then return end
+  if not ok then dialog.status.Text=tostring(revision);return end
+  local saved=library.saved[world.id]
+  dialog:send("ArenaLegacyGameMigration",{worldId=world.id,worldRevision=revision,sourceIdentity=saved.gameplay.sourceIdentity},function(reply)
+   local migration=reply.migration
+   for _,issue in migration.needsReview do dialog:label(issue) end
+   local copies={}
+   for _,game in migration.games do
+    local collision=false
+    for _,existing in self.games do
+     if existing.id==game.id or existing.name:lower()==game.name:lower() then collision=true;break end
+    end
+    if collision then dialog:label(game.name.." · already present or name in use")
+    else table.insert(copies,game);dialog:label(game.name) end
+   end
+   if not migration.world then dialog:label("No legacy setup was saved for this world.");return end
+   local defaults=self.defaults and self.defaults.world or {}
+   for key,value in migration.world do
+    if defaults[key]~=nil and defaults[key]~=value then dialog:label("The current Global policy or thumbnail takes precedence.") break end
+   end
+   if migration.description and world.description~="" and world.description~=migration.description then
+    dialog:label("The current Global description takes precedence.")
+   end
+   dialog:label("Import creates world-local drafts. Existing publications keep their pinned rules.")
+   dialog:action("Import Global metadata and listed games",function()
+    local before=self.globalState:snapshot()
+    if world.description=="" and migration.description then world.description=migration.description end
+    self.defaults=self.defaults or {}
+    self.defaults.world=self.defaults.world or {}
+    for key,value in migration.world do if self.defaults.world[key]==nil then self.defaults.world[key]=value end end
+    for _,game in copies do self:update(game) end
+    self.globalState:record(before)
+    library:autosave()
+    dialog:hide()
+    editor:refresh()
+   end)
+  end)
+ end)
+end
+
 function Games:details(game)
  local dialog=self.editor.view.arenaDialog
  dialog:clear();dialog.frame.Visible=true;dialog.status.Text="";dialog.title.Text=if game then "MANAGE GAME" else "NEW GAME"
- dialog:label("Name")
- local name=dialog:input("Game name",game and game.name,function() end)
- dialog:label("Category")
- local category=dialog:input("Optional",game and game.category,function() end)
- dialog:action(if game then "Apply" else "Create game",function()
+ dialog.editingGameDetails=true
+ dialog.close.Text="Cancel"
+ local style={on=function(_,signal,callback) return signal:Connect(callback) end}
+ local function field(label,placeholder,value)
+  local caption=dialog:label(label)
+  caption.Font=Enum.Font.GothamBold
+  local input=dialog:input(placeholder,value,function() end,false)
+  input.TextEditable=true
+  input.TextXAlignment=Enum.TextXAlignment.Left
+  local padding=Instance.new("UIPadding")
+  padding.PaddingLeft=UDim.new(0,8)
+  padding.PaddingRight=UDim.new(0,8)
+  padding.Parent=input
+  Skin.field(style,input)
+  return input
+ end
+ local name=field("Game name (required)","Game name",game and game.name)
+ local category=field("Listing label (optional)","Example: Racing",game and game.category)
+ local help=dialog:label("Shown next to the game name in the World Editor and Arena listings. Leave blank to omit it.")
+ help.TextColor3=Skin.muted
+ local primary=dialog:action(if game then "Apply" else "Create game",function()
   local title=name.Text:match("^%s*(.-)%s*$")
   local group=category.Text:match("^%s*(.-)%s*$")
-  if title=="" or #title>100 or #group>64 or title:lower()=="global" or (title..group):find("%c") then
-   dialog.status.Text="Enter a game name and an optional category.";return
+  if title=="" or #title>100 or title:lower()=="global" or title:find("%c") then
+   dialog.status.Text="Enter a game name up to 100 characters other than Global."
+   name:CaptureFocus()
+   return
+  end
+  if #group>64 or group:find("%c") then
+   dialog.status.Text="Enter a listing label up to 64 characters, or leave it blank."
+   category:CaptureFocus()
+   return
   end
   for _,other in self.games do
    if (not game or other.id~=game.id) and other.name:lower()==title:lower() then dialog.status.Text="A game already has that name.";return end
@@ -256,6 +351,9 @@ function Games:details(game)
   end
   dialog:hide()
  end)
+ Skin.button(style,primary,{gold=true,size=14})
+ primary.Destroying:Connect(function() Skin.release(style) end)
+ primary.Size=UDim2.new(1,-8,0,38)
  if game then
   dialog:action("Duplicate game",function()
    if #self.games>=64 then dialog.status.Text="This world already has 64 games.";return end
@@ -283,7 +381,6 @@ function Games:details(game)
    end,"Delete “"..game.name.."” and its game-only edits? This cannot be undone.","Delete Game")
   end)
  end
- dialog:action("Back",function() self:menu() end)
 end
 
 function Games:excludedMenu()

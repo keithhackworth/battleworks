@@ -64,21 +64,13 @@ function Controller.new(context)
  view.arenaDialog.canCycleTestTank=function()
   return context.gameplay and context.gameplay.canCycleTestTank and context.gameplay:canCycleTestTank()
  end
- view.arenaDialog.onLocate=function(id)
-  if not self.state:find(id) then return false end
-  self.markersHidden=false
-  self:setMode("StartZones")
-  self.state:select(id)
-  self:refresh()
-  self:focusSelected()
-  return true
- end
- view.arenaWorld.Visible=context.worldRequest~=nil
  arenaTrace("current WorldEditorController constructed","Games visible",view.gamesMenu.Visible,"world transport",context.worldRequest~=nil)
  self.library.onStatus=function(message) view:message(message) end
  self.library.onSaveStatus=function(message,failed)
   view.saveStatus.Text=if failed then "Save failed" else message
-  view.saveStatus.TextColor3=if failed then Color3.fromRGB(255,135,125) else Color3.fromRGB(214,215,188)
+  if view.arenaDialog.ruleSaveStatus then view.arenaDialog.ruleSaveStatus.Text=view.saveStatus.Text end
+  view.saveStatus.TextColor3=if failed then Color3.fromRGB(255,135,125)
+   elseif message:find("Saved",1,true)==1 then Color3.fromRGB(173,221,151) else Color3.fromRGB(214,215,188)
   if failed then view:message(message,true) end
  end
  view.flushWorld=function(proceed,onFailure)
@@ -122,12 +114,8 @@ function Controller.new(context)
    self:perform(function() entry.shape.color=table.clone(self.drawColor) end,"Shape color updated.")
   end
  end
- action(view.arenaWorld.Activated,function()
-  self:cancel()
-  local document=self.gameContexts:global()
-  local saved=self.library.saved[document.id]
-  view.arenaDialog:openWorld(document.id,not saved or not State.equal(document,saved))
- end)
+ action(view.worldProfile.Activated,function() self.gameEditor:openGlobal() end)
+ action(view.gameRules.Activated,function() self:cancel();self.gameEditor:open() end)
  action(view.arenaGames.Activated,function() self:cancel();view.arenaDialog:openGames() end)
  function view.requestHome() self:confirmLeave(context.home) end
 
@@ -312,7 +300,12 @@ function Controller.new(context)
  action(view.openPlayground.Activated,function()
   view.flushWorld(function() self.library:open(self.gameContexts:global(),"playground") end)
  end)
- action(view.saveWorld.Activated,function() self:cancel();self.library:open(self.gameContexts:global(),"save") end)
+ action(view.saveWorld.Activated,function()
+  local focused=UIS:GetFocusedTextBox()
+  if focused then focused:ReleaseFocus() end
+  self:cancel()
+  self.library:open(self.gameContexts:global(),"save")
+ end)
  action(view.saveAs.Activated,function() self:cancel();self.library:open(self.gameContexts:global(),"copy") end)
  for axis,field in view.dimensions do action(field.FocusLost,function()
   local value=tonumber(field.Text)
@@ -378,6 +371,26 @@ function Controller.new(context)
  action(view.markerVisibility.Activated,function()
   self.markersHidden=not self.markersHidden
   self:refresh()
+ end)
+ action(view.zoneVisibility.Activated,function()
+  local document=self.state.document
+  self.hiddenZonesByWorld=self.hiddenZonesByWorld or {}
+  local hidden=self.hiddenZonesByWorld[document.id] or {}
+  self.hiddenZonesByWorld[document.id]=hidden
+  local entries={}
+  for _,marker in Markers.list(document) do
+   if marker.kind=="ScoringZone" or marker.kind=="ObjectiveZone" or marker.kind=="OccupancyZone" or marker.kind=="ConfigurationZone" then
+    table.insert(entries,{id=marker.id,label=marker.name or (Markers.types[marker.kind].label.." · "..marker.id)})
+   end
+  end
+  view:showZoneVisibility(entries,hidden,function(changed,hide)
+   self:cancel()
+   self.markersHidden=false
+   for _,entry in changed do hidden[entry.id]=if hide then true else nil end
+   local selected=self:selected()
+   if selected and hidden[selected.id] then self.state.selection={} end
+   self:refresh()
+  end)
  end)
  for key,record in view.markerFields do
   action(record.field.FocusLost,function()
@@ -1367,6 +1380,7 @@ function Controller:refresh()
  if self.scene then
   self.scene.traversability=self.traversability
   self.scene.markersHidden=self.markersHidden
+  self.scene.hiddenZones=(self.hiddenZonesByWorld or {})[self.state.document.id]
   self.scene.terrainHidden=self.terrainHidden
   self.scene.soundBlocksHidden=self.soundBlocksHidden
   self.scene:sync(self.state.document,self.catalog)
@@ -1490,15 +1504,16 @@ function Controller:history(redo,confirmed)
  if not confirmed and not self.gameContexts.active and #self.gameContexts.games>0 then
   local history=if redo then self.state.future else self.state.past
   local snapshot=history[#history]
-  if snapshot and snapshot.document then
-   local target=State.new(snapshot.document)
+  local targetDocument=snapshot and (snapshot.document or (snapshot.scoped and snapshot.scoped.document))
+  if targetDocument then
+   local target=State.new(targetDocument)
    local destructive=false
    local world=self.state.document
    for _,list in {world.objects,world.spawns,Markers.list(world)} do
     for _,entry in list do if not target:find(entry.id) then destructive=true;break end end
     if destructive then break end
    end
-   local old,new=world.settings,snapshot.document.settings
+   local old,new=world.settings,targetDocument.settings
    if destructive or new.width<old.width or new.depth<old.depth then
     self.view:confirmExit(function()self:history(redo,true)end,"This Global history step removes content inherited by games.","Apply History")
     return
@@ -1506,6 +1521,7 @@ function Controller:history(redo,confirmed)
   end
  end
  local changed=if redo then self.state:redo() else self.state:undo()
+ if changed and not self.gameContexts.active then self.view.name.Text=self.state.document.name end
  self:refresh();self.view:message(if changed then (if redo then "Redone." else "Undone.") else "No more history.")
 end
 function Controller:selectedCatalogAsset()
@@ -1637,6 +1653,14 @@ function Controller:setMode(mode)
  self.view:message(if mode=="Terrain" and self.brush.operation=="None" then "Terrain editing is idle. Choose a material or terrain operation."
   elseif mode=="Terrain" and self.brush.operation=="Clear" then "Drag to clear material, water, and local traction under the brush."
   elseif mode=="Terrain" then self.brush.operation.." Terrain · hold and drag on the ground. Escape cancels the stroke." elseif mode=="Move" then "Move • red X / blue Z slides; green Y raises or lowers." elseif mode=="Rotate" then "Rotate • choose a local axis, then drag the ring." elseif mode=="Select" then "Select an object or navigate the scene." elseif mode=="Resize" then "Resize • drag an enabled local axis. Red is width, green is height, and blue is length." elseif mode=="Scale" then "Scale • drag the green anchor to resize uniformly." else mode)
+end
+function Controller:updateCamera()
+ local scene=self.scene
+ if not scene then return end
+ self.pitch=Math.cameraPitch(self.pitch,self.focus.Y,self.distance)
+ local offset=Vector3.new(math.sin(self.yaw)*math.cos(self.pitch),math.sin(self.pitch),math.cos(self.yaw)*math.cos(self.pitch))*self.distance
+ scene.camera.CFrame=CFrame.lookAt(self.focus+offset,self.focus)
+ scene:updateTankScale(self.view,offset,self.distance)
 end
 function Controller:frameWorld() self.focus=Vector3.zero;self.distance=math.max(self.state.document.settings.width,self.state.document.settings.depth)*.95;self.pitch=1;self.yaw=.55 end
 function Controller:focusSelected()
@@ -1957,10 +1981,27 @@ function Controller:stopCamera()
  if self.cameraDrag then releaseEditorCursor() end
  self.cameraDrag=nil;self.cameraDelta=Vector2.zero
 end
-function Controller:beginCamera(input)
+function Controller:inputPoint(input)
+ if input.UserInputType~=Enum.UserInputType.Touch then return self:mousePosition() end
+ local p=input.Position
+ if not p then return self:mousePosition() end
+ return Math.guiPoint(Vector2.new(p.X,p.Y),game:GetService("GuiService"):GetInsetArea(Enum.ScreenInsets.None).Min)
+end
+
+function Controller:viewportOwnsInput(input)
+ local player=game:GetService("Players").LocalPlayer
+ local playerGui=player and player.PlayerGui
+ if not playerGui or not playerGui.GetGuiObjectsAtPosition then return false end
+ local p=self:inputPoint(input)
+ local hits=playerGui:GetGuiObjectsAtPosition(p.X,p.Y)
+ local first=hits[1]
+ return first~=nil and self.view:isScene(p) and (first==self.view.viewport or first:IsDescendantOf(self.view.viewport)),first and first.Name
+end
+
+function Controller:beginCamera(input,point)
  if demoOwnsCursor() then return false end
  if self.cameraDrag and self.cameraDrag.button==input.UserInputType then return true end
- if not self.active or not self.scene or self.terrainStroke or self.paused or UIS:GetFocusedTextBox() or self.view:isModal() or not self.view:isScene(self:mousePosition()) then return false end
+ if not self.active or not self.scene or self.terrainStroke or self.paused or UIS:GetFocusedTextBox() or self.view:isModal() or not self.view:isScene(point or self:mousePosition()) then return false end
  local button=input.UserInputType
  if button~=Enum.UserInputType.MouseButton2 and button~=Enum.UserInputType.MouseButton3 then return false end
  if self:gestureBlocksCamera() then return false end
@@ -1978,18 +2019,36 @@ function Controller:cameraAction(_,state,input)
  elseif self.cameraDrag and self.cameraDrag.button==input.UserInputType then return Enum.ContextActionResult.Sink end
  return Enum.ContextActionResult.Pass
 end
-function Controller:begin(input,processed)
- if self.paused or UIS:GetFocusedTextBox() or self.view:isModal() then return end
+function Controller:traceClick(input,result,id,handle)
+ if not Run:IsStudio() then return end
+ local kind=input.UserInputType
+ if kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.MouseButton2
+  and kind~=Enum.UserInputType.MouseButton3 and kind~=Enum.UserInputType.Touch then return end
+ local entry=id and self.state:find(id)
+ local target=if entry then string.format("%s [%s]",entry.name or entry.asset or entry.kind or "Tank start",id)
+  elseif id then tostring(id) else ""
+ local point=self:inputPoint(input)
+ print(string.format("[World Editor click] %s / %s / %s at %.0f, %.0f%s%s",
+  self.mode,tostring(kind),result,point.X,point.Y,
+  if target~="" then " / "..target else "",if handle then " / handle "..tostring(handle) else ""))
+end
+
+function Controller:begin(input,processed,viewportPoint)
+ local blocked=if self.paused then "paused" elseif UIS:GetFocusedTextBox() then "text field has focus"
+  elseif self.view:isModal() then "editor dialog is open" else nil
+ if blocked then self:traceClick(input,"Blocked: "..blocked);return end
  if input.UserInputType==Enum.UserInputType.MouseButton2 or input.UserInputType==Enum.UserInputType.MouseButton3 then
-  if not processed then self:beginCamera(input) end
+  local started=not processed and self:beginCamera(input,viewportPoint)
+  self:traceClick(input,if started then "Camera drag" else "Camera drag blocked")
   return
  end
- if self.cameraDrag then return end
+ if self.cameraDrag then self:traceClick(input,"Camera drag already active");return end
  local touch=input.UserInputType==Enum.UserInputType.Touch
- local mousePoint=if touch then Math.guiPoint(Vector2.new(input.Position.X,input.Position.Y),game:GetService("GuiService"):GetInsetArea(Enum.ScreenInsets.None).Min) else nil
+ local mousePoint=viewportPoint or (if touch then self:inputPoint(input) else nil)
  local point,origin,direction,mouse=self:pointer(mousePoint,self.motionDraft~=nil)
- if not origin or not direction or not self.view:isScene(mouse) then return end
+ if not origin or not direction or not self.view:isScene(mouse) then self:traceClick(input,"Outside editable viewport");return end
  if (self.placingStart or self.placingMarker) and self.markerSupportBlocked and (touch or input.UserInputType==Enum.UserInputType.MouseButton1) then
+  self:traceClick(input,"Placement blocked: no fitted support")
   self.view:message("No fitted support at the snapped point. Try nearer the center of the asset or turn off grid snapping.",true)
   return
  end
@@ -1997,12 +2056,14 @@ function Controller:begin(input,processed)
  if input.UserInputType~=Enum.UserInputType.MouseButton1 and not touch then return end
  if self.attaching then
   local id=self.scene:pick(origin,direction,mouse-self.view.viewport.AbsolutePosition,self.view.viewport.AbsoluteSize)
+  self:traceClick(input,"Attachment target",id)
   local child=self.state:find(self.attaching)
   if child and id then self:lockAttachment(child,self.state:find(id)) end
   return
  end
- if self.motionDraft then if not self.motionDrag then self:motionInput(input,point,mouse) end;return end
+ if self.motionDraft then self:traceClick(input,"Motion tool");if not self.motionDrag then self:motionInput(input,point,mouse) end;return end
  self:stopMotionPreview()
+ if self.mode=="Terrain" then self:traceClick(input,self.brush.operation) end
  if self.mode=="Terrain" and self.brush.operation=="Tunnel" then self:tunnelClick(point);return end
  if self.mode=="Terrain" and self.brush.paintEntireWorld then
   local material=self.brush.operation
@@ -2021,10 +2082,11 @@ function Controller:begin(input,processed)
   return
  end
  if touch then
-  if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:place(point)
+  if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:traceClick(input,"Placement");self:place(point)
   elseif self.mode~="Terrain" then
    local pixel=mouse-self.view.viewport.AbsolutePosition
    local id=self.scene:pick(origin,direction,pixel,self.view.viewport.AbsoluteSize)
+   self:traceClick(input,if id then "Picked" else "No object",id)
    if id then self.state:select(id);self:refresh() end
   end
   return
@@ -2046,7 +2108,7 @@ function Controller:begin(input,processed)
   end
   return
  end
- if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:place(point);return end
+ if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:traceClick(input,"Placement");self:place(point);return end
  local pixel=mouse-self.view.viewport.AbsolutePosition
  local painting=self.gesture
  if painting and painting.kind=="PaintSoundTrail" then
@@ -2093,6 +2155,7 @@ function Controller:begin(input,processed)
   end
  end
  local id,handle,choice,grabPoint=self.scene:pick(origin,direction,pixel,self.view.viewport.AbsoluteSize)
+ self:traceClick(input,if id or handle then "Picked" else "No object",id,handle)
  if id then self.state:select(id);self:refresh() end
  if self.mode=="Select" then
   if not id then self.state.selection={};self:refresh() end
@@ -2221,10 +2284,7 @@ function Controller:step(dt)
   self.focus+=(Vector3.new(-math.sin(self.yaw),0,-math.cos(self.yaw))*forward+Vector3.new(math.cos(self.yaw),0,-math.sin(self.yaw))*right+Vector3.new(0,vertical,0))*travel
   self.focus=Vector3.new(self.focus.X,math.max(0,self.focus.Y),self.focus.Z)
  end
- self.pitch=Math.cameraPitch(self.pitch,self.focus.Y,self.distance)
- local cameraOffset=Vector3.new(math.sin(self.yaw)*math.cos(self.pitch),math.sin(self.pitch),math.cos(self.yaw)*math.cos(self.pitch))*self.distance
- scene.camera.CFrame=CFrame.lookAt(self.focus+cameraOffset,self.focus)
- scene:updateTankScale(self.view,cameraOffset,self.distance)
+ self:updateCamera()
  if next(scene.soundMarkers) then scene:updateSoundMarkers() end
  if next(scene.markerBadges) then scene:updateMarkerLabels() end
  local point,origin,direction=self:pointer()
@@ -2381,7 +2441,28 @@ function Controller:enter(playtest)
  self.context.gameplay:setActive(false)
  self:loadSounds()
  releaseEditorCursor()
- if playtest and playtest.document and not (self.gameContexts:global().id==playtest.document.id and self.library.revisions[playtest.document.id]==playtest.revision) then
+ -- A Menu acknowledgement means the battlefield has already been left, even
+ -- when the player used its menu button instead of the test HUD's Return action.
+ local dialog=self.view.arenaDialog
+ if playtest then
+  local focused=UIS:GetFocusedTextBox()
+  if focused then
+   local chat=game:GetService("TextChatService")
+   local bar=chat and chat.FindFirstChildOfClass and chat:FindFirstChildOfClass("ChatInputBarConfiguration")
+   if not bar or bar.TextBox~=focused then focused:ReleaseFocus() end
+  end
+ end
+ self.view:resetPresentation()
+ self.library:hide()
+ self:closeSoundPicker()
+ if dialog.testing or dialog.hud or (playtest and dialog.frame.Visible) then
+  dialog.testing=nil
+  dialog:hide(true)
+ end
+ local replacing=playtest and playtest.document
+  and not (self.gameContexts:global().id==playtest.document.id and self.library.revisions[playtest.document.id]==playtest.revision)
+ local retainCamera=playtest and (playtest.arenaTest or playtest.document) and not replacing and self.focus~=nil
+ if replacing then
   local draft=Document.numberStarts(State.copy(playtest.document))
   self.state=State.new(draft);self.state.snap=false
   self.gameContexts:reset()
@@ -2389,6 +2470,7 @@ function Controller:enter(playtest)
   self.library.saved[draft.id]=State.copy(playtest.document)
  end
  self.active=true;self.gameContexts:display();self.paused=false;self.windowUnfocused=false;self.frame.Visible=true;self.view:setJsonOpen(false)
+ self.view:layout()
  self:refreshArenaPermissions()
  game:GetService("GuiService").SelectedObject=nil
  local function openScene()
@@ -2398,25 +2480,43 @@ function Controller:enter(playtest)
    return false,reason
   end
   self.scene=Scene.new(self.view.viewport,self.context.editorAssets,self.state.document)
-  self:frameWorld();self:refresh();self:updateGrid();self:setMode(self.mode)
+  if not retainCamera then self:frameWorld() end
+  self:updateCamera();self:refresh();self:updateGrid();self:setMode(self.mode)
   if playtest and playtest.openPlayground and self.state.document.id~="playground" then
    self.library:open(self.gameContexts:global(),"playground")
   end
   return true
  end
- local ready,readError=openScene()
- if not ready then
-  if not readError then self.view:message("Loading the asset library…") end
- end
+ local readError
  local function connect(event,fn) table.insert(self.runtime,event:Connect(fn)) end
  Actions:BindActionAtPriority("BattleWorksEditorCamera",function(...)return self:cameraAction(...)end,false,3000,Enum.UserInputType.MouseButton2,Enum.UserInputType.MouseButton3)
  -- Viewport-local delivery also works when UI marks the global event processed.
- connect(self.view.viewport.InputBegan,function(input) self:beginCamera(input) end)
+ local handled=setmetatable({},{__mode="k"})
+ local function beginPointer(input,processed,viewportLocal)
+  if not self.active or not self.scene or handled[input] then return end
+  local kind=input.UserInputType
+  local mouse=kind==Enum.UserInputType.MouseButton1 or kind==Enum.UserInputType.MouseButton2 or kind==Enum.UserInputType.MouseButton3
+  if processed and mouse and not viewportLocal then
+   local ownsInput,guiName=self:viewportOwnsInput(input)
+   if not ownsInput then
+    self:traceClick(input,if guiName then "UI hit: "..guiName else "Input handled before reaching the viewport")
+    return
+   end
+  end
+  handled[input]=true
+  self:begin(input,processed and not mouse,if mouse then self:inputPoint(input) else nil)
+ end
+ connect(self.view.viewport.InputBegan,function(input)
+  if demoOwnsCursor() then return end
+  if input.UserInputType==Enum.UserInputType.MouseButton1 then beginPointer(input,false,true)
+  else self:beginCamera(input,self:inputPoint(input)) end
+ end)
  connect(UIS.InputBegan,function(input,processed)
   if demoOwnsCursor() then return end
-  if input.UserInputType==Enum.UserInputType.Keyboard then self:key(input,processed) elseif self.scene then self:begin(input,processed) end
+  if input.UserInputType==Enum.UserInputType.Keyboard then self:key(input,processed) else beginPointer(input,processed) end
  end)
  connect(UIS.InputEnded,function(input)
+  handled[input]=nil
   if self.motionDrag and (self.motionDrag.input==input or input.UserInputType==Enum.UserInputType.MouseButton1) then
    local drag=self.motionDrag;self.motionDrag=nil
    if drag.canClose and not drag.moved and self.motionDraft then
@@ -2491,6 +2591,11 @@ function Controller:enter(playtest)
   readError=reason
   if loaded then self.view:message("Asset library ready.") end
  end)
+ -- Bind viewport controls before restoring the scene so a preview refresh
+ -- cannot leave a visible editor without its input handlers.
+ local ready
+ ready,readError=openScene()
+ if not ready and not readError then self.view:message("Loading the asset library…") end
 end
 function Controller:confirmLeave(proceed)
  local dialog=self.view.arenaDialog

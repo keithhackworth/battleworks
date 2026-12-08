@@ -345,6 +345,7 @@ function Scene:sync(document,catalog,preview)
  end end
  if not self.markersHidden then
   for _,marker in Markers.list(document) do
+   if self.hiddenZones and self.hiddenZones[marker.id] then continue end
    starts[marker.id]=true
    local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
    local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
@@ -1017,9 +1018,22 @@ function Scene:pick(origin,direction,pixel,viewportSize)
  end
  params.FilterDescendantsInstances={self.root}
  hit=self.world:Raycast(origin,direction*5000,params)
- if not hit then return nil end
- local p=hit.Instance
- while p and p~=self.world do local id=p:GetAttribute("EditorObjectId");if id then return id,nil,nil,hit.Position end;p=p.Parent end
+ if hit then
+  local p=hit.Instance
+  while p and p~=self.world do local id=p:GetAttribute("EditorObjectId");if id then return id,nil,nil,hit.Position end;p=p.Parent end
+ end
+ -- Native query misses can occur in a ViewportFrame. A rectangular Part
+ -- has exact analytic geometry, so recover the click without guessing mesh bounds.
+ local closest,distance=nil,math.huge
+ for id,record in self.models do
+  for _,part in Visual.parts(record.model) do
+   if part:IsA("Part") and part.Shape==Enum.PartType.Block and part.CanQuery then
+    local t=Math.blockHit(part.CFrame,part.Size,origin,direction)
+    if t and (t<distance or (t==distance and id<closest)) then closest,distance=id,t end
+   end
+  end
+ end
+ if closest then return closest,nil,nil,origin+direction*distance end
 end
 function Scene:destroy()
  for _,badge in self.markerBadges do badge:Destroy() end

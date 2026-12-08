@@ -1,0 +1,15 @@
+# BW control flow and functions
+
+Supported blocks include `if`/`elif`/`else`, `switch`/`case`/`default`, and `while`; labels and indentation are validated before actions execute. `while` reevaluates its condition and stops on false, null, zero, empty string, empty array, or empty dictionary. `for`, `break`, `continue`, and while-else are unsupported.
+
+Clock and synchronization calls include `get_clock`, `wait_for_clock`, `wait_for`, and `variable_has_changed`. Threads have independent instruction streams but share program variables, device ownership rules, CPU budget, lifecycle cleanup, and synchronization versions. User functions are top-level, bounded, and statically analyzed; function values, closures, imports, and arbitrary Luau are unsupported.
+
+`wait_for(name)` retains a variable reference and waits for an assigned value other than false or null. Zero, an empty string, and dictionaries satisfy this readiness wait. It returns status, reason, value, and version. It observes the version when it returns and does not mean “wait for the next assignment.” `variable_has_changed(name)` keeps a last-observed version per thread. Every root assignment increments the version, including an equal value. Mutating a nested field increments the named root written. Aliases share dictionary contents, but notifications belong to the written root name. `wait_for_clock` uses absolute arena simulation seconds and suspends only its caller.
+
+Thread blocks are top-level, use unique integer IDs within chassis capacity, and start together. Legacy top-level statements append to thread 1. Calls and waits preserve their continuations across grants. Shared variables and versions are cleared on Stop, error, death, replacement, and reset.
+
+Function headers are pre-registered before expressions are parsed. Signatures enforce exact positional arity and const/mutable parameter metadata. Function bodies compile to the same assignment, branch, switch, loop, call, and return instructions as top-level code. Function definitions emit no top-level execution instruction and have an implicit `return null` on fallthrough. Locals and parameters form a lexical local set, while unresolved names can read shared globals.
+
+The compiler performs bounded points-to and deep const/alias analysis across branches, rebindings, calls, returns, heap fields, and transitive writes. It rejects conflicting const/mutable views, const-derived mutation, unsafe unknown references, and shared const references across threads. Conservative rejection is intentional. `BWExecution.invoke` evaluates call arguments once, reserves mutable bindings, preserves the expression continuation across waits, and restores the caller frame and source location on return. Stack overflow is thread-local for command cleanup, while the program retains its error status.
+
+Stop, death, reset, replacement, and disconnect cancel VM/device work, wake waits with explicit failure where applicable, and clear invocation-owned state. See [runtime scheduling](../runtime/SCHEDULING.md) for execution order and cancellation.

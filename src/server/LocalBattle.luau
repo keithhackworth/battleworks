@@ -50,9 +50,31 @@ function Battle.resetTank(tank,size,index,reason,spawnPosition,spawnYaw)
 	tank.hitbox.CanQuery=true
  return true
 end
+function Battle.sandboxTarget(tanks,owner,previous,direction)
+ local roster={}
+ for id,tank in tanks do
+  if tank.sandbox and tank.owner==owner and (tank==previous or (tank.state.health>0
+   and not tank.state.publicRetired and not tank.state.waitingForSpawn and not tank.occupant)) then
+   table.insert(roster,{id=id,tank=tank})
+  end
+ end
+ table.sort(roster,function(a,b)
+  if a.tank.spawnIndex==b.tank.spawnIndex then return a.id<b.id end
+  return a.tank.spawnIndex<b.tank.spawnIndex
+ end)
+ for index,entry in roster do
+  if entry.tank==previous and #roster>1 then return roster[(index-1+direction)%#roster+1] end
+ end
+end
+
 function Battle.select(battle,kind)
-	local id=Battle.id(battle.owner,kind)
-	if (kind~="Boomer" and kind~="Rattler") or not battle.tanks[id] or id==battle.selected then return false end
+ local id=Battle.id(battle.owner,kind)
+ if kind=="SandboxNext" or kind=="SandboxPrevious" then
+  local target=Battle.sandboxTarget(battle.tanks,battle.owner,battle.tanks[battle.selected],if kind=="SandboxNext" then 1 else -1)
+  if not target then return false end
+  id=target.id
+ elseif kind~="Boomer" and kind~="Rattler" then return false end
+ if not battle.tanks[id] or id==battle.selected then return false end
 	local old=battle.tanks[battle.selected]
 	if old and not BW.running(old) then BW.clearInputs(old) end
 	battle.selected=id

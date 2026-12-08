@@ -1,0 +1,29 @@
+# World Editor gameplay markers
+
+Gameplay markers are editor metadata. They have no physical collision and are authored independently from placed assets, while their transforms and bindings are validated against fitted support geometry.
+
+## Placement and ownership
+
+The Gameplay Markers tool lists marker types directly. Hover or focus a marker type to preview its purpose in the bottom status bar. The status bar restores the latest editor message when the preview ends. The Place button stays visible above the independently scrolling marker list. Numbered starts retain their count and placement semantics; five starts remain the legacy play-test acceptance minimum, with three tanks per start. Every marker can be placed on terrain or on a solid asset. Placement stores fitted support height, and spawn/recovery validation checks support under the full tank footprint. Unsupported snap previews retain the last valid position. Duplicate and Delete use normal world history; View can hide marker geometry and labels.
+
+Selected markers expose X, Z, heading, and registered properties. Heading can be edited numerically or with the horizontal rotation ring. Team spawns show team color and heading; checkpoints show order and travel direction. A ground marker is a non-colliding sign at terrain/fitted support height with editable text, width, depth, and heading; play-facing text is broadcast-filtered.
+
+Marker identity is stable across rename and move. Deleting an asset removes any objective link in the same undoable edit. Asset objectives have a stable ID and optional team and game-mode scope. Validation provides a locate action for incompatible or missing marker bindings.
+
+## Objective markers
+
+**View → Zone Visibility** shows individual checkboxes for scoring, objective, occupancy, and configuration zones, with Select all or Unselect all at the top. Hidden zones are removed from viewport picking and rendering for that world in the current editor session. Visibility changes leave the world document and gameplay bindings intact.
+
+Checkpoints are non-colliding volumes with instance name, width, depth, height, and yaw. Ordered routes use authored sequence ID/order or explicit binding order. A participant must enter the next checkpoint; an early later checkpoint does not advance progress, and one continuous overlap counts once. Equivalent-checkpoint groups represent one stage. Direction, forward/reverse completion, lap, alternating, restartable, repeatable, points recipient, and destruction/respawn reset behavior are configured by the objective contract in [Arena gameplay](../arena/GAMEPLAY.md). A detected position discontinuity clears the attempt; earned points remain until match restart.
+
+Scoring and occupancy zones use the same transform and binding workflow. Zone entry scoring binds **Scoring zone** markers. **Objective zone** markers provide destination targets. The target picker reports an incompatible marker by name when a search finds it. Objective editing is scoped to one selected objective, and reset events, eligibility, scoring, occupancy, and finish outcome remain independently configurable.
+
+## Verification
+
+Test placement on terrain and fitted asset tops, heading and grid snapping, unsupported previews, stable IDs, objective deletion/rebinding, start capacity and separation, marker visibility, checkpoint direction/order, and full-footprint spawn/recovery safety. Validate a saved world and an Arena draft; editor-only marker presence is not proof of runtime readiness.
+
+## Configuration zones and numbered starts
+
+- **Configuration zone** places a blue Training Grounds configuration pad. Use the inspector to set its width, depth, and heading. Authored pads replace the default pads when playing that saved Training Grounds world. They do not enable garage actions in Arena matches.
+
+Start placement arms the next numbered area. Each holds three tanks; five are required to test. Place on clear supported ground; start centers must be 40 studs apart. Selected zones support ground drag, X/Z/yaw, and deletion. Opening a legacy two-spawn document leaves the stored source intact and requires placing numbered zones in the draft.

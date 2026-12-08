@@ -1,0 +1,49 @@
+# BattleWorks documentation and source routing
+
+Use this index before investigating a change. Start with the listed source modules and targeted tests; load another document only when an interface or failing test crosses that boundary. The BW routing indexes remain stable paths; `scripts/check.mjs` extracts examples from `BW_RUNTIME.md` and `BW_CORE_API_SPEC.md`, while the manual generator consumes the core API and scanner appendix paths.
+
+| Area | Read | Start in source | Targeted verification | Depends on |
+|---|---|---|---|---|
+| World Editor UI | [routing spec](WORLD_EDITOR_UI_SPEC.md), [workflow index](world-editor/WORKFLOW.md), [UI interaction](world-editor/UI_INTERACTION.md), [objects](world-editor/OBJECTS.md), [physics](world-editor/PHYSICS.md), [markers](world-editor/MARKERS.md), [terrain](world-editor/TERRAIN.md), [audio/motion](world-editor/AUDIO_MOTION.md) | `src/client/shell/WorldEditor*.luau`, `src/shared/WorldEditor*.luau` | `node scripts/check.mjs <luau-web-entry> 16` for BW editor, `28` for in-game editor, `29` for editor runtime, `35` for snapping | world document, assets, persistence |
+| World/game authoring | [authoring](world-editor/AUTHORING.md), [markers](world-editor/MARKERS.md), [validation](world-editor/VALIDATION.md) | `src/shared/WorldGameConfig.luau`, `WorldSettings.luau`, `WorldAuthoring.luau`, `src/server/ArenaRegistry.luau`, `ArenaRules.luau` | compiler, builder integration, Arena phase groups | persistence, assets, Arena runtime |
+| Editor persistence | [persistence](world-editor/PERSISTENCE.md), [HTTP storage](persistence/HTTP_STORAGE.md), [publication](arena/PUBLICATION.md) | `src/shared/WorldEditorDocument.luau`, `src/server/PlayerWorldService.luau`, `HttpWorldStore.luau`, `ArenaService.luau` | `node scripts/check.mjs <luau-web-entry> 30` for player worlds, `31`/`32` for published server flows, `33` for HTTP store | validation, auth, compiler |
+| World authoring and compiler | [compiler](worlds/COMPILER.md), [selector](worlds/SELECTOR.md) | `src/shared/WorldAuthoring.luau`, `src/server/WorldAuthoringStore.luau`, `src/server/StudioWorldSelector.luau` | `node --test tests/world-compiler.test.js tests/asset-persistence.test.js`, then checker groups `20`, `30`, and `35` as applicable | asset catalog, world persistence |
+| Persistence, revisions, publication | [HTTP storage](persistence/HTTP_STORAGE.md), [asset persistence](persistence/ASSET_PERSISTENCE.md), [publication contract](arena/PUBLICATION.md) | `src/server/PlayerWorld*.luau`, `src/server/HttpWorldStore.luau`, `src/server/ArenaService.luau` | `HttpWorldStore`, `PlayerWorldServerIntegration`, `BuilderServerIntegration` groups | auth, compiler, Arena resolver |
+| Arena runtime | [runtime contract](arena/RUNTIME.md), [gameplay primitives](arena/GAMEPLAY.md) | `src/server/Arena*.luau`, `src/server/LocalBattle.luau`, `src/shared/Arena*.luau` | `Battle.spec.luau`, `Combat.spec.luau`, `ArenaPhase*.spec.luau` | worlds, vehicles, ownership |
+| Matchmaking and voting | [matchmaking](arena/MATCHMAKING.md) | `src/server/ArenaQueue.luau`, `ArenaVoting.luau`, `ArenaPublicMatchmaking.luau` | `ArenaTransport.spec.luau`, `ArenaPhase*.spec.luau` | Arena runtime, publication |
+| BW language | [routing index](BW_LANGUAGE.md), [syntax](bw/language/SYNTAX.md), [devices](bw/language/DEVICES.md), [control flow](bw/language/CONTROL_FLOW.md), [safety](bw/language/SAFETY.md), [runtime index](BW_RUNTIME.md) | `src/shared/BWLexer.luau`, `BWParser.luau`, `BWExecution.luau`, `BWCommands.luau` | `node scripts/check.mjs <luau-web-entry> 6` for baseline BW, `7` execution, `9` loops, `10` scan loops, `15` executable docs, `16` editor, `17` functions, `55` scanner terrain | vehicles, scanner, editor |
+| Vehicles, physics, equipment | [components](vehicles/COMPONENTS.md), [motion](physics/MOTION_AND_FORCES.md), [aiming](physics/AIMING.md), [bus configuration](bw/BUS_CONFIGURATION.md) | `src/shared/Vehicle*.luau`, `TankSimulation.luau`, `BWDevices.luau`, `src/server/ProjectileSimulation.luau` | `Combat`, `Vehicle*`, `Physics`, `Aiming`, `BusConfiguration` groups | assets, Arena damage/spawn rules |
+| Assets and geometry | [paths](assets/PATHS.md), [geometry](assets/IMPORTED_GEOMETRY.md), [collision](assets/BULK_COLLISION.md) | `src/server/EditorAssetCatalog.luau`, `MeshCollisionFit.luau`, `src/shared/Asset*.luau` | `ImportedGeometry`, `AssetPaths`, `BulkAssetCollision` groups | world editor, physics |
+| Playground and sandbox | [sandbox](playground/SANDBOX.md), [chat](playground/CHAT.md) | `src/server/Playground*.luau`, `ProvingGrounds.luau`, `src/client/Playground*.luau` | `Playground*`, `InnovationLabClient` groups | Arena runtime, terrain |
+| UI shell | [framework](ui/FRAMEWORK.md), [application shell](ui/APPLICATION_SHELL.md) | `src/client/shell/*`, `src/client/init.client.luau` | `ApplicationShell.spec.luau` | editor, Arena transport |
+| Tank ownership | [ownership and persistence](TANK_OWNERSHIP_AND_PERSISTENCE_SPEC.md) | `src/server/PlayerTankPersistence.luau`, `OwnedLoadout.luau`, `src/shared/OwnedAssembly.luau` | `ArenaTestPossession`, ownership/persistence groups | vehicles, world storage |
+| Troubleshooting | [Studio startup](troubleshooting/STUDIO_STARTUP.md) | startup path in `src/server/init.server.luau`, `src/client/init.client.luau` | `ApplicationShell`, startup checks | shell and selected world |
+| Future work | [roadmap](roadmap/ROADMAP.md) | see each roadmap entry | use the owning area’s tests | do not load for routine fixes |
+| Player documentation | [manual export](BW_MANUAL_EXPORT.md), `BW_MANUAL.txt` | `tools/build-bw-manual.mjs`, `src/shared/BWManualAppendix.luau` | `node --test tests/bw-manual.test.js` | language specs |
+
+## Troubleshooting routing
+
+| Symptom | First read | First source/tests |
+|---|---|---|
+| Editor click, drag, focus, undo, or viewport issue | `world-editor/UI_INTERACTION.md` | `WorldEditorView/Scene/Controller`; `InGameWorldEditor`, `InGameEditorRuntime` |
+| Marker list, placement button, zone descriptions, or zone visibility | [Gameplay markers](world-editor/MARKERS.md), [UI interaction](world-editor/UI_INTERACTION.md) | `WorldEditorPresentation`, `WorldEditorView`, `WorldEditorController`, `WorldEditorScene`, `InGameEditorRuntime` |
+| Object damage, support, contact, or marker issue | `world-editor/PHYSICS.md`, `world-editor/MARKERS.md` | `WorldObjectGeometry`, `FootprintSupport`, marker/objective binding modules; geometry, editor, Arena tests |
+| Local Save & Play launch, spawn or return | [Preview validation](world-editor/VALIDATION.md), [workflow](world-editor/WORKFLOW.md) | `src/server/WorldTestContext.luau`, `tests/WorldTestContext.spec.luau`, `WorldLibrary`; integrated cursor handoff in `src/client/UI/App.luau`; `node scripts/check.mjs <luau-web-entry> 37` |
+| Save/load or revision conflict | [Editor persistence](world-editor/PERSISTENCE.md), then [HTTP storage](persistence/HTTP_STORAGE.md) for provider failures | `WorldLibrary`, `PlayerWorldService`, `WorldAuthoringStore`, `HttpWorldStore`; checker groups `30`–`33` |
+| World JSON, transform, asset identity, or validation issue | `worlds/COMPILER.md`, asset docs | `WorldAuthoring`, `WorldObjectGeometry`, `EditorAssetCatalog`; compiler and imported-geometry tests |
+| Match start, teams, spawn, respawn, score, or damage issue | `arena/RUNTIME.md`, `arena/GAMEPLAY.md` | `ArenaMatch*`, `ArenaMarkerValidation`, `ArenaSpawnSafety`, `WorldSettings`, `LocalBattle`; `Battle`, `Combat`, `ArenaPhase*` |
+| Queue, vote, handoff, or published combination issue | `arena/MATCHMAKING.md`, `arena/PUBLICATION.md` | `ArenaQueue`, `ArenaVoting`, `ArenaTransport`; transport and phase tests |
+| BW parse, compile, or value issue | `bw/language/SYNTAX.md`, `bw/language/SAFETY.md`, `bw/runtime/VALUES.md` | `BWLexer`, `BWParser`, `BWValue`, `BWFunctionAnalysis`; syntax/value/core API groups |
+| BW cost, wait, queue, device, or lifecycle issue | `bw/language/DEVICES.md`, `bw/runtime/SCHEDULING.md`, `bw/runtime/DEVICES.md` | `BWExecution`, `BWDevices`, `BWChassis`; execution/queue/lifecycle groups |
+| BW allocations, device performance, radar range or best-effort behavior | [Bus configuration](bw/BUS_CONFIGURATION.md), [legacy best-effort arguments](bw/language/DEVICES.md#legacy-best-effort-arguments) | `BWChassis`, `BWDevices`, `BWCommands`; bus and scanner groups |
+| BW editor, output, stale callback, or focus issue | `bw/runtime/EDITOR.md` | `BWIDE`, `BWEditorController`, `BWEditorWindow`; editor/status/retention groups |
+| Vehicle motion, collision, aim, or equipment issue | `vehicles/COMPONENTS.md`, physics docs | `VehicleMotion`, `TankSimulation`, `ProjectileSimulation`; vehicle/physics/combat groups |
+| Manual export or handbook mismatch | `BW_MANUAL_EXPORT.md` | `tools/build-bw-manual.mjs`; `tests/bw-manual.test.js` |
+
+The index is routing metadata, not a second specification. When a responsibility moves, update this table, links, source entry points, and targeted tests in the same change.
+
+| Changed responsibility | Contract and source | Targeted checker group |
+|---|---|---|
+| Game creation, Game Rules and detail dialogs, Global defaults, and legacy import | [Authoring](world-editor/AUTHORING.md), [coverage audit](world-editor/GAME_RULE_COVERAGE.md), [publication](arena/PUBLICATION.md). `ArenaEditorDialog`, `WorldGameEditor`, `WorldGameRuleSections`, `WorldEditorGameContexts`, `ArenaService`, `ArenaCompatibility` | 28, `InGameEditorRuntime`; 101, `WorldGameAuthoring` |
+| Sandbox deployment and Arena test possession | [Test modes](world-editor/VALIDATION.md). `WorldSettings`, `LocalBattle`, `BattleRoyale`, `ArenaEditorHost`, `ArenaMatchSetup` | 30, `PlayerWorldServerIntegration`; 102, `ArenaTestPossession` |
+| Fitted structural seams | [Footprint support](physics/FOOTPRINT_SUPPORT.md). `WorldObjectGeometry`, `FootprintSupport` | 40, `FootprintSupport`; 30 for fitted-catalog integration |

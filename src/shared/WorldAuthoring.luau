@@ -178,7 +178,15 @@ function Authoring.load(raw)
  end
  Data.keys(raw,{authoringVersion=true,global=true,defaults=true,games=true})
  if raw.defaults~=nil then
-  Data.keys(raw.defaults,{rules=true})
+  Data.keys(raw.defaults,{rules=true,world=true})
+  local policy=raw.defaults.world
+  if policy then
+   Data.keys(policy,{thumbnail=true,privateCompetition=true,officialCatalog=true})
+   Data.asset(policy.thumbnail)
+   for _,key in {"privateCompetition","officialCatalog"} do
+    assert(policy[key]==nil or type(policy[key])=="boolean","Invalid Global eligibility policy")
+   end
+  end
   assert(raw.defaults.rules==nil or type(raw.defaults.rules)=="table","Invalid Global rule defaults")
   for key in raw.defaults.rules or {} do assert(Data.id(key),"Invalid Global rule identifier") end
  end

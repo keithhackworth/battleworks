@@ -61,6 +61,19 @@ invalid.gameplay.markers[1].properties.elevation=6
 assert(Validation.teamSpawns(invalid,invalid.gameplay.markers),"an elevated mark can use a fitted support deck")
 invalid.objects[1].bounds[3]=4
 assert(not Validation.teamSpawns(invalid,invalid.gameplay.markers),"a deck must support the sampled footprint")
+do
+ local Contacts=require("VehicleContacts")
+ local Settings=require("WorldSettings")
+ local wall=Contacts.polygon("rock",{Vector3.new(0,0,0),Vector3.new(20,0,0),Vector3.new(0,0,20)},0,8)
+ local corner=Vector3.new(18,0,18)
+ assert(Settings.blocked(corner,wall,5) and not Settings.spawnBlocked(corner,wall,5),
+  "empty corners of a fitted collider's bounding box do not block a spawn")
+ assert(Settings.spawnBlocked(Vector3.new(7,0,7),wall,5),"actual fitted collider still blocks a spawn")
+ local floor=Contacts.polygon("rock top",{Vector3.new(0,0,0),Vector3.new(100,0,0),Vector3.new(0,0,20)},0,8)
+ floor.surface={vertices={Vector3.zero},up=Vector3.new(-.08,1,0).Unit,position=Vector3.new(50,4,10),extents=Vector3.new(50,4,10)}
+ assert(not Settings.spawnBlocked(Vector3.new(10,.8,5),floor,5,true),"distant high vertex does not block a supported start")
+ assert(Settings.spawnBlocked(Vector3.new(10,0,5),floor,5,true),"rock surface protruding into the local footprint still blocks")
+end
 
 local owner=11941550154
 local authorize=Authorization.new(tostring(owner))

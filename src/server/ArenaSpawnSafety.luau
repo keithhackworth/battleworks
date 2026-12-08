@@ -23,7 +23,7 @@ function Safety.clear(slot,pose,settings,objects,tanks,except)
  end
  if objects then
   for _,body in objects:obstacles() do
-   if Settings.blocked(origin,body,footprint) then return false end
+   if Settings.spawnBlocked(origin,body,footprint,pose.elevated) then return false end
   end
  end
  for _,offset in {Vector2.zero,Vector2.new(footprint,0),Vector2.new(-footprint,0),Vector2.new(0,footprint),Vector2.new(0,-footprint)} do

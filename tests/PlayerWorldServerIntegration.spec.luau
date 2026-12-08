@@ -60,7 +60,7 @@ check(loaded.ok and loaded.document.objects[2].position[2]==8 and loaded.documen
 check(table.concat(loaded.document.settings.terrain.heights,",")==savedHeights,"server save and reload preserves the sculpted hill and pit exactly")
 check(rampProxy.CFrame.Position.Y>8 and math.abs(rampProxy.CFrame.UpVector.Z)>.1,"saved tilted item loads with an elevated oriented collision proxy")
 session.OnServerEvent:Fire(first,"Enter",3);advance(4)
-check(snapshots[boomerId] and snapshots[rattlerId] and not snapshots["102"],"saved-world entry preserves owned tank collections without orphaned opponents")
+check(snapshots[boomerId] and snapshots[require("LocalBattle").id(first.UserId,"Rattler")] and not snapshots["102"],"saved-world entry preserves owned tank collections without orphaned opponents")
 check(math.abs(snapshots[boomerId].position.Z-34.5)<1e-5,"existing tank spawn code consumes saved settings")
 command.throttle=1
 local peak=snapshots[boomerId].position.Y
@@ -117,7 +117,7 @@ do
 end
 players.PlayerRemoving:Fire(third);session.OnServerEvent:Fire(second,"Leave",4)
 players.PlayerRemoving:Fire(first);advance(4)
-check(not snapshots[boomerId] and not snapshots[rattlerId],"disconnect removes every owned tank from saved-world battle")
+check(not snapshots[boomerId] and not snapshots[require("LocalBattle").id(first.UserId,"Rattler")],"disconnect removes every owned tank from saved-world battle")
 players.PlayerAdded:Fire(first)
 check(#worlds.OnServerInvoke(first,"List").worlds==0,"Studio session saves cleaned when their owner disconnects")
 do
@@ -179,10 +179,14 @@ end
 do
  advance(60)
  local sharedWorld=worlds.OnServerInvoke(first,"Load","bridge_sandbox")
+ local rules={}
+ for key,spec in require("ArenaDefinitions").worldAuthoring().rules do
+  if key~="duration" then rules[key]=spec.default end
+ end
  local save=worlds.OnServerInvoke(first,"SaveAuthoring",{
   id="bridge_sandbox",worldRevision=sharedWorld.revision,revision=0,requestId="scope_first",
-  document={authoringVersion=1,global=sharedWorld.document,games={
-   {id="game_a",name="Game A",category="Bridges",overrides={{id="deck",properties={{path="tint",op="set",value={25,75,125}}}}}},
+  document={authoringVersion=1,global=sharedWorld.document,defaults={rules={duration=134},world={thumbnail="456",privateCompetition=false}},games={
+   {id="game_a",name="Game A",category="Bridges",definition={rules=rules},overrides={{id="deck",properties={{path="tint",op="set",value={25,75,125}}}}}},
    {id="game_b",name="Game B",category="Racing",exclusions={"deck"}},
   }},
  })
@@ -192,7 +196,12 @@ do
  check(update.ok and update.revision==2,"Global can be edited through its existing revision API")
  local opened=worlds.OnServerInvoke(first,"LoadEditing","bridge_sandbox")
  local resolve=require("WorldAuthoring").resolve
- local a=opened.ok and resolve(opened.authoring.document,"game_a")
+ local a,resolvedRules=resolve(opened.authoring.document,"game_a")
+ check(opened.authoring.document.defaults.world.thumbnail=="456" and opened.authoring.document.defaults.world.privateCompetition==false
+  and resolvedRules.definition.rules.duration==134,"Global policy and inherited rules survive the production storage boundary")
+ for key,value in rules do
+  check(resolvedRules.definition.rules[key]==value,"Round-trip game rule "..key)
+ end
  local b=opened.ok and resolve(opened.authoring.document,"game_b")
  check(a and #a.objects==3 and a.objects[3].tint[2]==75 and a.objects[3].scale==5
   and b and #b.objects==2 and not opened.document.objects[3].tint,
@@ -227,6 +236,101 @@ do
  advance(60)
  local stale=worlds.OnServerInvoke(first,"SandboxPlay",{id="bridge_sandbox",revision=opened.revision,gameId=game.id,gameRevision=saved.revision-1})
  check(not stale.ok and stale.message:find("Game configuration changed",1,true),"sandbox rejects a stale game revision")
+end
+do
+ advance(60)
+ local world=require("WorldEditorDocument").editorFresh()
+ world.id="two_start_sandbox"
+ world.spawns={{id="start_1",slot=1,position={-32,0,0},heading=90},{id="start_2",slot=2,position={32,0,0},heading=270}}
+ local saved=worlds.OnServerInvoke(first,"Save",{document=world,revision=0})
+ check(saved.ok,"a world with two starts saves")
+ local launched=worlds.OnServerInvoke(first,"SandboxPlay",{id=world.id,revision=1})
+ check(launched.ok,"Save & Play Sandbox launches a world with two starts")
+ session.OnServerEvent:Fire(first,"Enter",5);advance(4)
+ check(snapshots[boomerId] and snapshots[require("LocalBattle").id(first.UserId,"Rattler")] and snapshots[boomerId].position.X==-32 and snapshots[require("LocalBattle").id(first.UserId,"Rattler")].position.X==32,
+  "Save & Play Sandbox deploys a tank at each authored start")
+ session.OnServerEvent:Fire(first,"Leave",6);advance(4)
+ check(not snapshots[boomerId] and not snapshots[require("LocalBattle").id(first.UserId,"Rattler")],"both temporary sandbox tanks are cleaned up after leaving")
+end
+do
+ advance(60)
+ local world=require("WorldEditorDocument").editorFresh()
+ world.id="marker_sandbox"
+ local markers=require("GameplayMarkers")
+ local left=markers.new("TeamSpawn","team_left",-36,0)
+ left.team="alpha"
+ local right=markers.new("IndividualSpawn","individual_right",36,0)
+ world.gameplay.markers={left,right}
+ check(worlds.OnServerInvoke(first,"Save",{document=world,revision=0}).ok,"gameplay spawn markers save without numbered starts")
+ check(worlds.OnServerInvoke(first,"SandboxPlay",{id=world.id,revision=1}).ok,"Save & Play Sandbox accepts gameplay spawns without Arena Configuration")
+ session.OnServerEvent:Fire(first,"Enter",7);advance(4)
+ local rattler= snapshots[require("LocalBattle").id(first.UserId,"Rattler")]
+ check(snapshots[boomerId] and rattler and snapshots[boomerId].position.X==-36 and rattler.position.X==36,
+  "sandbox places tanks at both gameplay markers")
+ select.OnServerEvent:Fire(first,"SandboxNext");advance(4)
+ check(selected()==require("LocalBattle").id(first.UserId,"Rattler"),"Sandbox next selects the second tank")
+ select.OnServerEvent:Fire(first,"SandboxPrevious");advance(4)
+ check(selected()==boomerId,"Sandbox previous selects the first tank")
+ select.OnServerEvent:Fire(first,"SandboxPrevious");advance(4)
+ check(selected()==require("LocalBattle").id(first.UserId,"Rattler"),"Sandbox previous wraps to the last tank")
+ session.OnServerEvent:Fire(first,"Leave",8);advance(4)
+end
+do
+ local geometry=require("WorldObjectGeometry")
+ local contacts=require("VehicleContacts")
+ local settings=require("WorldSettings")
+ local profiles={}
+ for _,item in sandboxProfiles do profiles[item.model]=item.collider end
+ local bodies={}
+ local objects=require("WorldObjects").new()
+ for index,asset in {
+  {"Forest/rocks-low",{-88.41464614868164,0,-89.56025695800781},{0,0,0},{1,.52276611328125,1},49.562108428979389},
+  {"Forest/rocks-low",{21.97016143798828,0,-88.22451782226563},{0,0,0},{1,.52276611328125,1},49.562108428979389},
+  {"Forest/rope_bridge",{-33.394843101501468,8.532841682434082,-88.92108154296875},{0,358.74191950332246,359.8242981608926},
+   {1.0411063432693482*1.6840679507777119,.47294366359710696,.8011062145233154},45},
+ } do
+  local name,position,rotation,bounds,scale=table.unpack(asset)
+  local profile=profiles[name]
+  local box=geometry.from(position,rotation,bounds,scale,{profile.widthFraction,profile.heightFraction,profile.depthFraction})
+  local faces=geometry.faces(box,profile.faces,profile.bases,profile.walls)
+  local record={solid=true,proxy={Parent=true},geometries=faces,bodies={}}
+  objects.records[tostring(index)]=record
+  for faceIndex,face in faces do
+   face.assetId=tostring(index)
+   local body=contacts.polygon("world:"..index..":"..faceIndex,face.points,face.position.Y-face.extents.Y,face.position.Y+face.extents.Y,face.wall)
+   if body then body.surface=face;table.insert(bodies,body);table.insert(record.bodies,body) end
+  end
+ end
+ local world={width=230,depth=230,zones={},spawns={}}
+ local alpha=settings.sandboxSpawn(world,"Boomer",1,bodies,{position={-89.91167449951172,0,-90.62699127197266},
+  elevation=19.82469940185547,heading=138.40980098588114})
+ local bravo=settings.sandboxSpawn(world,"Rattler",2,bodies,{position={-45.15275573730469,0,-26.31386947631836},heading=0})
+ check(alpha and math.abs(alpha.Y-19.82469940185547)<.01 and bravo and bravo.Y==0,
+  "bridge2 fitted rock and ground spawn both pass sandbox clearance")
+ local sim=require("TankSimulation")
+ local components=require("VehicleComponents")
+ local env={size=Vector2.new(230,230),rocks={},logs={},trees={},zones={},worldObjects=objects}
+ local drive=require("InputCommand").neutral()
+ drive.throttle=1
+ for _,direction in {-1,1} do
+  local z=-88.9
+  local x=-33.4
+  local y=assert(objects:support(x,z,40))
+  local tank=sim.new(Vector3.new(x,y,z),"Boomer")
+  tank.yaw=-direction*math.pi/2-.02196
+  local reachedTower=false
+  for _=1,540 do
+   sim.step(tank,drive,1/60,env.size,env,true)
+   local hull=contacts.body("tank",tank,components.get(tank).Chassis)
+   contacts.solve({hull},bodies,1/60)
+   sim.reconcileGround(tank,env)
+   if (if direction<0 then tank.position.X< -67 else tank.position.X> 8) then
+    local _,face=objects:support(tank.position.X,tank.position.Z,tank.position.Y+.5)
+    if face and face.assetId==(if direction<0 then "1" else "2") then reachedTower=true;break end
+   end
+  end
+  check(reachedTower,"bridge2 tank drives from the fitted bridge onto the tower at end "..direction)
+ end
 end
 print(string.format("Player worlds production server integration passed: %d assertions",count))
 end -- server fixture

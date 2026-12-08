@@ -281,6 +281,12 @@ end
   request("Exit")
   return Enum.ContextActionResult.Sink
  end,false,3000,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
+ UIS.InputBegan:Connect(function(event,processed)
+  if processed or event.KeyCode~=Enum.KeyCode.N or not reading or not reading.sandbox
+   or session.mode~="Battle" or UIS:GetFocusedTextBox() or not gameplay:canCycleTestTank() then return end
+  local previous=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+  request(if previous then "SandboxPrevious" else "SandboxNext")
+ end)
  local worldSession=not inLab and network:FindFirstChild("BattleSession")
  if worldSession then
   worldSession.OnClientEvent:Connect(function(requestId,_,message)

@@ -7,6 +7,6 @@
   For published servers, configure BattleWorksLiveWorlds using the private live
   key (/tmp/battleworks-http-credentials/Live-key.txt).
 
-Full setup guide (docs/HTTP_WORLD_STORAGE.md)
+Full setup guide (docs/persistence/HTTP_STORAGE.md)
 
 

@@ -87,6 +87,9 @@ function Presentation.install(view, context, ui)
 	view.saveStatus=text(hintWell,"SaveStatus","",16)
  view.saveStatus.TextTruncate=Enum.TextTruncate.AtEnd
  view.saveStatus.TextSize=11
+ view.gameRules=button(hintWell,"GameRules","Game Rules",UDim2.fromScale(.46,1),UDim2.fromScale(.54,0))
+ view.gameRules.Visible=false
+ Skin.button(view,view.gameRules,{size=11})
  view.gameReadiness=button(hintWell,"GameReadiness","Game setup",UDim2.fromScale(.54,1),UDim2.fromOffset(0,0))
  view.gameReadiness.Visible=false
  Skin.button(view,view.gameReadiness,{size=11})
@@ -194,13 +197,43 @@ function Presentation.install(view, context, ui)
 		table.insert(materialChoices, control)
 	end
 	local materialHeight = 50
-	view.startPlacement = button(quick, "PlaceStart", "Place start zone")
+	local markerDescriptions = {
+		LegacyStart = "Numbered start: deploys up to three tanks in a world play test.",
+		TeamSpawn = "Team spawn: deploys one tank for the assigned team.",
+		TeamSpawnGroup = "Team spawn group: deploys several tanks for the assigned team.",
+		IndividualSpawn = "Individual spawn: deploys one participant in a format without teams.",
+		RaceStart = "Race start: places a racer at the start of a course.",
+		RaceCheckpoint = "Checkpoint: marks a stage on an ordered course.",
+		RaceFinish = "Race finish: marks the finish line for a race course.",
+		RaceRecovery = "Race recovery: provides a return point for a checkpoint recovery policy.",
+		ObjectiveZone = "Objective zone: provides a destination target. Use a Scoring zone for entry scoring.",
+		ScoringZone = "Scoring zone: binds to Zone entry scoring. Points are awarded on eligible entry.",
+		OccupancyZone = "Occupancy zone: binds to Zone occupancy. Progress depends on who stays inside.",
+		GroundLabel = "Ground marker: places a text label on the map.",
+		ConfigurationZone = "Training configuration zone: places a pad for changing equipment in Training Grounds.",
+	}
+	view.startPlacement = button(view.left, "PlaceStart", "Place start zone")
+	view.startPlacement.TextWrapped = true
+	view.startPlacement.TextSize = 12
 	view.markerTypes = {}
-	quickGroups.Start = {view.startPlacement}
+	quickGroups.Start = {}
+	local hoveredMarker, focusedMarker
+	local function previewMarker()
+		local kind = hoveredMarker or focusedMarker
+		view:previewMessage(kind and markerDescriptions[kind])
+	end
 	for _, kind in Markers.order do
 		local choice = button(quick, "MarkerType_" .. kind, Markers.types[kind].label)
 		view.markerTypes[kind] = choice
 		table.insert(quickGroups.Start, choice)
+		view:on(choice.MouseEnter, function() hoveredMarker = kind; previewMarker() end)
+		view:on(choice.MouseLeave, function()
+			if hoveredMarker == kind then hoveredMarker = nil; previewMarker() end
+		end)
+		view:on(choice.SelectionGained, function() focusedMarker = kind; previewMarker() end)
+		view:on(choice.SelectionLost, function()
+			if focusedMarker == kind then focusedMarker = nil; previewMarker() end
+		end)
 	end
 
 	local contextPanels, actionGrids, subPanels, subGrids = {}, {}, {}, {}
@@ -262,7 +295,7 @@ function Presentation.install(view, context, ui)
 		put(window, controls)
 		for _, control in ipairs(controls) do
 			control.Size = UDim2.new(1, 0, 0, 31)
-			if control:IsA("TextButton") then view:on(control.Activated, closeDropdown) end
+			if control:IsA("TextButton") and control ~= view.zoneVisibility then view:on(control.Activated, closeDropdown) end
 		end
 		dropdowns[name] = window
 		dropdownCounts[name] = #controls
@@ -272,6 +305,49 @@ function Presentation.install(view, context, ui)
 	view.terrainVisibility = button(toolbar, "TerrainVisibility", "Hide Terrain")
 	view.scaleVisibility = button(toolbar, "ScaleVisibility", "Hide Tank Scale")
 	view.markerVisibility = button(toolbar, "MarkerVisibility", "Hide Gameplay Markers")
+	view.zoneVisibility = button(toolbar, "ZoneVisibility", "Zone Visibility  ›")
+	local zones = dropdown("Zones", {})
+	function view:showZoneVisibility(entries, hidden, change)
+		closeDropdown()
+		for _, row in zones:GetChildren() do
+			if row:IsA("GuiObject") then row:Destroy() end
+		end
+		local all = button(zones, "AllZones", "")
+		local rows = {}
+		local function update()
+			local allVisible = true
+			for index, entry in ipairs(entries) do
+				local visible = not hidden[entry.id]
+				rows[index].Text = (if visible then "☑  " else "☐  ") .. entry.label
+				allVisible = allVisible and visible
+			end
+			all.Text = if #entries == 0 then "No zone markers" elseif allVisible then "☑  Unselect all" else "☐  Select all"
+			return allVisible
+		end
+		all.Size = UDim2.new(1,-5,0,31)
+		for index, entry in ipairs(entries) do
+			local row = button(zones, "ZoneMarker", "")
+			row.LayoutOrder = index
+			row.Size = all.Size
+			row.TextTruncate = Enum.TextTruncate.AtEnd
+			rows[index] = row
+			row.Activated:Connect(function()
+				change({entry}, not hidden[entry.id])
+				update()
+			end)
+		end
+		all.Activated:Connect(function()
+			if #entries == 0 then return end
+			change(entries, update())
+			update()
+		end)
+		update()
+		dropdownCounts.Zones = #entries + 1
+		zones.CanvasPosition = Vector2.zero
+		zones.Visible = true
+		menuShield.Visible = true
+		self:layout()
+	end
 	local fileControls = {view.newWorld, view.openWorld}
 	if context.royale then table.insert(fileControls, view.openPlayground) end
 	view.back.Text = if context.integratedEditor then "Leave Editor" else "Main Menu"
@@ -280,7 +356,7 @@ function Presentation.install(view, context, ui)
 	local sensitivityLabel = text(toolbar, "SensitivityHeading", "Camera sensitivity", 24)
 	view.focusSelected = button(toolbar, "FocusSelected", "Focus Selected  •  F")
 	dropdown("View", {view.terrainVisibility, view.soundVisibility, sensitivityLabel, view.cameraSensitivity,
-		view.frameWorld, view.focusSelected, view.scaleVisibility, view.markerVisibility, view.traversability, view.inspect})
+		view.frameWorld, view.focusSelected, view.scaleVisibility, view.markerVisibility, view.zoneVisibility, view.traversability, view.inspect})
 	view.arenaGames = button(toolbar, "ArenaGameManager", "Game Mode Manager")
 	dropdown("Games", {view.arenaGames})
 	view.authoringDropdown=dropdown("Context", {})
@@ -391,9 +467,10 @@ function Presentation.install(view, context, ui)
 			LayoutOrder = 10 + 2 * index, Size = UDim2.new(1,-8,0,28), Text = "", ClearTextOnFocus = false,
 			TextColor3 = cream, BackgroundColor3 = olive, Font = Enum.Font.Code, TextSize = 14})
 	end
-	view.arenaWorld = button(settingsList, "ArenaConfiguration", "Arena Configuration")
-	view.arenaWorld.LayoutOrder = 20
-	Skin.button(view, view.arenaWorld)
+	view.worldProfile = button(settingsList, "WorldProfile", "World identity, eligibility & defaults")
+	view.worldProfile.LayoutOrder = 20
+	Skin.button(view,view.worldProfile)
+	view:on(view.worldProfile.Activated,function() settingsShield.Visible=false end)
 	local settingsClose = button(settings, "Done", "Done", UDim2.new(1,-16,0,30), UDim2.new(0,8,1,-35))
 	settingsList.Size = UDim2.new(1,0,1,-42)
 	settings.Size = UDim2.fromScale(0.84,0.85)
@@ -810,6 +887,11 @@ function Presentation.install(view, context, ui)
 			if name == "Placement" and fitMode == nil then controls.Visible = false end
 			sectionHeaders[controls].Visible = controls.Visible
 		end
+		self.startPlacement.Visible = contextPanels.Start.Visible
+		if not self.startPlacement.Visible and (hoveredMarker or focusedMarker) then
+			hoveredMarker, focusedMarker = nil, nil
+			previewMarker()
+		end
 		for name, controls in pairs(subPanels) do
 			controls.Visible = name == current and (selected or name ~= "Motion")
 			sectionHeaders[controls].Visible = controls.Visible
@@ -898,6 +980,10 @@ function Presentation.install(view, context, ui)
 				local dropWidth = math.min(223, w)
 				area(dropdowns[name], math.clamp(x, 0, math.max(0, w - dropWidth)), top, dropWidth, math.min(count * 33, h - top))
 			end
+			if name == "View" then
+				local width = math.min(290, w)
+				area(zones, math.clamp(x, 0, math.max(0, w - width)), top, width, math.min(dropdownCounts.Zones * 33, h - top))
+			end
 			offset += menuWidth + 6
 		end
 		area(self.left, 0, top, left, h - top - status)
@@ -940,7 +1026,13 @@ function Presentation.install(view, context, ui)
 			local reserved = if subPanels[name] then subPanels[name].Size.Y.Offset + 19 else 0
 			local sectionTop = contextualTop + reserved
 			area(sectionHeaders[controls], 3, sectionTop, left - 6, 18)
-			if name == "Terrain" then
+			if name == "Start" then
+				local buttonHeight = 36
+				area(self.startPlacement, 5, sectionTop + 20, left - 10, buttonHeight)
+				actionGrids[name].CellSize = UDim2.fromOffset(subWidth, 27)
+				local listTop = sectionTop + 24 + buttonHeight
+				area(controls, 0, listTop, left, available - listTop)
+			elseif name == "Terrain" then
 				terrainSection(actionGrids[name])
 				area(controls, 0, sectionTop + 18, left, terrainHeight)
 				local tailTop = sectionTop + 19 + terrainHeight
@@ -980,7 +1072,8 @@ function Presentation.install(view, context, ui)
 		area(statusFlow, 0, 1, messageWidth, messageHeight - 2)
 		area(self.saveStatus,contextWidth*.55,if separateWells then 6 else 0,contextWidth*.45-4,13)
 		area(hintFlow,0,0,contextWidth*.55,contextHeight)
-		area(self.gameReadiness,0,0,contextWidth*.54,contextHeight)
+		area(self.gameReadiness,0,0,contextWidth*.28,contextHeight)
+		area(self.gameRules,contextWidth*.28,0,contextWidth*.26,contextHeight)
 		area(self.status, 6, if separateWells then 6 else 0, messageWidth - 16, 16)
 		area(self.hint, 6, if separateWells then 6 else 0, contextWidth - 16, 13)
 		self.hint.TextSize = if separateWells then 11 else 10

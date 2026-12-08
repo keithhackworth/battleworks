@@ -4,7 +4,7 @@ Retaliator Mesh is an optional reactive damage sensor. It uses the same 100-poin
 
 ## Try the example
 
-Select **Retaliator Mesh** in the [Innovation Lab](INNOVATION_LAB.md). The Lab equips and powers the Mesh on its experimental tank. The Playground Garage leaves lab equipment unavailable.
+Select **Retaliator Mesh** in the [Innovation Lab](roadmap/ROADMAP.md). The Lab equips and powers the Mesh on its experimental tank. The Playground Garage leaves lab equipment unavailable.
 
 Classic Garage still supports custom setup. Free at least 25 bus points, select **Equip Retaliator Mesh**, and set its allocation to 25% or more before saving. To try the example there, run `programs/examples/retaliator-mesh.bw` from the BW Editor on a tracked Boomer with drivetrain power.
 

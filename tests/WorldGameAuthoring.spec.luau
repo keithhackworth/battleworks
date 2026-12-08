@@ -97,6 +97,11 @@ bridge,pieces=fixture(1,"Bridges")
 race,course=fixture(3,"Racing")
 pieces.definition.rules.equipment="CannonOnly"
 local drafts=bridge.authoring
+drafts.defaults={rules={spawnProtection=8},world={thumbnail="123456789",privateCompetition=true}}
+for key,spec in schema.rules do
+ if pieces.definition.rules[key]==nil and key~="spawnProtection" then pieces.definition.rules[key]=spec.default end
+end
+course.definition.rules.spawnProtection=0
 drafts.global.gameplay.sourceIdentity="fixture_world"
 drafts.global.name="Shared arena"
 course.additions={markers=race.authoring.global.gameplay.markers}
@@ -142,6 +147,20 @@ assert(authoredDeck.name=="Published bridge deck" and authoredDeck.name~=deck.na
 assert(read(firstRace).mode.rules.raceEnabled and not read(firstRace).mode.rules.weapons)
 assert(read(firstRace).metadata.objectiveBindings[course.id][course.definition.rules.raceRoute])
 assert(read(bridges).mode.rules.environmentKills and not read(bridges).mode.rules.raceEnabled)
+assert(bridges.summary.thumbnail=="123456789" and read(bridges).worldPolicy.privateCompetition)
+assert(read(bridges).mode.rules.spawnProtection==8 and read(firstRace).mode.rules.spawnProtection==0)
+for key in schema.rules do
+ assert(read(bridges).mode.rules[key]~=nil,"Published rule omitted: "..key)
+end
+local forged=read(bridges)
+forged.metadata.modeRules[pieces.id]={spawnProtection=1}
+local checked=Compatibility.evaluate(registry,forged.mode,forged.document.id,forged,"one_vs_one",{authored=true})
+assert(checked.eligible and checked.rules.spawnProtection==8,"authored games ignore legacy world overrides")
+checked=Compatibility.evaluate(registry,forged.mode,forged.document.id,forged,"one_vs_one",{authored=true,privateRules={spawnProtection=1}})
+assert(not checked.eligible,"authored games reject a competing match override")
+drafts.defaults.world.officialCatalog=false
+assert(not pcall(publish,pieces,bridges.revision),"Global policy gates future official publication")
+drafts.defaults.world.officialCatalog=nil
 drafts.global.name="Updated shared arena"
 worldRevision+=1
 assert(read(bridges).document.name=="Shared arena" and read(firstRace).document.name=="Shared arena")
@@ -284,3 +303,22 @@ reserved:poll()
 assert(reserved.match and reserved.match.config.publicationId==firstRace.id and reserved.match.config.modeVersion==firstRace.version)
 assert(reserved.match.config.mode.goals[1].scope=="EachParticipant")
 print("Reserved host restored the pinned authored race and goal scope passed")
+
+-- Materialize explicit legacy pairings without editing existing snapshots or
+-- inventing assignments for modes that used automatic rotation.
+local migrationMode=Data.copy(read(bridges).mode)
+migrationMode.id="migration_mode"
+migrationMode.name="Legacy explicit pairing"
+migrationMode.selection={policy="AssignedWorldsOnly",worldIds={"migration_world"}}
+official:saveWorldDraft(1,"migration_world",{owner=1,id=drafts.global.id,revision=worldRevision,identity=drafts.global.gameplay.sourceIdentity},
+ {schemaVersion=1,enabled=true,formats={"one_vs_one"},usages={"Arena"},capabilities={},markers={},thumbnail="789654",
+  description="Legacy description",modeRules={migration_mode={duration=143}},objectiveBindings={}},0)
+official:saveModeDraft(1,migrationMode,0)
+local migration=official:legacyGameMigration(1,{worldId=drafts.global.id,worldRevision=worldRevision,sourceIdentity=drafts.global.gameplay.sourceIdentity})
+assert(migration.description=="Legacy description" and migration.world.thumbnail=="789654")
+assert(#migration.games==1 and migration.games[1].definition.rules.duration==143 and migration.games[1].id==migrationMode.id)
+assert(#migration.needsReview>=1 and read(bridges).mode.rules.duration~=143)
+local imported=Authoring.load({authoringVersion=1,global=drafts.global,games=migration.games})
+local _,migrated=Authoring.playable(imported,migrationMode.id,function(world) return world end)
+assert(registry:normalize(Config.prepare(migrated),true).rules.duration==143)
+print("Explicit legacy pair migration and authored rules isolation passed")

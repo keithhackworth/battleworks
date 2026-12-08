@@ -126,6 +126,21 @@ end
 
 -- C. Distinct occupancy, same-step samples, interruption, and disconnected tanks.
 do
+ local match=make({ravine({points=1,recipient="EnteringTeam",enteringTeam="TeamA",repeatPolicy="Rearm"})})
+ local sessions=Sessions.new({})
+ sessions.matches[match.config.id]=match
+ local tank={arenaMatchId=match.config.id,arenaParticipant="pilot",arenaLife=1,state={health=100}}
+ local inside,outside=Vector3.new(0,2,0),Vector3.new(20,2,0)
+ sessions:scoringZones(tank,inside,inside,1)
+ sessions:flushEvents()
+ assert(match.scores.alpha==0,"spawning inside a scoring zone gives no entry credit")
+ sessions:scoringZones(tank,inside,outside,2)
+ sessions:scoringZones(tank,outside,inside,3)
+ sessions:flushEvents()
+ assert(match.scores.alpha==1,"after clearing the zone, reentry credits the entering team")
+end
+
+do
  local match,_,event=make({holding({duration=1},true)})
  local sessions=Sessions.new({})
  sessions.matches[match.config.id]=match

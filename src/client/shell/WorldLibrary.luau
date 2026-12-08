@@ -397,6 +397,7 @@ function Library:cancelDelete()
 end
 function Library:open(document,mode)
  self:cancelDelete()
+ self.save.Text="Save"
  self.epoch+=1;self.busy=false;self.document=document
  self.name.Text=document.name;self.id.Text=if mode=="copy" then "" else document.id;self.frame.Visible=true
  self.backdrop.Visible=true
@@ -523,7 +524,7 @@ function Library:flush(callback,explicit)
     local action=self.flushAction
     startedAction=action
     local override=action and action.explicit
-    if override and not self:current(override.epoch) then return self.revisions[current.id] or 0 end
+    if override and not self:current(override.epoch) then return nil end
     local envelope=self.gameContexts:envelope()
     if override then envelope.global.id,envelope.global.name=override.id,override.name end
     local source=self.gameContexts:global()
@@ -545,6 +546,7 @@ function Library:flush(callback,explicit)
   local action=self.flushAction
   self.flushAction=nil
   if self.destroyed then return end
+  if ok and result==nil then return end
   if ok then self:saveNotice("Saved — Revision "..result)
   else
    result=tostring(result):gsub("^.-:%d+:%s*","")
@@ -555,7 +557,15 @@ function Library:flush(callback,explicit)
 end
 
 function Library:saveWorld(play)
- if self.busy or not self.frame.Visible or self.flushAction then return end
+ if not self.frame.Visible then return end
+ if self.busy or self.flushAction then
+  if self.flushAction and self.flushAction.explicit and self:current(self.flushAction.explicit.epoch) then
+   self.status.Text="Saving… Waiting for confirmation."
+  else
+   self.status.Text="Another world operation is in progress. Try Save again when it finishes."
+  end
+  return
+ end
  self.id:ReleaseFocus();self.name:ReleaseFocus()
  local id,name=self.id.Text,self.name.Text
  local gameId=self.gameContexts and self.gameContexts.active
@@ -565,14 +575,23 @@ function Library:saveWorld(play)
  end
  local epoch=self.epoch
  self.busy=true
- self.status.Text="Saving…"
+ self.status.Text=if self.writing then "Saving… Waiting for the current save to finish." else "Saving…"
+ if not play then self.save.Text="Saving…" end
  self:flush(function(ok,result)
   if not self:current(epoch) then return end
   self.busy=false
-  if not ok then self.status.Text="Save failed · "..result;return end
+  if not ok then
+   self.save.Text="Save"
+   self.status.Text="Save failed · "..result
+   return
+  end
   self.copyMode=false
   self.status.Text="Saved — Revision "..result
-  if not play then return end
+  if not play then
+   self.save.Text="Save again"
+   if self.onStatus then self.onStatus("World saved successfully · Revision "..result) end
+   return
+  end
   self:run(function(token)
    local sidecar=self.authoringSaved[id]
    local response=self:call("SandboxPlay",{id=id,revision=result,gameId=gameId,gameRevision=if gameId and sidecar then sidecar.revision else nil})

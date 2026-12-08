@@ -155,6 +155,10 @@ function Editor:request(player,action,payload)
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
   end
+  if action=="ArenaLegacyGameMigration" then
+   assert(developer,"Arena developer permission required")
+   return {migration=self.service():legacyGameMigration(actor,payload)}
+  end
   if action=="ArenaGamePublication" or action=="ArenaPublishGame" then
    return {publication=self.service():gamePublication(actor,payload,action=="ArenaPublishGame")}
   end
@@ -261,7 +265,7 @@ function Editor:request(player,action,payload)
    end
    if action=="ArenaSaveWorld" then
     Data.keys(input.metadata,{enabled=true,formats=true,description=true,thumbnail=true,modeRules=true,objectiveBindings=true})
-    assert(info.revision==input.revision and input.sourceRevision==source.revision,"World draft changed. Reopen Arena Configuration.")
+    assert(info.revision==input.revision and input.sourceRevision==source.revision,"Legacy Arena draft changed. Refresh the legacy world record.")
     local pending=input.metadata
     local metadata=info.metadata
     Data.ids(pending.formats,64)
