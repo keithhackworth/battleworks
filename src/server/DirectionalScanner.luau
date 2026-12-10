@@ -6,6 +6,7 @@ local Geometry=require(Shared.ScannerGeometry)
 local Value=require(Shared.BWValue)
 local Terrain=require(script.Parent.ScannerTerrain)
 local Timing=require(Shared.ScannerTiming)
+local Hardware=require(Shared.BWChassis)
 local Scanner={}
 -- Only queryable, server-allowlisted geometry reaches classification. Metadata
 -- distinguishes scenery from structural walls without exposing occluded objects.
@@ -33,7 +34,7 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
  hardware=if type(hardware)=="table" then hardware else {}
  if type(angle)~="number" or angle~=angle or math.abs(angle)==math.huge then return nil,"invalidArgument" end
  local mounting=(Geometry.sensorIndex(angle)-1)*45
- local sensorHardware=Components.get(source.state).Sensors[mounting]
+ local sensorHardware=Hardware.scannerAt(source.hardware,Components.get(source.state),mounting)
  if not sensorHardware then return nil,"deviceUnavailable" end
  local cone=hardware.coneWidth or sensorHardware.ConeWidth
  local cooldown=sensorHardware.Cooldown

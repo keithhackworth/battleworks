@@ -22,6 +22,39 @@ end
 C.TankTiers={}
 for id,assembly in Assemblies do C.TankTiers[id]=Catalog[assembly.Computer].Properties.Tier end
 C.Angles={0,45,90,135,180,225,270,315}
+local UnplacedScanner=-1
+function C.scannerMount(config, angle)
+ for mount, direction in (config and config.scannerAngles) or {} do
+  if direction==angle then return tonumber(mount) end
+ end
+ if config and config.scannerAngles and config.scannerAngles[tostring(angle)]~=nil then return nil end
+ return angle
+end
+function C.scannerAt(config, vehicle, angle)
+ local mount=C.scannerMount(config,angle)
+ return vehicle.Sensors[mount], mount
+end
+function C.canPlaceScanners(vehicle,tier)
+ local class=vehicle.Chassis.VisualClass
+ return tier=="Bunny" and (class=="Bunny" or class==nil)
+end
+function C.placeScanner(draft, config, angle, place)
+ local occupied=config.devices["sensor"..angle]~=nil
+ if not table.find(C.Angles,angle) or occupied==place then return false,"Choose a different scanner dot." end
+ local angles=table.clone(config.scannerAngles or {})
+ if place then
+  local mount
+  for _,slot in C.Angles do
+   if angles[tostring(slot)]==UnplacedScanner then mount=slot;break end
+  end
+  if not mount then return false,"All scanners are placed. Remove one to move it." end
+  angles[tostring(mount)]=if mount~=angle then angle else nil
+ else
+  angles[tostring(C.scannerMount(config,angle))]=UnplacedScanner
+ end
+ draft.scannerAngles=if next(angles) then angles else nil
+ return true
+end
 function C.performance(percent,bus) local a=math.clamp(percent/100,0,1); return 1-(1-a)^(if bus then bus.PerformanceExponent else Catalog["bus.standard"].Properties.PerformanceExponent) end
 -- Forward-speed anchor before terrain/mobility modifiers. Only propulsion uses
 -- this curve; scanner, weapon, turret, CPU budgets and bus capacity are unchanged.
@@ -118,6 +151,7 @@ function C.categoryDraft(config)
   local draft={allocations=table.clone(config.allocations),tuning=table.clone(config.tuning)}
   if config.wiring==true then draft.wiring=C.captureWiring(config.devices)
   elseif type(config.wiring)=="table" then draft.wiring=C.captureWiring(config.wiring) end
+  if config.scannerAngles then draft.scannerAngles=table.clone(config.scannerAngles) end
   return draft
  end
  local allocations={drivetrain=0,turret=0,weapon=0,scanners=0}
@@ -171,9 +205,26 @@ function C.fromCategories(draft,vehicle,tier)
   if not bounded(bias,1) then return nil,"invalidTuning" end
   tuning[name]=bias
  end
+ local angles=draft.scannerAngles
+ if angles~=nil then
+  if not C.canPlaceScanners(vehicle,tier) or type(angles)~="table" then return nil,"invalidScannerAngles" end
+  local used={}
+  for key,angle in angles do
+   local mount=type(key)=="string" and tonumber(key)
+   if not mount or key~=tostring(mount) or not vehicle.Sensors[mount] or (angle~=UnplacedScanner and not table.find(C.Angles,angle)) then
+    return nil,"invalidScannerAngles"
+   end
+  end
+  for mount in vehicle.Sensors do
+   local angle=angles[tostring(mount)] or mount
+   if angle==UnplacedScanner then continue end
+   if used[angle] then return nil,"duplicateScannerAngle" end
+   used[angle]=true
+  end
+ end
  local count=0
- for _ in vehicle.Sensors do count+=1 end
- if count==0 and allocations.scanners>0 then return nil,"noScanners" end
+ for mount in vehicle.Sensors do if not angles or angles[tostring(mount)]~=UnplacedScanner then count+=1 end end
+ if not next(vehicle.Sensors) and allocations.scanners>0 then return nil,"noScanners" end
  if requested then
   allocations.scanners=0
   for name,d in requested do
@@ -184,7 +235,7 @@ function C.fromCategories(draft,vehicle,tier)
   allocations.scanners=math.min(100,allocations.scanners)
   meshAllocation=allocations.retaliatorMesh
  end
- local config={tier=tier,devices={},allocations=allocations,tuning=tuning,wiring=multi or nil}
+ local config={tier=tier,devices={},allocations=allocations,tuning=tuning,wiring=multi or nil,scannerAngles=angles and table.clone(angles)}
  -- Class hulls use their registered wiring even when loading a saved category
  -- draft. The existing sliders and tuning curves still supply the allocations.
  local wiring=multi and C.default(tier,vehicle).devices
@@ -195,7 +246,9 @@ function C.fromCategories(draft,vehicle,tier)
  end
  if count>0 then
   local allocation=allocations.scanners/count
-  for angle,sensor in vehicle.Sensors do
+  for mount,sensor in vehicle.Sensors do
+   local angle=if angles then angles[tostring(mount)] or mount else mount
+   if angle==UnplacedScanner then continue end
    local name="sensor"..angle
    local lensAllocation=if requested then (if requested[name] then requested[name].allocation else 0) else allocation
    local range,coneWidth=C.scannerGeometry(sensor,if multi then lensAllocation else allocations.scanners,tuning.scanners)
@@ -245,7 +298,7 @@ function C.validate(config)
  return true
 end
 function C.copy(config)
- local out={tier=config.tier,devices={},wiring=config.wiring}
+ local out={tier=config.tier,devices={},wiring=config.wiring,scannerAngles=config.scannerAngles and table.clone(config.scannerAngles)}
  if config.allocations then out.allocations=table.clone(config.allocations);out.tuning=table.clone(config.tuning) end
  for k,d in config.devices do out.devices[k]={bus=d.bus,allocation=d.allocation,acquisition=d.acquisition,range=d.range,distancePercent=d.distancePercent,coneWidth=d.coneWidth,cooldown=d.cooldown,originHeight=d.originHeight,componentId=d.componentId} end
  return out

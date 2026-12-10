@@ -13,7 +13,7 @@ function D.new(config,state,services)
  local names,sensors,sensorSlots={},{},{}
  for name,spec in config.devices do
   local power=Hardware.effective(config,name,self.components)
-  local sensor=if name:sub(1,6)=="sensor" then self.components.Sensors[tonumber(name:sub(7))] else nil
+  local sensor=if name:sub(1,6)=="sensor" then Hardware.scannerAt(config,self.components,tonumber(name:sub(7))) else nil
   self.devices[name]={name=name,spec=spec,performance=power,queue={},sensor=sensor,
    acquisition=sensor and ScannerTiming.acquisition(sensor,power)}
   table.insert(names,name)
@@ -32,7 +32,7 @@ end
 function D:submit(name,instruction,time,thread,owner)
  local d=self.devices[name]
  if not d then return Value.result("deviceUnavailable") end
- if name:sub(1,6)=="sensor" and not self.components.Sensors[tonumber(name:sub(7))] then return Value.result("deviceUnavailable") end
+ if name:sub(1,6)=="sensor" and not d.sensor then return Value.result("deviceUnavailable") end
  if d.performance<=0 and instruction.op~="stop" then return Value.result("deviceDisabled") end
  local op=instruction.op
  local steering=op=="steer_left" or op=="steer_right" or op=="steer_center"

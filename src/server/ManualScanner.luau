@@ -34,7 +34,7 @@ function Manual.step(tank,enabled,time,dt,scan,publish)
 	local profile=Components.get(state)
 	for index=1,Config.SensorCount do
 		local mounting=(index-1)*45
-		local installed=profile.Sensors[mounting]
+		local installed=Hardware.scannerAt(tank.hardware,profile,mounting)
 		local power=if tank.hardware then Hardware.effective(tank.hardware,"sensor"..mounting,profile) else 1
 		local duration=installed and Timing.acquisition(installed,power)
 		if not duration then tank.manualSensors[index]=nil;continue end

@@ -41,7 +41,7 @@ function Validator.validate(program, vehicle, bus)
  end
  local function device(name, powered, line)
   local angle = tonumber(name:match("^sensor(%d+)$"))
-  local installed = if angle then vehicle.Sensors[angle] ~= nil
+  local installed = if angle then Hardware.scannerAt(bus,vehicle,angle) ~= nil
    elseif name=="drivetrain" then vehicle.Drivetrain~=nil
    elseif name=="turret" then vehicle.Turret~=nil
    elseif name=="weapon" then vehicle.Weapon~=nil

@@ -104,11 +104,11 @@ end
 local function scanners(ctx)
  local result={};local c,s=ctx.components,ctx.state
  for _,angle in Hardware.Angles do
-  local sensor=c.Sensors[angle]
+  local sensor,mount=Hardware.scannerAt(ctx.hardware,c,angle)
   if sensor then
    local name="sensor"..angle;local d=ctx.hardware.devices[name]or {};local p=performance(ctx,name)
    local range=d.range or sensor.Range;local percent=d.distancePercent or sensor.DistancePercent
-   table.insert(result,dict({device=name,id=c.Installed[name],ground_observations=sensor.GroundObservations==true,ground_operational=sensor.GroundObservations==true and p>0 and range*percent>0,mounting_degrees=angle,reference="chassis",world_direction=(Adapter.heading(s.yaw)+angle)%360,
+   table.insert(result,dict({device=name,id=c.Installed["sensor"..mount],ground_observations=sensor.GroundObservations==true,ground_operational=sensor.GroundObservations==true and p>0 and range*percent>0,mounting_degrees=angle,reference="chassis",world_direction=(Adapter.heading(s.yaw)+angle)%360,
     cone_degrees=d.coneWidth or sensor.ConeWidth,catalog_range=sensor.Range,max_range=range,distance_percent=percent,
     effective_cone_degrees=if p>0 then d.coneWidth or sensor.ConeWidth else 0,
     configured_range=range*percent/100,effective_range=if p>0 then range*percent/100 else 0,performance=p,enabled=p>0,

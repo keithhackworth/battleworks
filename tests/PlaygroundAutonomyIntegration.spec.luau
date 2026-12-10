@@ -469,8 +469,10 @@ do
   "Motor Pool rejects bus edits that disable hardware required by the assigned program")
  motorDraft.bus.allocations.drivetrain=drive
  motorDraft.bus.tuning.weapon=.83
+ motorDraft.bus.scannerAngles={["45"]=180,["315"]=270}
  local applied=garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft)
- check(applied.ok and applied.tank.paint.trim=="FF7733" and applied.tank.bus.tuning.weapon==.83,
+ check(applied.ok and applied.tank.paint.trim=="FF7733" and applied.tank.bus.tuning.weapon==.83
+  and applied.tank.bus.scannerAngles["45"]==180 and applied.tank.bus.scannerAngles["315"]==270,
   "Motor Pool saves bus and paint without using a configuration bay")
  check(not garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,motorDraft).ok,"an outdated Motor Pool draft cannot overwrite a newer save")
  check(garage.OnServerInvoke(first,"ValidateOwnedTank",ownedId).ok,"saved owned configuration is deployment ready")
@@ -585,6 +587,7 @@ do
  wall+=1
  check(royale:join(member,ownedId,"TrainingGrounds") and member.tank and member.tank.ownedTankId==ownedId
   and member.tank.state.paint.trim=="FF7733" and member.tank.hardware.tuning.weapon==.83 and member.tank.ownedSource==assignment.source
+  and member.tank.hardware.devices.sensor180 and member.tank.hardware.devices.sensor270 and not member.tank.hardware.devices.sensor45
   and controls[101].canSwitchMode,
   "explicit Training Grounds deployment seats the selected tank with its saved bus, paint and program")
 end
@@ -604,8 +607,10 @@ end
  check(claimed.ok,"claim without an editor override preserves the personality: "..tostring(claimed.message))
  local record=profileMemory:read("player:102")
  local saved=record.tanks[record.starterAssignment.tankId]
- check(record.programLibrary[saved.software.programId].source==source and member.tank.ownedSource==source,
-  "the exact stock source is saved and loaded on the owned tank")
+ local archived=false
+ for _,program in record.programLibrary do if program.source==source then archived=true end end
+ check(archived and not saved.software.programId and member.tank.ownedTankId==record.starterAssignment.tankId,
+  "the exact stock source is saved in the library when it requires more scanners than the starter has")
 end)()
 
 ;(function()

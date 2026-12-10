@@ -120,6 +120,12 @@ function Screen.new(context)
    actual=nil;status.Text="";renderBus()
    return true
   end,
+  scannerPlacement=function(angle,place)
+   local ok,message=Hardware.placeScanner(draft,busConfig(),angle,place)
+   if not ok then return false,message end
+   actual=nil;status.Text="";renderBus()
+   return true
+  end,
   tune=function(name,value)
    draft.tuning[name]=math.floor(value*100+.5)/100
    actual=nil;status.Text="";renderBus()

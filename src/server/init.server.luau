@@ -422,7 +422,7 @@ local function publishScan(tank,angle,observation,manual)
 	local distance=if values.distance~=ScannerValues.Null then values.distance else nil
 	tank.scanSerial=(tank.scanSerial or 0)+1
 	-- Public decoration state contains no name, exact range, target ID or hit point.
-	local visual={serial=tank.scanSerial,angle=angle,kind=if values.type~=ScannerValues.Null then values.type else "none",
+	local visual={serial=tank.scanSerial,angle=angle,scannerMount=Hardware.scannerMount(tank.hardware,(ScannerGeometry.sensorIndex(angle)-1)*45),kind=if values.type~=ScannerValues.Null then values.type else "none",
 		affiliation=if values.relation~=ScannerValues.Null then values.relation else nil,
 		proximity=if not distance then 0 elseif distance<=ScannerConfig.NearDistance then 1 elseif distance<=ScannerConfig.MidDistance then 0.55 else 0.2,
 		remaining=if manual then ScannerConfig.ManualVisualDuration else ScannerConfig.VisualDuration}
@@ -1205,13 +1205,22 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     session.configuring=false
     return {ok=false,message=if name then "Reopen the bay and confirm again." else "Enter a tank name of up to 32 characters. Name filtering must be available."}
    end
+   local stockProgram=draft.source==nil and tank.occupantBWSource==nil
    local source=if draft.source~=nil then draft.source else tank.occupantBWSource or (tank.personality and tank.personality.source)
+   local starterDraft=table.clone(draft)
+   if starterDraft.scannerAngles then
+    starterDraft.scannerAngles={}
+    for mount in Components.BunnyScannerMounts do
+     local key=tostring(mount)
+     starterDraft.scannerAngles[key]=draft.scannerAngles[key]
+    end
+   end
    if source~=nil and type(source)~="string" then
     session.configuring=false
     return {ok=false,message="Invalid Bunny program."}
    end
    session.assignmentLease={tank=tank,epoch=epoch}
-   local saved,code,details=tankProfiles:grantStarter(profile,kind,nextWeapon,draft,{name=name,source=source,paint=paint})
+   local saved,code,details=tankProfiles:grantStarter(profile,kind,nextWeapon,starterDraft,{name=name,source=source,stockProgram=stockProgram,paint=paint})
    session.configuring=false
    if not saved then
     local reason=if code=="program_syntax" then details.message
@@ -1225,7 +1234,12 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    end
    finishStarterAssignment(player,session,profile,session.assignmentLease)
    session.assignmentLease=nil
-   return {ok=true,assigned=true,message=assignmentConfirmed}
+   local starter=saved.tanks[saved.starterAssignment.tankId]
+   local message=assignmentConfirmed
+   if source and source~="" and not starter.software.programId then
+    message..=" The stock program is in your BW Library and needs edits for the four-scanner setup."
+   end
+   return {ok=true,assigned=true,message=message}
   end
   if tank.ownedTankId then
    if tank.ownedProgram and not require(script.BWProgramCompatibility).validate(tank.ownedProgram,vehicle,configuration).ok then

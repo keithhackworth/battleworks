@@ -207,6 +207,13 @@ local function mount(context)
    busEdited()
    return true
   end,
+  scannerPlacement=function(angle,place)
+   local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
+   local ok,message=Hardware.placeScanner(busDraft,config,angle,place)
+   if not ok then return false,message end
+   busEdited()
+   return true
+  end,
   tune=function(id,value) busDraft.tuning[id]=math.floor(value*100+.5)/100;busEdited() end,
  })
  context.scope:add(function()
@@ -337,6 +344,26 @@ local function mount(context)
     busDraft.allocations=defaults.allocations
    end
    busDraft.wiring=nil
+  end
+  if busDraft.scannerAngles then
+   if not Hardware.canPlaceScanners(vehicle,vehicle.Computer.Tier) then busDraft.scannerAngles=nil
+   else
+    local angles=table.clone(busDraft.scannerAngles)
+    for key in angles do if not vehicle.Sensors[tonumber(key)] then angles[key]=nil end end
+    -- If an installed lens now occupies a reassigned direction, restore the
+    -- affected mappings until all installed lenses have distinct directions.
+    local changed=true
+    while changed do
+     changed=false
+     for key,angle in angles do
+      if tonumber(key)~=angle and vehicle.Sensors[angle] and not angles[tostring(angle)] then
+       angles[key]=nil
+       changed=true
+      end
+     end
+    end
+    busDraft.scannerAngles=if next(angles) then angles else nil
+   end
   end
   profile=vehicle
   if busDraft.wiring then

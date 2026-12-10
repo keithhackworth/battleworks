@@ -110,7 +110,9 @@ local slots = tank.hardware.equipmentBySlot
 assert(tank.model == "Boomer" and tank.configuration.bus.allocations.weapon == 25)
 assert(assigned.equipmentInventory[slots.Weapon].catalogId == "weapon.gatling")
 assert(slots.sensor0 ~= slots.sensor45 and assigned.equipmentInventory[slots.sensor0].catalogId == "sensor.standard")
-assert(not slots.Sensor and assigned.revision == 1)
+local lenses=0
+for slot in slots do if slot:match("^sensor%d+$") then lenses+=1 end end
+assert(lenses==4 and not slots.Sensor and assigned.revision == 1)
 assert(select(2,service:grantStarter(competingRecruit,"Rattler","weapon.cannon",starter))=="reload_required")
 local joined = assert(service:load(106))
 assert(joined.record.starterAssignment.tankId == tankId and select(2,service:grantStarter(joined,"Rattler","weapon.cannon",starter))=="already_assigned")
@@ -120,6 +122,7 @@ local Allocation=require("BusAllocation")
 local edited=table.clone(joined.record.tanks[tankId].configuration.bus)
 edited.allocations=table.clone(edited.allocations)
 edited.tuning={weapon=.83,scanners=.29}
+edited.scannerAngles={["45"]=180,["315"]=270}
 local buses=Allocation.categoryDevices(edited,25)
 Allocation.adjust(buses,"weapon",40)
 for name,device in buses do edited.allocations[name]=device.allocation end
@@ -127,6 +130,8 @@ assert(service:saveOwnedConfiguration(joined,tankId,edited,first))
 local reopened=assert(service:load(106)).record.tanks[tankId]
 assert(reopened.configuration.bus.allocations.weapon==40 and reopened.configuration.bus.allocations.drivetrain==20)
 assert(reopened.configuration.bus.tuning.weapon==.83 and reopened.configuration.bus.tuning.scanners==.29)
+assert(reopened.configuration.bus.scannerAngles["45"]==180 and reopened.configuration.bus.scannerAngles["315"]==270)
+assert(reopened.hardware.equipmentBySlot.sensor45==slots.sensor45)
 assert(reopened.hardware.equipmentBySlot.Weapon==slots.Weapon and reopened.appearance.colorOverrides.trim==first.trim)
 
 print("Player tank persistence passed: missing and failed loads, reload, write failures, ambiguous retries, revision conflicts and migration")

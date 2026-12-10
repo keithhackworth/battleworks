@@ -46,7 +46,19 @@ local lensColors = {
  Color3.fromRGB(249, 153, 221), Color3.fromRGB(248, 151, 120),
  Color3.fromRGB(255, 205, 102), Color3.fromRGB(210, 223, 115),
 }
-local function scannerPlot(parent)
+local function scannerButton(parent,name,text,color,size,position)
+ local control=Instance.new("TextButton")
+ control.Name,control.Text=name,text
+ control.BackgroundColor3=color
+ control.TextColor3=ink
+ control.BorderSizePixel=0
+ control.TextSize=12
+ control.Size,control.Position=size,position
+ control.Parent=parent
+ return control
+end
+
+local function scannerPlot(parent,onDot,track)
  local plot = block(parent, background, UDim2.new(.98, 0, 0, 144), UDim2.new(.01, 0, 0, 24))
  local scope = block(plot, background, UDim2.fromScale(1, 1), UDim2.fromScale(.5, .5))
  scope.AnchorPoint = Vector2.new(.5, .5)
@@ -62,12 +74,23 @@ local function scannerPlot(parent)
   local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(.5, 0); corner.Parent = ring
   local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(74, 91, 65); stroke.Parent = ring
  end
- local sectors = {}
+ local sectors, dots = {}, {}
  for slot, angle in Hardware.Angles do
   local color = lensColors[slot]
   local heading=Geometry.direction(0,angle)
-  local tick=block(scope,color,UDim2.fromOffset(3,3),
-   UDim2.fromScale(.5+heading.X*.42,.5+heading.Z*.42))
+  local position=UDim2.fromScale(.5+heading.X*.42,.5+heading.Z*.42)
+  local tick
+  if onDot then
+   tick=scannerButton(scope,"ScannerDot"..angle,"",color,UDim2.fromOffset(18,18),position)
+   tick.ZIndex=4
+   local rounded=Instance.new("UICorner")
+   rounded.CornerRadius=UDim.new(.5,0)
+   rounded.Parent=tick
+   track(tick.Activated,function()onDot(angle)end)
+   dots[angle]=tick
+  else
+   tick=block(scope,color,UDim2.fromOffset(3,3),position)
+  end
   tick.AnchorPoint=center
   local beam = {}
   for index = 1, 17 do
@@ -88,9 +111,15 @@ local function scannerPlot(parent)
  local barrel = block(scope, track, UDim2.fromScale(.014, .085), UDim2.fromScale(.493, .405)); barrel.ZIndex = 3
  local scaleLabel = Devices.label(plot, "", .95, 14, .04, 0)
  scaleLabel.TextSize = 10
- return function(readings, reference)
+ return function(readings, reference, placed)
   scaleLabel.Text = string.format("Rings  %g / %g / %g studs", reference / 3, reference * 2 / 3, reference)
-  for _, angle in Hardware.Angles do
+  for slot, angle in Hardware.Angles do
+   local dot=dots[angle]
+   if dot then
+    dot.BackgroundColor3=if placed[angle] then lensColors[slot] else Color3.fromRGB(53,70,67)
+    dot.Text=if placed[angle] then "●" else "+"
+    dot.TextColor3=if placed[angle] then background else lensColors[slot]
+   end
    local lens = readings[angle]
    local visible = lens ~= nil and lens.powered and lens.range > 0 and lens.cone > 0
    local beam = sectors[angle]
@@ -116,29 +145,61 @@ local function scannerPlot(parent)
  end
 end
 
-function Devices.scanners(card)
- local draw = scannerPlot(card)
+function Devices.scanners(card,_,placement)
+ local placed,mode={},nil
+ local note
+ local function selectMode(nextMode)
+  mode=nextMode
+  note.Text=if mode=="add" then "Choose an empty dot." elseif mode=="remove" then "Choose a filled dot." else "Tap a dot to place or remove a scanner."
+ end
+ local function onDot(angle)
+  if not placement.active() then return end
+  local place=not placed[angle]
+  if (mode=="add" and not place) or (mode=="remove" and place) then return end
+  local ok,message=placement.change(angle,place)
+  if ok then selectMode(nil) else note.Text=message end
+ end
+ local draw = scannerPlot(card,placement and onDot,placement and placement.track)
  local stats = Devices.label(card, "", .92, 32, .04, 168)
  local timing = Devices.label(card, "", .92, 18, .04, 202)
+ local legendTop=222
+ if placement then
+  timing.Size=UDim2.new(.71,-8,0,18)
+  timing.TextSize=11
+  local minus=scannerButton(card,"RemoveScanner","−",background,UDim2.fromOffset(24,20),UDim2.new(.97,-51,0,202))
+  local plus=scannerButton(card,"PlaceScanner","+",background,UDim2.fromOffset(24,20),UDim2.new(.97,-24,0,202))
+  note=Devices.label(card,"",.92,26,.04,223)
+  note.TextSize=11
+  selectMode(nil)
+  placement.track(minus.Activated,function()
+   if placement.active() then selectMode(if mode=="remove" then nil else "remove") end
+  end)
+  placement.track(plus.Activated,function()
+   if placement.active() then selectMode(if mode=="add" then nil else "add") end
+  end)
+  legendTop=251
+ end
  local lenses = {}
  for slot, angle in Hardware.Angles do
-  local label = Devices.label(card, "", .48, 19, .04 + ((slot - 1) % 2) * .48, 222 + math.floor((slot - 1) / 2) * 20)
+  local label = Devices.label(card, "", .48, 19, .04 + ((slot - 1) % 2) * .48, legendTop + math.floor((slot - 1) / 2) * 20)
   label.TextColor3 = lensColors[slot]
   label.TextSize = 11
   label.TextWrapped = false
   lenses[angle] = label
  end
  return {
-  height = 304, tuning = {"Wide Scan", "Focused Scan"},
+  height = legendTop+82, tuning = {"Wide Scan", "Focused Scan"},
   update = function(config, profile)
    local readings = {}
+   placed={}
    local reference, count, minRange, maxRange, minCone, maxCone, slowest = 210, 0, math.huge, 0, math.huge, 0, 0
    for _, angle in Hardware.Angles do
     local name = "sensor"..angle
-    local lens, sensor = config.devices[name], profile.Sensors[angle]
+    local lens, sensor = config.devices[name], Hardware.scannerAt(config,profile,angle)
     local label = lenses[angle]
     label.Text = string.format("%d°  ·  %s", angle, if sensor then "Off" else "Empty")
     if sensor then
+     placed[angle]=true
      local maxRange = Hardware.scannerGeometry(sensor, 100, 1)
      reference = math.max(reference, math.ceil(maxRange * sensor.DistancePercent / 3000) * 30)
     end
@@ -153,11 +214,11 @@ function Devices.scanners(card)
     minCone, maxCone = math.min(cone, minCone), math.max(cone, maxCone)
     label.Text = string.format("%d°  ·  %g st / %g°", angle, math.round(range*10)/10, math.round(cone*10)/10)
    end
-   draw(readings, reference)
+   draw(readings, reference, placed)
    local function span(low, high)
     return if high - low < .001 then string.format("%.1f", high) else string.format("%.1f–%.1f", low, high)
    end
-   timing.Text = if count == 0 then "" else string.format("%d powered · %.2f s slowest acquisition", count, slowest)
+   timing.Text = if count == 0 then "0 powered" elseif placement then string.format("%d powered · %.2f s slowest",count,slowest) else string.format("%d powered · %.2f s slowest acquisition", count, slowest)
    stats.Text = if count == 0 then "Scanner array inactive" else string.format("Range %s studs\nAperture %s°", span(minRange, maxRange), span(minCone, maxCone))
   end,
  }

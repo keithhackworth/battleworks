@@ -203,7 +203,7 @@ function Workbench:allocate(id, amount)
  if amount ~= device.allocation then self.callbacks.allocate(id, amount) end
 end
 
-function Workbench:rebuild(devices, busCount, tuning, movable)
+function Workbench:rebuild(devices, busCount, tuning, movable, scannerAngles)
  self:cancelDrag()
  for _, connection in self.connections do connection:Disconnect() end
  for _, widget in self.widgets do widget:Destroy() end
@@ -283,7 +283,15 @@ function Workbench:rebuild(devices, busCount, tuning, movable)
   heading.Font = Enum.Font.GothamBold
   local accent = frame(card, "DeviceColor", colors[kind], UDim2.fromOffset(3, 16))
   accent.Position = UDim2.new(0, 2, 0, 4)
-  local device = factory(card, colors[kind])
+  local placement
+  if kind=="scanners" and scannerAngles then
+   placement={
+    track=function(signal,handler) self:track(signal,handler) end,
+    active=self.callbacks.active,
+    change=self.callbacks.scannerPlacement,
+   }
+  end
+  local device = factory(card, colors[kind], placement)
   device.heading = heading
   device.card = card
   self.deviceViews[kind] = device
@@ -330,38 +338,45 @@ function Workbench:destroy()
 end
 
 function Workbench:chooseBus(id, row, busCount)
+ local buses={}
+ for bus=1,busCount do buses[bus]=bus end
+ self:chooseOption(id,row,buses,self.currentDevices[id].bus,function(bus)return self.callbacks.assign(id,bus)end)
+end
+
+function Workbench:chooseOption(id, row, options, selected, choose)
  if self.busPicker then
   self:closeBusPicker()
   if self.pickerDevice == id then return end
  end
  self.pickerDevice = id
  local picker = frame(row, "Destination", background, UDim2.new(.9, 0, 0, 27))
- picker.Position = UDim2.new(.05, 0, 0, 49)
+ picker.Position=UDim2.new(.05,0,0,49)
  picker.ZIndex = 4
  self.busPicker, self.pickerConnections = picker, {}
  local destinations = Instance.new("ScrollingFrame")
  destinations.BackgroundTransparency = 1
  destinations.BorderSizePixel = 0
  destinations.Size = UDim2.new(1,-24,1,0)
- destinations.CanvasSize = UDim2.fromOffset(busCount * 32, 0)
+ destinations.CanvasSize = UDim2.fromOffset(#options * 40, 0)
  destinations.ScrollBarThickness = 3
  destinations.ScrollingDirection = Enum.ScrollingDirection.X
  destinations.Parent = picker
  local cancel=button(picker,"×",panel,UDim2.fromOffset(23,23),UDim2.new(1,-23,0,0))
  cancel.ZIndex=5
  table.insert(self.pickerConnections,cancel.Activated:Connect(function() self:closeBusPicker() end))
- for bus = 1, busCount do
-  local destination = button(destinations, tostring(bus), if bus == self.currentDevices[id].bus then panel else background,
-   UDim2.fromOffset(30, 23), UDim2.fromOffset((bus - 1) * 32, 0))
+ for index,option in options do
+  local destination = button(destinations, tostring(option), if option==selected then panel else background,
+   UDim2.fromOffset(38, 23), UDim2.fromOffset((index - 1) * 40, 0))
   destination.ZIndex = 5
   table.insert(self.pickerConnections, destination.Activated:Connect(function()
-   if self.callbacks.active() and self.callbacks.assign(id,bus) then self:closeBusPicker() end
+   if self.callbacks.active() and choose(option) then self:closeBusPicker() end
   end))
  end
 end
 
 function Workbench:update(devices, busCount, config, profile, movable)
- local topology = {tostring(busCount), tostring(movable), tostring(config.tuning ~= nil)}
+ local scannerAngles=self.callbacks.scannerPlacement~=nil and Hardware.canPlaceScanners(profile,config.tier) and config.allocations~=nil
+ local topology = {tostring(busCount), tostring(movable), tostring(config.tuning ~= nil), tostring(scannerAngles)}
  for id, device in devices do table.insert(topology, id..":"..device.bus) end
  table.sort(topology)
  local key = table.concat(topology, ";")
@@ -369,7 +384,7 @@ function Workbench:update(devices, busCount, config, profile, movable)
  if self.topology ~= key then
   self:closeBusPicker()
   self.focusedDevice=nil
-  self:rebuild(devices, busCount, config.tuning, movable)
+  self:rebuild(devices, busCount, config.tuning, movable, scannerAngles)
   self.topology = key
  end
  local totals = {}

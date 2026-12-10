@@ -160,6 +160,7 @@ function C.default(id)
 end
 -- Development fixtures and callers with an authorized class loadout share the
 -- stock equipment IDs. Acquisition and persistence still use owned inventory.
+C.BunnyScannerMounts=table.freeze({[0]="sensor.standard",[45]="sensor.standard",[90]="sensor.standard",[315]="sensor.standard"})
 function C.classAssembly(class,mobility,weapon)
  local chassis=assert(Classes.Chassis[class],"No registered hardware for this tank class")
  local assembly=copy(if mobility=="mobility.tracks" then Assemblies.Boomer else Assemblies.Rattler)
@@ -167,6 +168,7 @@ function C.classAssembly(class,mobility,weapon)
  assembly.Chassis=chassis
  assembly.Computer="computer."..Classes.Tiers[class]
  assembly.Weapon=weapon
+ if class=="Bunny" then assembly.Sensors=table.clone(C.BunnyScannerMounts) end
  return assembly
 end
 function C.zoneAssembly(assembly,kind,weapon)

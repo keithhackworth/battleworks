@@ -331,7 +331,7 @@ function Persistence:grantStarter(session, kind, weapon, draft, details)
 	if session.saving then return nil, "busy" end
 	if session.record.starterAssignment then return nil, "already_assigned" end
 	local assembly = Components.zoneAssembly({Chassis = "chassis.bunny", Turret = "turret.standard",
-		Sensor = "sensor.standard", Computer = "computer.Bunny", Bus = "bus.standard"}, kind, weapon)
+		Sensor = "sensor.standard", Sensors = Components.BunnyScannerMounts, Computer = "computer.Bunny", Bus = "bus.standard"}, kind, weapon)
 	if not assembly or (type(draft) == "table" and type(draft.allocations) == "table"
 		and draft.allocations.retaliatorMesh ~= nil) then return nil, "invalid_starter" end
 	local vehicle = Components.resolve(assembly)
@@ -345,14 +345,18 @@ function Persistence:grantStarter(session, kind, weapon, draft, details)
 		paint = Paint.normalize(paint)
 		if not paint then return nil, "invalid_palette" end
 	end
+	local assignProgram = true
 	if source ~= nil and source ~= "" then
 		local program, syntax = Compatibility.parse(source)
 		if not program then return nil, "program_syntax", syntax end
 		local result = Compatibility.validate(program, vehicle, bus)
-		if not result.ok then return nil, "program_incompatible", result.issues end
+		if not result.ok then
+			if not details.stockProgram then return nil, "program_incompatible", result.issues end
+			assignProgram = false
+		end
 	else source = nil end
 	local value = {kind = kind, name = name, installed = vehicle.Installed, bus = Hardware.categoryDraft(bus),
-		source = source, paint = paint}
+		source = source, assignProgram = assignProgram, paint = paint}
 
 	return commit(self, session, "starter", value, equal, function(record, starter, id)
 		assert(not record.starterAssignment, "Starter assignment already consumed")
@@ -379,7 +383,7 @@ function Persistence:grantStarter(session, kind, weapon, draft, details)
 		tanks[tankId] = {
 			name = starter.name, model = starter.kind, revision = 1,
 			hardware = {equipmentBySlot = equipment}, configuration = {bus = starter.bus},
-			software = {programId = programId}, appearance = {colorOverrides = starter.paint},
+			software = {programId = if starter.assignProgram then programId else nil}, appearance = {colorOverrides = starter.paint},
 		}
 		record.tanks = tanks
 		record.equipmentInventory = inventory

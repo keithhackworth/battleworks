@@ -67,7 +67,7 @@ function Visual.update(renderer,state,dt)
 		if not seen[serial] then readings[serial]=nil; continue end
 		if cached.remaining<=0 then continue end
 		local event=cached.event
-		local index=Geometry.sensorIndex(event.angle)
+		local index=Geometry.sensorIndex(event.scannerMount or event.angle)
 		local previous=selected[index]
 		if not previous or priority(event)>priority(previous.event) or (priority(event)==priority(previous.event) and event.proximity>=previous.event.proximity) then selected[index]=cached end
 	end

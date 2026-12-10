@@ -226,6 +226,34 @@ do
    "reload preserves independent lens coverage and bus")
  end
 end
+do
+ local assembly=Components.classAssembly("Bunny","mobility.tracks","weapon.cannon")
+ local bunny=Components.resolve(assembly)
+ local draft=Hardware.categoryDraft(Hardware.forTank(bunny))
+ local original=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
+ check(Hardware.placeScanner(draft,original,45,false),"the selected lens can be lifted")
+ local parked=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
+ check(not parked.devices.sensor45 and parked.scannerAngles["45"]==-1,"removing a lens clears its bearing without changing ownership")
+ local loadedParked=assert(Hardware.fromCategories(Hardware.categoryDraft(parked),bunny,"Bunny"))
+ check(not loadedParked.devices.sensor45 and loadedParked.scannerAngles["45"]==-1,
+  "save and reload keep a removed scanner available for placement")
+ check(Hardware.placeScanner(draft,parked,180,true),"a removed lens can be placed at an empty bearing")
+ local moved=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
+ check(not moved.devices.sensor45 and moved.devices.sensor180~=nil,"moving redirects the configured scanner device")
+ local sensor,mount=Hardware.scannerAt(moved,bunny,180)
+ check(mount==45 and sensor==bunny.Sensors[45] and not Hardware.scannerAt(moved,bunny,45),
+  "runtime lookup uses actual installed equipment at its new angle")
+ local testTank={state=Simulation.new(Vector3.zero,"Boomer",nil,assembly),hardware=moved}
+ local scene=Scan.new(world,function()return {},{},{}end)
+ local acquired=scene:execute(testTank,180,1,moved.devices.sensor180)
+ check(acquired and acquired.value.sensor==180 and select(2,scene:execute(testTank,45,1))=="deviceUnavailable",
+  "the authoritative scanner samples the new bearing and rejects the previous bearing")
+ check(not Hardware.placeScanner(draft,moved,225,true),"a full scanner array cannot create a fifth lens")
+ draft.scannerAngles={["45"]=90}
+ check(select(2,Hardware.fromCategories(draft,bunny,"Bunny"))=="duplicateScannerAngle","server rejects overlapping directions")
+ draft.scannerAngles={["135"]=180}
+ check(select(2,Hardware.fromCategories(draft,bunny,"Bunny"))=="invalidScannerAngles","server rejects moving an uninstalled lens")
+end
 local scanner=assert(slider("Allocation_scanners"))
 local tuning=assert(slider("Device_scanners"))
 local thumb
@@ -246,6 +274,21 @@ save.Activated:Fire()
 check(saved and saved.allocations.scanners==100 and near(saved.allocations.drivetrain,0) and near(saved.allocations.turret,0)
  and near(saved.allocations.weapon,0) and saved.tuning.scanners==.5,"Garage redistributes the bus budget and saves the same configuration the server compiles")
 check(scannerTip.Text==string.format("Range %.1f studs\nAperture %.1f°",saved.devices.sensor0.range*saved.devices.sensor0.distancePercent/100,saved.devices.sensor0.coneWidth),"Garage tooltip equals server effective lens geometry")
+assert(findChild("Device_scanners",function(item)return item.Name=="RemoveScanner" end)).Activated:Fire()
+local function dot(angle)
+ for _,item in created do if live(item) and item.Name=="ScannerDot"..angle then return item end end
+end
+assert(dot(45)).Activated:Fire()
+check(dot(45).Text=="+","the radar marks the removed bearing as empty")
+assert(findChild("Device_scanners",function(item)return item.Name=="PlaceScanner" end)).Activated:Fire()
+assert(dot(45)).Activated:Fire()
+check(dot(45).Text=="●","the radar places the available lens")
+assert(dot(45)).Activated:Fire()
+save.Activated:Fire()
+check(saved.scannerAngles["45"]==-1 and not saved.devices.sensor45,"the Bus radar saves a removed lens")
+assert(dot(45)).Activated:Fire()
+save.Activated:Fire()
+check(saved.devices.sensor45~=nil,"placing the lens again restores its scanner device")
 input.Position=Vector3.new(scanner.AbsolutePosition.X,0,0)
 scanner.InputBegan:Fire(input);UIS.InputEnded:Fire(input)
 meshButton.Activated:Fire()
