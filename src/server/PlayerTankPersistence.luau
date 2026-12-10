@@ -177,6 +177,63 @@ local function equal(a, b)
 	return true
 end
 
+-- Independent library mutations share the profile's optimistic transaction.
+function Persistence:writeProgram(session, change)
+ if not session or session.stale then return nil,"reload_required" end
+ if session.saving then return nil,"busy" end
+ local library=session.record.programLibrary or {}
+ local old=change.id and library[change.id]
+ if change.id and (not old or old.revision~=change.revision) then return nil,"program_changed" end
+ local source=change.source
+ if not change.delete then
+  if type(change.name)~="string" or #change.name==0 or #change.name>128 or type(source)~="string"
+   or #source>require(Shared.BWConfig).MaxSourceBytes or not utf8.len(source) then return nil,"invalid_program" end
+  local count,bytes=0,#source
+  for id,program in library do if id~=change.id then count+=1;bytes+=#program.source end end
+  if count>=64 or bytes>1048576 then return nil,"library_full" end
+ end
+ local id
+ local saved,reason=commit(self,session,"program",change,equal,function(record,value,transaction)
+  id=value.id or "program-"..transaction
+  local programs=table.clone(record.programLibrary or {})
+  if value.delete then programs[id]=nil
+  else
+   assert(value.id or not programs[id],"Program identity conflict")
+   programs[id]={name=value.name,source=value.source,revision=(value.revision or 0)+1}
+  end
+  record.programLibrary=programs
+ end)
+ if saved and not id then id=change.id or "program-"..saved.lastMutation end
+ return saved,reason,id
+end
+
+function Persistence:writePackage(session,revision,id,package)
+ if not session or session.stale or session.record.revision~=revision then return nil,"reload_required" end
+ if session.saving then return nil,"busy" end
+ local library=session.record.tankPackages or {}
+ if id and not library[id] then return nil,"package_changed" end
+ if not id then
+  local count=0
+  for _ in library do count+=1 end
+  if count>=64 then return nil,"package_limit" end
+ end
+ local assignedId
+ local saved,reason=commit(self,session,"package",{id=id,package=package},equal,function(record,value,transaction)
+  assignedId=value.id or "package-"..transaction
+  local packages=table.clone(record.tankPackages or {})
+  if value.package then
+   local old=packages[assignedId]
+   assert(value.id or not old,"Package identity conflict")
+   local replacement=copy(value.package)
+   replacement.revision=(old and old.revision or 0)+1
+   packages[assignedId]=replacement
+  else packages[assignedId]=nil end
+  record.tankPackages=packages
+ end)
+ if saved and not assignedId then assignedId=id or "package-"..saved.lastMutation end
+ return saved,reason,assignedId
+end
+
 function Persistence:saveOwnedConfiguration(session, tankId, bus, paint)
 	if not session or session.stale then return nil, "reload_required" end
 	if session.saving then return nil, "busy" end

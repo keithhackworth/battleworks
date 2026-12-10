@@ -130,3 +130,44 @@ assert(reopened.configuration.bus.tuning.weapon==.83 and reopened.configuration.
 assert(reopened.hardware.equipmentBySlot.Weapon==slots.Weapon and reopened.appearance.colorOverrides.trim==first.trim)
 
 print("Player tank persistence passed: missing and failed loads, reload, write failures, ambiguous retries, revision conflicts and migration")
+
+do
+ local Library=require("BWProgramLibrary")
+ local Components=require("VehicleComponents")
+ local Hardware=require("BWChassis")
+ local service=Persistence.new(Persistence.memory(),transact)
+ local owner=assert(service:load(501))
+ local other=assert(service:load(502))
+ local function invoke(profile,action,payload,class)
+  local vehicle=Components.resolve(Components.classAssembly(class or "Mantis","mobility.wheels","weapon.cannon"))
+  return Library.request(service,profile,action,payload,vehicle,Hardware.default(vehicle.Computer.Tier,vehicle),function(name) return name end)
+ end
+ local eight="with thread(8):\n    print(8)"
+ local blocks={}
+ for thread=1,6 do blocks[thread]="with thread("..thread.."):\n    print("..thread..")" end
+ local six=table.concat(blocks,"\n")
+ local created=invoke(owner,"Save",{name="Eight",source=eight})
+ local original=assert(created.program,created.message)
+ local listings=invoke(owner,"List")
+ assert(listings.programs[1].compatibility.status=="Incompatible", "eight threads exceed Mantis capacity")
+ assert(invoke(owner,"Read",{id=original.id}).program.source==eight,"incompatible code can be applied to the editor")
+ assert(invoke(owner,"Inspect",{source=six},"Scorpion").compatibility.status=="Compatible with warnings")
+ assert(invoke(owner,"Inspect",{source=six}).compatibility.status=="Compatible")
+ local fork=assert(invoke(owner,"Save",{name="Six",source=six}).program)
+ assert(original.id~=fork.id, "Save As creates a distinct identity")
+ local invalid=assert(invoke(owner,"Save",{id=fork.id,revision=fork.revision,source="with thread("}).program)
+ assert(invalid.id==fork.id and invalid.source=="with thread(","invalid code is persisted")
+ assert(not invoke(owner,"Save",{id=fork.id,revision=fork.revision,source=six}).ok,"old revision cannot overwrite the latest test")
+ owner=assert(service:load(501))
+ assert(invoke(owner,"Read",{id=original.id}).program.source==eight)
+ assert(invoke(owner,"Read",{id=fork.id}).program.source==invalid.source)
+ assert(not invoke(other,"Read",{id=fork.id}).ok and not invoke(other,"Save",{id=fork.id,revision=2,source=six}).ok)
+ local renamed=assert(invoke(owner,"Rename",{id=fork.id,revision=2,name="Experiment"}).program)
+ assert(renamed.id==fork.id and renamed.name=="Experiment", "rename preserves identity")
+ local duplicate=assert(invoke(owner,"Duplicate",{id=renamed.id,revision=renamed.revision,name="Copy"}).program)
+ assert(duplicate.id~=renamed.id and duplicate.source==renamed.source, "duplicate preserves source with a new identity")
+ assert(not invoke(owner,"Delete",{id=duplicate.id,revision=duplicate.revision}).ok)
+ assert(invoke(owner,"Delete",{id=duplicate.id,revision=duplicate.revision,confirm=true}).ok)
+ assert(not invoke(owner,"Read",{id=duplicate.id}).ok and invoke(owner,"Read",{id=renamed.id}).ok)
+ print("Independent BW program library, ownership, revisions, compatibility, and reconnect passed")
+end

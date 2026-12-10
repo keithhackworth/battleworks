@@ -207,3 +207,5 @@ Native Roblox Studio still needs these checks:
 
 Mock tests and Rojo builds do not verify native rendering, asset permissions,
 selection/scroll behavior, CoreGui interactions or actual network delivery.
+
+Motor Pool configuration tabs use a static corner thumbnail and reserve the remaining height for the settings drawer. On short viewports the drawer takes priority. The overview keeps the interactive tank preview and equipment callouts.

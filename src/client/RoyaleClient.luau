@@ -182,7 +182,15 @@ end
   modePending=true
   battle.inputController:release()
   if currentMode=="Auto" then request("Manual")
-  else request("Auto",if reading.canRunEditorDraft then battle:editedProgram() else nil) end
+  elseif reading.canRunEditorDraft then
+   local seat=reading
+   modePending=false
+   battle:prepareAuto(function(source)
+    if reading~=seat or modePending then return end
+    modePending=true
+    request("Auto",source)
+   end)
+  else request("Auto") end
  end)
  local courseRemote=network:FindFirstChild("ProvingGroundsAction")
  local coursePanel,courseLabel,courseRestart,courseReturn

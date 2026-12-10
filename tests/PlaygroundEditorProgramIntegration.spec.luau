@@ -87,6 +87,18 @@ check(restored and restored.text==edited and restored.kind=="Player","re-entry d
 wall+=1
 remote.OnServerEvent:Fire(first,"Auto",6,a,controls[101].epoch);advance(15)
 check(editorTank.bw and editorTank.bw.variables.resume_marker==42,"Auto restarts the accepted source after re-entry")
+local garageRemote=network:FindFirstChild("GarageConfiguration")
+local program=garageRemote.OnServerInvoke(first,"ProgramLibrary","Save",{name="Combat draft",source=edited}).program
+check(program and program.source==edited,"the seated editor can save directly to the account library")
+check(not garageRemote.OnServerInvoke(second,"ProgramLibrary","Read",{id=program.id}).ok,"another player cannot read the program ID")
+check(garageRemote.OnServerInvoke(first,"ProgramLibrary","Delete",{id=program.id,revision=program.revision,confirm=true}).ok
+ and editorTank.bwSource==edited and editorTank.bw.variables.resume_marker==42,"deleting an asset leaves the active source and interpreter intact")
+local invalid=garageRemote.OnServerInvoke(first,"ProgramLibrary","Save",{name="Broken draft",source="with thread("}).program
+wall+=1
+bwRun.OnServerEvent:Fire(first,invalid.source,1,a,controls[101].epoch);advance(4)
+check(editorTank.state.bwStatus=="error" and garageRemote.OnServerInvoke(first,"ProgramLibrary","Read",{id=invalid.id}).program.source==invalid.source,
+ "a failed test leaves the exact bad source persisted")
+
 os.clock=oldClock
 print("Playground editor program isolation passed: "..count.." assertions")
 end

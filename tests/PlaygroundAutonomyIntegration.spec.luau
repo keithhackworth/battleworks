@@ -486,6 +486,96 @@ do
  check(ownedProgram.ok and ownedProgram.program.source==assignment.source and
   not garage.OnServerInvoke(second,"ReadOwnedProgram",updated.tank.program.id).ok,"program source belongs to the authenticated owner")
 
+ do
+  local function pkg(operation,payload)
+   payload.tankId=ownedId
+   return garage.OnServerInvoke(first,"TankPackages",operation,payload)
+  end
+  local baseline=updated.tank
+  local payload={equipment=baseline.equipment,bus=Hardware.categoryDraft(baseline.bus),paint=baseline.paint,
+   programId=baseline.program.id,revision=baseline.revision,profileRevision=baseline.profileRevision}
+  local read,update=profileMemory.read,profileMemory.update
+  local lost=false
+  profileMemory.update=function(self,key,transform)
+   local committed=update(self,key,transform)
+   if committed then lost=true;error("write acknowledgement lost") end
+   return committed
+  end
+  profileMemory.read=function(self,key)
+   if lost then error("confirmation read unavailable") end
+   return read(self,key)
+  end
+  local uncertain=pkg("Create",{name="Assault",draft=payload})
+  profileMemory.read,profileMemory.update=read,update
+  check(not uncertain.ok and lost,"the package write can commit before its acknowledgement is lost")
+  local created=pkg("Create",{name="Assault",draft=payload})
+  check(created.ok and #pkg("List",{}).packages==1,"retry confirms the same committed package without creating another")
+  local copied=pkg("Duplicate",{id=created.id,revision=1,name="Recon"})
+  check(copied.ok and copied.id~=created.id,"multiple packages share a saved program without copying it")
+  local firstPackage=pkg("Inspect",{id=created.id}).package
+  check(firstPackage.ready and firstPackage.programId==baseline.program.id and firstPackage.bus.tuning.weapon==.83
+   and firstPackage.equipment.Weapon==baseline.equipment.Weapon,"package inspection exposes actual source association, tuning, and equipment")
+  payload.profileRevision=copied.profileRevision
+  payload.bus.tuning.weapon=.5;payload.paint={primary="AA1100",secondary="002244",trim="332211"}
+  local changed=garage.OnServerInvoke(first,"SaveMotorPoolConfiguration",ownedId,payload)
+  check(changed.ok and changed.tank.bus.tuning.weapon==.5,"the active configuration can diverge from the package")
+  local invalid=pkg("Apply",{id=created.id,revision=0,profileRevision=changed.tank.profileRevision})
+  check(not invalid.ok and garage.OnServerInvoke(first,"ReadOwnedTank",ownedId).tank.paint.trim=="332211",
+   "a failed application preserves the working configuration")
+  local vacant=assert(royale.options.joinOwned(member,ownedId))
+  local borrower=royale.members[102]
+  local attempted,admitted=false,false
+  roots[102].CFrame=CFrame.new(vacant.state.position+Vector3.new(0,3,0))
+  wall+=1
+  profileMemory.update=function(self,key,transform)
+   attempted=true
+   admitted=royale:enter(borrower.player,vacant.id,vacant.state.controlEpoch)
+   return update(self,key,transform)
+  end
+  local restored=pkg("Apply",{id=created.id,revision=1,profileRevision=changed.tank.profileRevision})
+  profileMemory.update=update
+  check(attempted and not admitted,"a borrower cannot acquire the tank during its owner’s package commit")
+  check(restored.ok and restored.tank.paint.trim=="FF7733" and restored.tank.bus.tuning.weapon==.83
+   and restored.tank.program.id==baseline.program.id and restored.tank.equipment.Weapon==baseline.equipment.Weapon,
+   "package apply atomically restores configuration through Motor Pool")
+  lost=false
+  profileMemory.update=function(self,key,transform)
+   local committed=update(self,key,transform)
+   if committed then lost=true;error("write acknowledgement lost") end
+   return committed
+  end
+  profileMemory.read=function(self,key)
+   if lost then error("confirmation read unavailable") end
+   return read(self,key)
+  end
+  local programDraft={name="Scratch",source="print(1)"}
+  local uncertainProgram=garage.OnServerInvoke(first,"ProgramLibrary","Save",programDraft)
+  profileMemory.read,profileMemory.update=read,update
+  check(not uncertainProgram.ok and lost,"a saved program can outlive a lost acknowledgement")
+  local scratch=garage.OnServerInvoke(first,"ProgramLibrary","Save",programDraft).program
+  local count=0
+  for _,program in profileMemory:read("player:101").programLibrary do if program.name=="Scratch" then count+=1 end end
+  check(scratch and count==1,"retry confirms the same saved program")
+  local linked=pkg("Associate",{id=copied.id,revision=1,programId=scratch.id})
+  check(linked.ok,"a package can change its association independently")
+  local edited=garage.OnServerInvoke(first,"ProgramLibrary","Save",{id=scratch.id,revision=1,source="with thread("})
+  check(edited.ok and pkg("Inspect",{id=copied.id}).package.compatibility.status=="Incompatible"
+   and not pkg("Inspect",{id=copied.id}).package.ready,"a package revalidates the latest associated revision")
+  check(garage.OnServerInvoke(first,"ProgramLibrary","Delete",{id=scratch.id,revision=2,confirm=true}).ok
+   and pkg("Inspect",{id=copied.id}).package.programMissing,"deleting a dependency preserves the package with a missing status")
+  check(pkg("Associate",{id=copied.id,revision=2,programId=false}).ok,"missing program associations can be repaired")
+  local renamed=pkg("Rename",{id=copied.id,revision=3,name="Recon backup"})
+  check(renamed.ok and pkg("Inspect",{id=copied.id}).package.name=="Recon backup","package rename retains identity")
+  check(not pkg("Delete",{id=copied.id,revision=4}).ok and pkg("Delete",{id=copied.id,revision=4,confirm=true}).ok,
+   "package removal requires confirmation")
+  check(garage.OnServerInvoke(first,"ReadOwnedProgram",baseline.program.id).ok
+   and garage.OnServerInvoke(first,"ReadOwnedTank",ownedId).tank.equipment.Weapon==baseline.equipment.Weapon,
+   "deleting a package leaves owned programs and physical inventory intact")
+  check(not garage.OnServerInvoke(second,"TankPackages","Inspect",{id=created.id,tankId=ownedId}).ok,"another account cannot inspect a package")
+  local reloaded=require("PlayerTankPersistence").new(profileMemory,function()return "read-only" end):load(101)
+  check(reloaded.record.tankPackages[created.id].name=="Assault","package metadata and configuration survive a fresh profile load")
+ end
+
  wall+=1
  check(royale:join(member,ownedId,"TrainingGrounds") and member.tank and member.tank.ownedTankId==ownedId
   and member.tank.state.paint.trim=="FF7733" and member.tank.hardware.tuning.weapon==.83 and member.tank.ownedSource==assignment.source
@@ -546,6 +636,24 @@ end)()
   local actual=restored.choices[1].current.devices[key]
   check(actual.bus==expected.bus and actual.allocation==expected.allocation,"the applied bus and allocation return for "..key)
  end
+end)()
+
+;(function()
+ local update=profileMemory.update
+ profileMemory.update=function(self,key,transform)
+  local result=update(self,key,transform)
+  if result then players.PlayerRemoving:Fire(first) end
+  return result
+ end
+ garage.OnServerInvoke(first,"ProgramLibrary","Save",{name="Leaving draft",source="print(100)"})
+ profileMemory.update=update
+ roots[101],humanoids[101]=character(first)
+ players.PlayerAdded:Fire(first)
+ local listing=garage.OnServerInvoke(first,"ProgramLibrary","List")
+ local found
+ for _,entry in listing.programs do if entry.name=="Leaving draft" then found=entry.id end end
+ check(found and garage.OnServerInvoke(first,"ProgramLibrary","Read",{id=found}).program.source=="print(100)",
+  "reconnect recovers a program committed during departure")
 end)()
 
 os.clock=oldClock

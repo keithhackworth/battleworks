@@ -19,6 +19,12 @@ During native authoring acceptance, verify editor focus and cancellation, marker
 
 These gates still require native or hosted evidence. The existing automated suites support regression testing of these flows.
 
+## Player lifecycle hardening status
+
+Automated coverage exercises starter ownership, blue-bay changes, Motor Pool drafts, Training Grounds leases and BW, package validation and application, and simulated public and private Arena admission and results. Library recovery covers interrupted acknowledgements and a save committing during departure. Package regression coverage includes preserving drafts after rejection and preventing a borrower from taking a seat during a configuration commit.
+
+The remaining MVP release gates are native Studio and hosted validation of the complete player route, confirmation of official-game deployment configuration, and an approved competitive reward and unlock policy with durable settlement. Casual public matches, private matches and editor tests are currently non-rewarding. Before enabling progression, settle each eligible match against a durable match-and-player key and verify replay, cancellation, retries and cross-server delivery. Keep Training Grounds and editor activity outside that settlement path.
+
 ## Post-MVP creator experience
 
 - Build [Game Packs, guided viewport configuration and versioned gameplay templates](../world-editor/AUTHORING.md#post-mvp-game-packs-and-templates) after using the official games to establish actual component, binding and rule needs. Follow with a graphical Game Template Editor, reusable configurations, example worlds and educational resources.

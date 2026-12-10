@@ -116,4 +116,44 @@ function Validator.validate(program, vehicle, bus)
  return {ok=#issues==0,issues=issues}
 end
 
+-- Library feedback can report uncertainty without relaxing deployment checks.
+function Validator.inspect(source,vehicle,bus)
+ local program, syntax=Validator.parse(source)
+ if not program then
+  local message=if type(syntax)=="table" then syntax.message else tostring(syntax)
+  return {status="Incompatible",issues={{severity="error",message=message,line=type(syntax)=="table" and syntax.line or nil}}}
+ end
+ if not vehicle or not bus then return {status="Select a tank",issues={}} end
+ local result=Validator.validate(program,vehicle,bus)
+ local status,issues="Compatible",{}
+ local available=vehicle.Computer.threads
+ local highest,used=1,0
+ for id,stream in program.streams or {[1]=program} do
+  highest=math.max(highest,id)
+  if #stream>0 then used+=1 end
+ end
+ local function add(severity,message,line)
+  table.insert(issues,{severity=severity,message=message,line=line})
+  if severity=="error" then status="Incompatible"
+  elseif status=="Compatible" then status="Compatible with warnings" end
+ end
+ for _,issue in result.issues do
+  local code=issue.code
+  if code=="thread_capacity" then
+   if highest>available and not issues.threadCapacity then
+    local stream=program.streams[highest]
+    add("error",string.format("BW code requires %d threads. This tank has %d.",highest,available),stream[1] and stream[1].line)
+    issues.threadCapacity=true
+   end
+  elseif code=="unverifiable_requirement" then add("warning","Cannot verify "..issue.requirement.." before execution.",issue.line)
+  elseif code=="missing_device" then add("error","Install device "..issue.requirement..".",issue.line)
+  elseif code=="unpowered_device" then add("error","Allocate bus power to "..issue.requirement..".",issue.line)
+  elseif code=="missing_capability" then add("error","This tank requires "..issue.requirement..".",issue.line)
+  else add("error","Check the tank assembly and bus configuration.",issue.line) end
+ end
+ issues.threadCapacity=nil
+ if used<available then add("warning",string.format("BW code uses %d threads. This tank has %d.",used,available)) end
+ return {status=status,issues=issues}
+end
+
 return Validator

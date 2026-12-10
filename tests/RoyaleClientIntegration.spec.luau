@@ -21,8 +21,26 @@ local courseActions={}
 remotes.ProvingGroundsAction={FireServer=function(_,...)table.insert(courseActions,{...})end}
 local network={GetAttribute=function() return nil end,WaitForChild=function(_,name) return assert(remotes[name],name) end,FindFirstChild=function(_,name)return remotes[name]end,ChildAdded=signal()}
 local access="Recruit"
+local libraryProgram={id="test-program",name="Eight threads",revision=1,source="with thread(8):\n    print(8)"}
+local libraryWrites={}
+local duringLibrarySave
 remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
  table.insert(requests,{name=action,args={id,epoch,draft}})
+ if action=="ProgramLibrary" then
+  local report={status="Incompatible",issues={{message="BW code requires 8 threads. This tank has 6.",line=1}}}
+  if id=="Inspect" then return {ok=true,compatibility=report} end
+  if id=="List" then
+   local row=table.clone(libraryProgram);row.compatibility=report
+   return {ok=true,programs={row}}
+  end
+  if id=="Read" then return {ok=true,program=table.clone(libraryProgram)} end
+  if id=="Save" then
+   table.insert(libraryWrites,table.clone(draft))
+   if duringLibrarySave then duringLibrarySave() end
+   libraryProgram={id=draft.id or "fork",name=draft.name,source=draft.source,revision=(draft.revision or 0)+1}
+   return {ok=true,program=table.clone(libraryProgram)}
+  end
+ end
  if action=="SaveZone" then return {ok=true,draft=draft,paint=draft.paint} end
  if action=="AcceptAssignmentZone" then return {ok=true,assigned=true,message="Assignment confirmed."} end
  return {ok=true,choices={{id=id,kind="Boomer",weapon="weapon.cannon",tier="Bunny",canAcceptAssignment=access=="Recruit",canEditPaint=access~="Borrower",owned=access~="Recruit",
@@ -568,6 +586,63 @@ frame(1/30)
 client.modeSwitch.Activated:Fire()
 check(requests[#requests].args[1]=="Auto" and requests[#requests].args[3]=="owned:101:merlin"
  and requests[#requests].args[5]==ownedDraft,"owned Auto submits the editor draft with the current lease")
+named("ToggleBW").Activated:Fire()
+named("ProgramLibrary").Activated:Fire()
+local savedRow=named("SavedProgram")
+check(savedRow.Text:find("Incompatible",1,true),"library rows show compatibility")
+savedRow.Activated:Fire()
+named("ApplyProgram").Activated:Fire()
+check(named("ProgramConfirmation").Visible,"replacing a dirty draft asks first")
+named("Discard").Activated:Fire()
+check(named("Source").Text==libraryProgram.source and requests[#requests].name~="BWRun","applying incompatible source does not execute it")
+named("ProgramLibrary").Activated:Fire()
+named("AutosaveProgram").Activated:Fire()
+named("ClosePrograms").Activated:Fire()
+named("Source").Text="with thread("
+named("Source"):GetPropertyChangedSignal("Text"):Fire()
+named("Run").Activated:Fire()
+check(#libraryWrites==1 and libraryWrites[1].id=="test-program" and libraryWrites[1].source=="with thread("
+ and requests[#requests].name=="BWRun" and requests[#requests].args[1]=="with thread(",
+ "Run autosaves exact invalid source to the selected program before execution")
+local ownedState=table.clone(state)
+ownedState.controlEpoch=1;ownedState.bwRunning=false;ownedState.controlMode="Manual"
+local function acceptLastRun()
+ ownedState.bwRequestId=requests[#requests].args[2]
+ ownedState.bwRunRequestId=ownedState.bwRequestId
+ remotes.Snapshot.OnClientEvent:Fire({["owned:101:merlin"]=ownedState},{})
+ frame(1/30)
+end
+acceptLastRun()
+named("ProgramLibrary").Activated:Fire()
+named("NewProgram").Activated:Fire()
+named("Source").Text="print(23)"
+named("Source"):GetPropertyChangedSignal("Text"):Fire()
+named("Run").Activated:Fire()
+check(#libraryWrites==1 and named("ProgramLibraryPanel").Visible and named("ProgramName").Text=="",
+ "an unnamed program prompts for an autosave destination before submission")
+named("ProgramName").Text="Separate experiment"
+named("SaveProgram").Activated:Fire()
+check(#libraryWrites==2 and not libraryWrites[2].id and libraryWrites[2].name=="Separate experiment","naming an experiment establishes a new destination")
+acceptLastRun()
+named("Source").Text="print(24)"
+named("Source"):GetPropertyChangedSignal("Text"):Fire()
+named("Run").Activated:Fire()
+check(#libraryWrites==3 and libraryWrites[3].id=="fork" and libraryWrites[3].revision==1
+ and libraryWrites[3].source=="print(24)","repeated autosave updates the destination rather than creating another program")
+acceptLastRun()
+named("Source").Text="print(25)";named("Source"):GetPropertyChangedSignal("Text"):Fire()
+named("ProgramLibrary").Activated:Fire()
+named("SavedProgram").Activated:Fire();named("ApplyProgram").Activated:Fire()
+duringLibrarySave=function()
+ named("Source").Text="print(26)";named("Source"):GetPropertyChangedSignal("Text"):Fire()
+end
+named("Save").Activated:Fire()
+duringLibrarySave=nil
+check(libraryWrites[4].source=="print(25)" and named("Source").Text=="print(26)",
+ "a save-before-replace acknowledgement cannot discard a newer edit")
+
+
+
 do
  local platform=Instance.new("Part")
  platform.Parent=arena;platform.CanCollide=true

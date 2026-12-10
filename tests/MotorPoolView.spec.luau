@@ -43,11 +43,31 @@ local function roster()
  return rows
 end
 local lastSaved
+local packageRecord,failPackageApply,readsAfterPackage
 local requestCount=0
 local network={}
 local remote={InvokeServer=function(_,action,id,draft)
  requestCount+=1
  if action=="ReadMotorPool" then return {ok=true,tanks=roster()} end
+ if action=="TankPackages" then
+  if id=="List" then return {ok=true,packages=if packageRecord then {{id="build",name=packageRecord.name,class="Bunny",variant="Tracked",revision=1}} else {},programs={}} end
+  local target=assert(record[draft.tankId])
+  if id=="Create" then
+   packageRecord={name=draft.name,class="Bunny",variant="Tracked",ready=true,bus=clone(draft.draft.bus),
+    componentNames={Weapon="Gatling gun"},devices={weapon={bus=1,allocation=25}},programName="Alternate"}
+   return {ok=true,id="build",profileRevision=7}
+  elseif id=="Inspect" then return {ok=true,package=clone(packageRecord)}
+  elseif id=="Apply" then
+   if failPackageApply then return {ok=false,message="Package reservation changed."} end
+   assert(draft.id=="build" and draft.revision==1 and draft.profileRevision==7)
+   target.bus=clone(packageRecord.bus);target.profileRevision=8;target.revision+=1
+   readsAfterPackage=0
+   return {ok=true,tank=clone(target)}
+  elseif id=="Delete" then
+   assert(draft.confirm==true);packageRecord=nil;return {ok=true,profileRevision=9}
+  end
+ end
+ if action=="ReadOwnedTank" and readsAfterPackage then readsAfterPackage+=1 end
  local tank=assert(record[id],"unknown tank")
  if action=="PreviewMotorPoolConfiguration" then return {ok=true,programs=clone(tank.programs or {})} end
  if action=="RenameTank" then tank.revision+=1;tank.name=draft;return {ok=true,tanks=roster()} end
@@ -96,19 +116,24 @@ local scene=previewCalls[#previewCalls]
 find("primary").Text="#112233"
 find("primary"):GetPropertyChangedSignal("Text"):Fire()
 assert(scene.paint.primary=="112233","the same viewport updates before saving")
+assert(scene.thumbnail,"a configuration tab uses a static preview without callouts")
+
 local content=find("MotorPoolTestContent")
 for _,size in {Vector2.new(1024,800),Vector2.new(285,500),Vector2.new(470,254)} do
  content.AbsoluteSize=size
  content:GetPropertyChangedSignal("AbsoluteSize"):Fire()
  assert(size.Y+find("VehicleStage").Size.Y.Offset>0 and size.X+find("Inspection").Size.X.Offset>120,
   "the preview retains usable space in the tested layout")
+ assert(find("VehicleStage").Size.Y.Offset<=64 and find("Configuration").Size.Y.Offset>=0,"the thumbnail caps its height and leaves the drawer usable")
 end
 local before=requestCount
 find("Bus").Activated:Fire()
 find("Equipment").Activated:Fire()
 assert(requestCount==before,"switching sections performs no writes")
+assert(previewCalls[#previewCalls]==scene,"switching between tabs reuses the thumbnail")
+
 find("TestTrainingGrounds").Activated:Fire()
-assert(not destination and find("TestTrainingGrounds").Text=="Discard & Test")
+assert(not destination and find("TestTrainingGrounds").Text=="Test Saved Build")
 find("ApplyTankConfiguration").Activated:Fire()
 assert(lastSaved=="second" and record.second.paint.primary=="112233")
 assert(destination.route=="battle" and destination.params.tankId=="second" and destination.params.returnRoute=="motor_pool","test uses the selected owned tank and returns to Motor Pool")
@@ -144,6 +169,53 @@ find("Bunny Code").Activated:Fire()
 find("Bunny_alternate").Activated:Fire()
 find("ApplyTankConfiguration").Activated:Fire()
 assert(record.first.equipment.Weapon=="spare" and record.first.program.id=="alternate","Apply sends equipment and Bunny assignment together")
+find("Tank Packages").Activated:Fire()
+find("TankPackageName").Text="Assault package"
+find("CreateTankPackage").Activated:Fire()
+assert(packageRecord and packageRecord.name=="Assault package","Motor Pool creates a package from the selected draft")
+find("TankPackage_build").Activated:Fire()
+find("Appearance").Activated:Fire()
+find("primary").Text="#ABC123"
+find("primary"):GetPropertyChangedSignal("Text"):Fire()
+find("Tank Packages").Activated:Fire()
+failPackageApply=true
+find("ApplyTankPackage").Activated:Fire()
+assert(find("TestTrainingGrounds").Text=="Replace Draft","overwriting a dirty draft asks first")
+assert(find("VehicleStage").Size.Y.Offset<=64,"tab confirmation keeps the corner thumbnail small")
+find("TestTrainingGrounds").Activated:Fire()
+assert(find("primary").Text=="#ABC123","a rejected package apply keeps the unsaved editor draft")
+failPackageApply=false
+find("ApplyTankPackage").Activated:Fire()
+find("TestTrainingGrounds").Activated:Fire()
+assert(record.first.profileRevision==8 and readsAfterPackage==0,"package application renders the committed response without a second profile read")
+find("Tank Packages").Activated:Fire()
+find("TankPackage_build").Activated:Fire()
+find("DeleteTankPackage").Activated:Fire()
+assert(packageRecord~=nil,"clicking Delete waits for confirmation")
+find("ConfirmDeleteTankPackage").Activated:Fire()
+assert(packageRecord==nil and record.first.program.id=="alternate","confirmation deletes the package only")
+
+close()
+-- Account activity changes the profile revision without replacing this tank.
+close=enter({tankId="first"})
+find("Appearance").Activated:Fire()
+find("primary").Text="#447799";find("primary"):GetPropertyChangedSignal("Text"):Fire()
+close()
+record.first.profileRevision+=1
+close=enter({tankId="first"})
+assert(find("primary").Text=="#447799","account library writes preserve the returning tank draft")
+destination=nil
+find("TestTrainingGrounds").Activated:Fire()
+find("TestTrainingGrounds").Activated:Fire()
+assert(destination.route=="battle" and find("primary").Text=="#447799",
+ "testing the saved configuration leaves the unapplied draft intact")
+close()
+record.first.revision+=1
+close=enter({tankId="first"})
+find("Equipment").Activated:Fire()
+find("ReviewEarlierTankDraft").Activated:Fire()
+assert(find("primary").Text=="#447799","an intervening tank revision keeps the old draft available for deliberate review")
+find("CloseTankConfiguration").Activated:Fire()
 close()
 local oldService=game.GetService
 local heartbeat=signal()

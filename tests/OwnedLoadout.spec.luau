@@ -164,6 +164,7 @@ do
  local Simulation=require("TankSimulation")
  local Parser=require("BWParser")
  local Classes=require("TankClasses")
+ local Packages=require("TankPackages")
  local expected={Bunny=1,Raptor=2,Rhino=4,Mantis=6,Scorpion=8}
  for _,class in Classes.Order do
   for _,mobility in {"mobility.wheels","mobility.tracks"} do
@@ -205,6 +206,24 @@ do
    local deployment=Loadout.snapshot(restored,{})
    assert(restored.vehicle.Chassis.VisualClass==class and restored.vehicle.Computer.threads==count)
    assert(deployment.assembly.Mobility==mobility and deployment.source==source)
+   local package=Packages.capture(session.record,id,draft(),class.." "..mobility)
+   local _,_,packageId=persistence:writePackage(session,session.record.revision,nil,package)
+   session=assert(persistence:load(91))
+   local persisted=session.record.tankPackages[packageId]
+   assert(persisted.class==class and persisted.variant==restored.vehicle.Mobility.Kind)
+   assert(persisted.programId==restored.saved.software.programId and persisted.source==nil)
+   local proposed=Packages.draft(session.record,persisted,id)
+   assert(proposed.equipment.Chassis==prefix.."Chassis")
+   assert(Loadout.plan(session.record,id,proposed).resolved.hardware.devices.drivetrain.bus==count)
+   local missing=Data.copy(session.record)
+   missing.equipmentInventory[persisted.equipment.Chassis]=nil
+   local readiness=Packages.inspect(missing,persisted,id)
+   assert(not readiness.ready and readiness.issue:find("Chassis",1,true))
+   local duplicated=Data.copy(persisted)
+   duplicated.equipment.Weapon=duplicated.equipment.Chassis
+   assert(not Packages.inspect(session.record,duplicated,id).ready,"a package cannot duplicate physical equipment")
+   assert(not Packages.request(persistence,assert(persistence:load(92)),"Inspect",{id=packageId}).ok)
+
    assert(deployment.hardware.devices.drivetrain.bus==count)
    assert(deployment.hardware.devices.drivetrain.allocation==(if count>1 then 44 else 25))
    local state=Simulation.new(Vector3.zero,restored.saved.model,nil,restored.vehicle)

@@ -108,7 +108,7 @@ function Loadout.plan(record,id,draft,createId)
  tank.configuration.bus=draft.bus
  if draft.paint~=nil then
   tank.appearance=tank.appearance or {}
-  tank.appearance.colorOverrides=assert(Paint.normalize(draft.paint),"Enter three six-digit hex colors")
+  tank.appearance.colorOverrides=if draft.paint==false then nil else assert(Paint.normalize(draft.paint),"Enter three six-digit hex colors")
  end
  local programId=draft.programId
  if programId==false then programId=nil end

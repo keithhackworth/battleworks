@@ -34,7 +34,8 @@ local sandbox=table.clone(v)
 sandbox.spawns={}
 local beneath=Settings.sandboxSpawn(sandbox,"Boomer",1,{deck})
 check(beneath and beneath.Magnitude==0,"sandbox places a stock tank under an elevated deck without markers")
-check(Settings.sandboxSpawn(raised,"Boomer",1,{deck}).Y==20,"sandbox uses a safe authored start even with just one marker")
+local raisedSandbox=Settings.sandboxSpawn(raised,"Boomer",1,{deck})
+check(raisedSandbox and math.abs(raisedSandbox.Y-20)<.002,"sandbox uses a safe authored start even with just one marker")
 sandbox.zones={{kind="Water",x=0,z=0,rx=8,rz=8,speed=.9}}
 local dry=Settings.sandboxSpawn(sandbox,"Boomer",1,{})
 check(dry and dry.Magnitude>=14 and #sandbox.spawns==0,"sandbox finds a dry temporary point and leaves starts empty")

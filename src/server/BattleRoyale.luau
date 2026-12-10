@@ -180,6 +180,10 @@ function R:enter(player,id,epoch)
  if not self.options.characters:alive(player)then return false end
  local root=self.options.characters:root(player)
  if (root.Position-(tank.state.position+Vector3.new(0,2.5,0))).Magnitude>Config.InteractionDistance then return false end
+ if self.options.enterBlocked and self.options.enterBlocked(tank) then
+  member.revision+=1;self:notify(member,"The owner is saving this tank. Try entering again in a moment.")
+  return false,true
+ end
  member.lastAction=now;member.tank=tank;tank.occupant=player.UserId
  tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=player.UserId
  clearControl(tank,"Manual control.");tank.state.controlMode="Manual";tank.autoRestartAt=nil
@@ -365,8 +369,9 @@ function R:request(player,action,requestId,id,epoch,draftSource)
  elseif action=="Menu"then return self:menu(member)
  elseif action=="Join"then return self:join(member,id,epoch)
  elseif action=="Enter"then
-  if self:enter(player,id,epoch) then return true end
-  self:notify(member);return false
+  local entered,notified=self:enter(player,id,epoch)
+  if not entered and not notified then self:notify(member) end
+  return entered
  elseif self:controlled(player,id,epoch)then
   if member.tank.arenaMatchId then
    member.revision+=1;self:notify(member,"Use Return to World Editor to leave this Arena test.");return false

@@ -142,9 +142,11 @@ local function finishStarterAssignment(player,session,profile,lease)
   else royale:notify(member,assignmentConfirmed..(if message then " "..message else "")) end
  end
 end
-local function loadAppearance(player,session)
+local function loadAppearance(player,session,retryKind)
  if not tankProfiles or session.appearanceLoading then return end
- if session.appearance and (session.appearance.saving or (not session.appearance.stale and not session.appearance.pending)) then return end
+ local previous=session.appearance
+ if previous and (previous.saving or (not previous.stale and
+  (not previous.pending or previous.pending.kind==retryKind))) then return end
  session.appearanceLoading=true
  local profile=tankProfiles:load(player.UserId)
  if sessions[player.UserId]~=session then return end
@@ -833,6 +835,8 @@ local function leaveBattle(player)
 end
 Players.PlayerAdded:Connect(registerPlayer)
 Players.PlayerRemoving:Connect(function(player)
+ local departing=sessions[player.UserId]
+ if departing then departing.departing=true end
  if lab and royale then lab:clear(royale,player,true) end
  if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:depart(player.UserId) end
  if playerWorlds and playerWorlds.arenaPublic then playerWorlds.arenaPublic:depart(player.UserId) end
@@ -939,7 +943,7 @@ local function inspectMotorPoolTank(player,session,action,id,draft)
   assert(not issue,issue)
   assert(not session.configuring and not profile.saving,"Wait for the current configuration save.")
   local function checkVacant()
-   assert(sessions[actor]==session and session.appearance==profile and profile.record==record and not battles[actor],
+   assert(sessions[actor]==session and not session.departing and session.appearance==profile and profile.record==record and not battles[actor],
     "Your session or configuration changed. Reopen Motor Pool.")
    assert(not (playerWorlds and playerWorlds.arenaTests and playerWorlds.arenaTests:matchFor(actor)),
     "Return from your Arena match before configuring tanks.")
@@ -964,6 +968,7 @@ local function inspectMotorPoolTank(player,session,action,id,draft)
    checkVacant()
    if draft.arenaLobby then
     public:request(actor,"Unready",{lobby=draft.arenaLobby})
+    checkVacant()
    end
    local committed,saveIssue=tankProfiles:saveLoadout(profile,plan)
    assert(committed,if saveIssue=="reload_required" then "Your configuration changed. Reopen Motor Pool." else "Could not confirm the save. Retry Apply or reopen Motor Pool.")
@@ -991,6 +996,69 @@ end
 garage.OnServerInvoke=function(player,action,key,draft,epoch)
  if isLab then return {ok=false,message="Lab equipment is set by the experiment."} end
  local session=sessions[player.UserId]
+ if not session or session.departing then return {ok=false,message="Your player session is closing."} end
+ if action=="TankPackages" and session and tankProfiles then
+  if battles[player.UserId] or (royale and royale.members[player.UserId] and royale.members[player.UserId].inBattle) then
+   return {ok=false,message="Return to Motor Pool to manage tank packages."}
+  end
+  local retryKind=if key=="Apply" then "loadout" elseif key~="List" and key~="Inspect" then "package" else nil
+  loadAppearance(player,session,retryKind)
+  local profile=session.appearance
+  if sessions[player.UserId]~=session or session.departing or session.appearanceLoading or not profile or profile.stale then return {ok=false,message="Tank packages are unavailable. Try again."} end
+  local Packages=require(script.TankPackages)
+  if key=="Apply" then
+   local ok,packageDraft=pcall(function()
+    assert(type(draft)=="table" and profile.record.revision==draft.profileRevision,"Motor Pool changed. Reload the selected tank.")
+    local package=profile.record.tankPackages and profile.record.tankPackages[draft.id]
+    assert(package and package.revision==draft.revision,"The package changed. Inspect it again.")
+    return Packages.draft(profile.record,package,draft.tankId,draft.arenaLobby)
+   end)
+   if not ok then return {ok=false,message=tostring(packageDraft):gsub("^.-:%d+:%s*","")} end
+   return inspectMotorPoolTank(player,session,"SaveMotorPoolConfiguration",draft.tankId,packageDraft)
+  end
+  local function check(plan)
+   local private=playerWorlds and playerWorlds.arenaPrivate
+   local transport=playerWorlds and playerWorlds.arenaCoordinator and playerWorlds.arenaCoordinator.transport
+   for id in plan.changed do
+    local runtime=tanks[ownedRuntimeId(player.UserId,id)]
+    assert(not (runtime and runtime.occupant),"Wait until the selected tank is vacant.")
+   end
+   for key in plan.keys do
+    local leaseKey=player.UserId..":"..key
+    assert(not ((private and private.reservations[leaseKey]) or (transport and transport:read("e:"..leaseKey))),"Required equipment is reserved by an Arena match.")
+   end
+   if draft and draft.arenaLobby then
+    local public=assert(playerWorlds and playerWorlds.arenaPublic,"Arena preparation is unavailable.")
+    public:checkPreparation(player.UserId,draft.arenaLobby,plan.resolved)
+   end
+  end
+  return Packages.request(tankProfiles,profile,key,draft,function(name)
+   local filtered=filterTankName(player,name)
+   if sessions[player.UserId]==session and not session.departing and session.appearance==profile and not battles[player.UserId] then return filtered end
+  end,check)
+ end
+ if action=="ProgramLibrary" and session and tankProfiles then
+  local retryKind=if key=="Save" or key=="Rename" or key=="Duplicate" or key=="Delete" then "program" else nil
+  loadAppearance(player,session,retryKind)
+  local profile=session.appearance
+  if sessions[player.UserId]~=session or session.departing or session.appearanceLoading or not profile or profile.stale then return {ok=false,message="Program library unavailable. Try again."} end
+  local tank=royale and royale.members[player.UserId] and royale.members[player.UserId].tank
+  local vehicle,bus
+  if tank then vehicle=Components.get(tank.state);bus=tank.hardware
+  elseif type(draft)=="table" and type(draft.tankId)=="string" then
+   local resolved=resolveOwnedConfiguration(profile.record,draft.tankId,nil,true)
+   if (key=="Inspect" or key=="List") and resolved and type(draft.tankDraft)=="table" then
+    local preview=table.clone(draft.tankDraft);preview.programEdit=nil;preview.programId=false
+    local ok,plan=pcall(OwnedLoadout.plan,profile.record,draft.tankId,preview)
+    if ok then resolved=plan.resolved end
+   end
+   if resolved then vehicle=resolved.vehicle;bus=resolved.hardware end
+  end
+  return require(script.BWProgramLibrary).request(tankProfiles,profile,key,draft,vehicle,bus,function(name)
+   local filtered=filterTankName(player,name)
+   if sessions[player.UserId]==session and not session.departing and session.appearance==profile then return filtered end
+  end)
+ end
  if session and tankProfiles and (action=="ReadMotorPool" or action=="RenameTank" or action=="ReadOwnedTank" or action=="SaveMotorPoolConfiguration" or action=="ValidateOwnedTank" or action=="ReadOwnedProgram" or action=="PreviewMotorPoolConfiguration") then
   loadAppearance(player,session)
   local profile=session.appearance
@@ -1873,6 +1941,10 @@ if isRoyale then
      removeTank(tank.id,tank)
     end
    end
+  end,
+  enterBlocked=function(tank)
+   local owner=tank.ownedTankId and sessions[tank.owner]
+   return owner and owner.configuring
   end,
   restoreOperatorLoadout=function(member,tank)
    local saved=member.trainingLoadouts and member.trainingLoadouts[tank]

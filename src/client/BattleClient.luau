@@ -95,7 +95,7 @@ end,function(configuration) if active and driving then bwHardware:FireServer(con
 ide.gui.Enabled=false
 ide.garageOnly=royale
 function self:editedProgram()
- if active and driving and ide.tankId==selectedId and ide.dirtyDrafts[selectedId] then
+ if active and driving and ide.tankId==selectedId and (ide.dirtyDrafts[selectedId] or (ide.programLibrary and ide.programLibrary:binding())) then
   return ide.editor.Text
  end
 end
@@ -125,6 +125,15 @@ menuButton.Font=Enum.Font.GothamMedium; menuButton.TextSize=14; menuButton.TextC
 menuButton.BackgroundColor3=Color3.fromRGB(32,47,52); menuButton.Selectable=true; menuButton.Parent=gui
 menuButton.Activated:Connect(function() if active then onMenu() end end)
 local garageRemote=if royale then network:FindFirstChild("GarageConfiguration") else nil
+if garageRemote then ide:enableProgramLibrary(function(operation,payload)
+ return garageRemote:InvokeServer("ProgramLibrary",operation,payload)
+end) end
+function self:prepareAuto(callback)
+ local library=ide.programLibrary
+ if not library or not library.autosave then callback(self:editedProgram());return end
+ ide.frame.Visible=true
+ library:beforeTest(callback)
+end
 local gear,zoneGui,zoneGarage,zoneLease
 local function closeConfiguration()
  if not zoneLease then return end

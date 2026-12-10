@@ -28,11 +28,11 @@ local factory=boomer.chassis.Color
 local factoryAccent=named(boomer,"TurretAccent")[1].Color
 for _,renderer in {boomer,rattler} do
  renderer:setPaint(paint)
- check(renderer.chassis.Color[1]==52 and renderer.turret.Color[1]==52,
-  "primary armor ties both assemblies together")
- local secondary,trim=named(renderer,"TurretCrown")[1],named(renderer,"TurretAccent")[1]
- check(secondary.Color[2]==150 and trim.Color[3]==89,
-  "secondary and trim repeat on turret panels")
+ check(renderer.chassis.Color[1]==52 and renderer.turret.Color[2]==150,
+  "the hull and turret show their separate paint channels")
+ local crown,trim=named(renderer,"TurretCrown")[1],named(renderer,"TurretAccent")[1]
+ check(crown.Color[3]==89 and trim.Color[3]==89,
+  "accent repeats on the crown and turret panel")
 end
 check(named(boomer,"SlopingHood")[1].Color[2]==150 and named(rattler,"SlopingHood")[1].Color[2]==150,
  "secondary repeats on both vehicle bodies")

@@ -65,6 +65,15 @@ view.viewport:FindFirstChild("ComputerCallout").Activated:Fire()
 check(section=="Equipment" and slot=="Computer","processor callout opens its equipment configuration")
 view:destroy()
 check(view.viewport.destroyed,"closing inspection removes the private viewport")
+local thumbnail=Preview.new(parent,"Rattler",Components.encodeAssembly(assembly),paint,true)
+local thumbnailPose=thumbnail.camera.CFrame.Position
+thumbnail.viewport.InputBegan:Fire(gesture)
+UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Position=Vector3.new(36,3,0)})
+check(not thumbnail.viewport.Active and #thumbnail.labels==0 and not thumbnail.viewport:FindFirstChild("ComputerLeader")
+ and not thumbnail.viewport:FindFirstChild("ComputerCallout"),"the static thumbnail has no interactive labels or leader lines")
+check((thumbnail.camera.CFrame.Position-thumbnailPose).Magnitude<.001 and not thumbnail.drag,"thumbnail input cannot orbit the camera")
+thumbnail:destroy()
+
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt
 Instance.new=saveInstance
 print("Production tank inspection assembly, paint, orbit, and callouts passed")

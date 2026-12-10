@@ -201,6 +201,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 		else
 			frame.Visible=true
 			if self.onSource then self.onSource()end
+   if self.programLibrary then self.programLibrary:inspect() end
 		end
 	end)
 	connect(run.Activated,function()
@@ -210,18 +211,22 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
    if ok then self:close() else self:setOutput(message or "Could not stage the program.",true) end
    return
   end
-		if (self.running and not self.personalityRunning)or self.pendingRequest then return end
-		self.editorController:release();self.handbook:close();self:releaseTextFocus()
-		local source=editor.Text
-		self.logPageIndex=nil; self.fullOutputMessage=nil
-		self.pendingRequest=onRun(source)
-		if self.tankId then
-			self.scanOutputs[self.tankId]=nil
-			self.minimumScanRequests[self.tankId]=self.pendingRequest
-   local own=self.lastObservedState
-   self.submittedPrograms[self.tankId]={source=source,requestId=self.pendingRequest,generation=own and own.generation or 0,epoch=own and own.controlEpoch}
-		end
-		self:setOutput("Submitted for server validation…")
+  if (self.running and not self.personalityRunning) or self.pendingRequest or not onRun then return end
+  self.editorController:release();self.handbook:close();self:releaseTextFocus()
+  local id,epoch=self.tankId,self.controlEpoch
+  local function submit(source)
+   if self.tankId~=id or self.controlEpoch~=epoch then return end
+   self.logPageIndex=nil;self.fullOutputMessage=nil
+   self.pendingRequest=onRun(source)
+   if id then
+    self.scanOutputs[id]=nil
+    self.minimumScanRequests[id]=self.pendingRequest
+    local own=self.lastObservedState
+    self.submittedPrograms[id]={source=source,requestId=self.pendingRequest,generation=own and own.generation or 0,epoch=own and own.controlEpoch}
+   end
+   self:setOutput("Submitted for server validation…")
+  end
+  if self.programLibrary then self.programLibrary:beforeTest(submit) else submit(editor.Text) end
 	end)
 	connect(stop.Activated,function()
 		self:releaseTextFocus()
@@ -236,6 +241,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
    if self.dirtyDrafts[self.tankId]then self.editedDrafts[self.tankId]=true end
   end
   self:layoutSource();self:sourceStatusChanged();self:refreshSourceTitle()
+  if self.programLibrary then self.programLibrary:inspect() end
  end)
  connect(editor:GetPropertyChangedSignal("CursorPosition"),function()self:renderEditorStatus()end)
  connect(pasteMode.Activated,function()
@@ -282,8 +288,23 @@ function IDE:releaseTextFocus()
  self.output:ReleaseFocus()
  self.configEditor:ReleaseFocus()
  if self.libraryName then self.libraryName:ReleaseFocus() end
+ if self.programLibrary then self.programLibrary.name:ReleaseFocus() end
+end
+function IDE:enableProgramLibrary(request,context)
+ self.programLibrary=require(script.Parent.BWLibraryView).new(self,request,context)
+end
+function IDE:loadWorkingProgram(source,name)
+ if self.libraryName then self.libraryName.Text=name or "" end
+ self.loadingTankSource=true
+ self.editorController:loadSource(source)
+ self.loadingTankSource=false
+ self.sources[self.tankId]=source
+ self.dirtyDrafts[self.tankId]=true
+ self.editedDrafts[self.tankId]=true
+ self:refreshSourceTitle()
 end
 function IDE:close()
+ if self.programLibrary then self.programLibrary:close() end
  self.workbench:cancelDrag()
  self.workbench:closeBusPicker()
  if self.window then self.window.stop()end
@@ -323,6 +344,7 @@ function IDE:setControlEpoch(epoch)
   self.runtimeReadings[self.tankId]=nil;self.requests[self.tankId]=nil;self.serverSources[self.tankId]=nil
  end
  self:renderEditorStatus();self:refreshSourceTitle()
+ if self.programLibrary then self.programLibrary:close();self.programLibrary:update() end
  if self.tankId and self.onSource then self.onSource()end
 end
 -- Exact observations arrive privately, separate from public tank snapshots.
@@ -503,6 +525,9 @@ function IDE:receiveRuntime(id,reading)
  if not reading.configurationResult and old then reading.configurationResult=old.configurationResult end
  self.runtimeReadings[id]=reading
  self:receiveTankSource(id,reading)
+ if self.programLibrary and id==self.tankId and reading.configuration then
+  self.programLibrary:hardwareChanged(reading.configuration)
+ end
 end
 function IDE:updateHardwareWorkbench()
  local config=self.hardwareDraft
