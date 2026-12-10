@@ -221,7 +221,7 @@ function Persistence:grantStarter(session, kind, weapon, draft, details)
 	if not session or session.stale then return nil, "reload_required" end
 	if session.saving then return nil, "busy" end
 	if session.record.starterAssignment then return nil, "already_assigned" end
-	local assembly = Components.zoneAssembly({Chassis = "chassis.standard", Turret = "turret.standard",
+	local assembly = Components.zoneAssembly({Chassis = "chassis.bunny", Turret = "turret.standard",
 		Sensor = "sensor.standard", Computer = "computer.Bunny", Bus = "bus.standard"}, kind, weapon)
 	if not assembly or (type(draft) == "table" and type(draft.allocations) == "table"
 		and draft.allocations.retaliatorMesh ~= nil) then return nil, "invalid_starter" end

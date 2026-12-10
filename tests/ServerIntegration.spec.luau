@@ -99,10 +99,12 @@ do
     if self.Name=="PrepareShot" then table.insert(prepared,{time=time,id=args[1],kind=args[2],weaponId=args[4]}) end
     if self.Name=="Snapshot" then
      battleStates=args[2] or {}; snapshots={}; for id,state in args[1] do
+      local Components=require("VehicleComponents")
       snapshots[id]=table.clone(state)
       for _,hitbox in created do
        if hitbox.Name=="TankHitbox" and not hitbox.destroyed and hitbox:GetAttribute("TankId")==id then
-        check((hitbox.CFrame.Position-(state.position+Vector3.new(0,2.5,0))).Magnitude<1e-6,"hitbox matches actual simulated recoil position at snapshot")
+        local vehicle=if state.assembly then Components.resolve(Components.decodeAssembly(state.assembly)) else Components.get(state.tankType)
+        check((hitbox.CFrame.Position-(state.position+Vector3.new(0,vehicle.Chassis.HitboxHeight,0))).Magnitude<1e-6,"hitbox matches actual simulated recoil position at snapshot")
        end
       end
      end
@@ -154,7 +156,8 @@ do
  advance(4)
  check(snapshots[boomerId].tankType=="Boomer" and snapshots[rattlerId].tankType=="Rattler","both tank types exist together")
  check(snapshots[boomerId].health==100 and snapshots[rattlerId].health==100,"both tanks start with 100 HP")
- for _,expected in {{boomerId,"Bunny"},{rattlerId,"Octa"}} do
+ local hardware=require("BWChassis")
+ for _,expected in {{boomerId,hardware.TankTiers.Boomer},{rattlerId,hardware.TankTiers.Rattler}} do
   local found=false
   for _,event in privateRuntime do if event.recipient==first and event.args[1]==expected[1] and event.args[2].configuration.tier==expected[2] then found=true end end
   check(found,"production default chassis diagnostics: "..expected[2])
@@ -330,7 +333,7 @@ with thread(2):
  fresh()
  check(snapshots[rattlerId].scanBW==nil,"reset clears per-sensor BW light state")
  local outputsBefore=#privateOutputs
- run(boomerId,"Scanner(0)"); run(rattlerId,"Scanner(0)"); advance(12)
+ run(boomerId,"Scanner(0)"); run(rattlerId,"Scanner(0)"); advance(30)
  check(#privateOutputs==outputsBefore+2,"two independent BW programs each execute one scanner call")
  for i=outputsBefore+1,#privateOutputs do
   local output=privateOutputs[i]

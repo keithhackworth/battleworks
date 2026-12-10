@@ -64,4 +64,14 @@ function Allocation.categoryDevices(draft, meshMinimum)
  return devices
 end
 
+function Allocation.editorDevices(draft,config,meshMinimum)
+ if not config.wiring then return Allocation.categoryDevices(draft,meshMinimum) end
+ local devices={}
+ for id,device in config.devices do
+  devices[id]={bus=device.bus,allocation=device.allocation,
+   reserved=if id=="retaliatorMesh" and device.allocation>=meshMinimum then meshMinimum else 0}
+ end
+ return devices
+end
+
 return Allocation

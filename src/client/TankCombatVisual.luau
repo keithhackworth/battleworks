@@ -99,21 +99,21 @@ local function beginWreck(renderer,state,anchors,animate)
 		table.insert(group.parts,{part=p,frame=p.CFrame}); detached[p]=true
 	end
 	local function track(side,p)
-		add("track"..side,(anchors.base*CFrame.new(side*3.8,1.4,0)).Position,p)
+		add("track"..side,(anchors.base*CFrame.new(side*renderer.mobility.trackX,renderer.mobility.radius+.09,0)).Position,p)
 	end
 	for _,item in renderer.details do
 		if item.anchor=="turret" or item.anchor=="barrel" or item.anchor=="rotor" then
 			add("turret",anchors.turret.Position,item.part)
 		elseif item.anchor:sub(1,5)=="wheel" then
 			add(item.anchor,anchors[item.anchor].Position,item.part)
-		elseif renderer.tankType=="Boomer" then
-			if item.part.Name=="RoadWheel" or item.part.Name=="WheelHub" or item.part.Name=="Axle" then
+		elseif renderer.left and item.anchor=="base" then
+			if item.part.Name=="RoadWheel" or item.part.Name=="WheelGreenHub" or item.part.Name=="Axle" then
 				local key="wheel"..(if item.offset.Position.X<0 then "L" else "R")..tostring(item.offset.Position.Z)
 				add(key,item.part.CFrame.Position,item.part)
-			elseif item.part.Name=="TrackEnd" then track(if item.offset.Position.X<0 then -1 else 1,item.part) end
+			elseif item.part.Name=="TrackEnd" or item.part.Name:match("^TrackArmor") then track(if item.offset.Position.X<0 then -1 else 1,item.part) end
 		end
 	end
-	if renderer.tankType=="Boomer" then
+	if renderer.left then
 		track(-1,renderer.left); track(1,renderer.right)
 		for _,tread in renderer.treads do track(tread.side,tread.part) end
 	end

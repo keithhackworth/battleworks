@@ -60,10 +60,10 @@
  local function named(renderer,name)
   local found={}; for _,p in renderer.model:GetChildren() do if p.Name==name then table.insert(found,p) end end; return found
  end
- check(boomer.gatling and boomer.jackhammer and #named(boomer,"GatlingBarrel")==6 and #named(boomer,"Cannon")==0,"orange tracked body mounts visible Gatling assembly")
- check(#boomer.treads==0 and #named(boomer,"ChunkyTire")==4 and boomer.chassis.Color[1]==245,"Boomer mounts wheels and keeps orange palette")
- check(not rattler.gatling and not rattler.jackhammer and #named(rattler,"Cannon")==1 and #named(rattler,"GatlingBarrel")==0,"green wheeled body mounts visible cannon")
- check(#rattler.treads==56 and #named(rattler,"ChunkyTire")==0 and rattler.chassis.Color[2]==144,"Rattler mounts tracks and keeps green palette")
+ check(boomer.gatling and boomer.jackhammer and #named(boomer,"GatlingBarrel")==6 and #named(boomer,"Cannon")==0,"Boomer mounts the visible Gatling assembly")
+ check(#boomer.treads==0 and #named(boomer,"ChunkyTire")==4 and boomer.chassis.Color[1]==25,"Boomer mounts wheels with Bunny factory paint")
+ check(not rattler.gatling and not rattler.jackhammer and #named(rattler,"Cannon")==1 and #named(rattler,"GatlingBarrel")==0,"Rattler mounts the visible cannon")
+ check(#rattler.treads==48 and #named(rattler,"ChunkyTire")==0 and rattler.chassis.Color[2]==144,"Rattler mounts tracks and keeps green palette")
  local rstate=Sim.new(Vector3.zero,"Rattler")
  rattler:resetPose(rstate); rattler:fire(); rattler:update(rstate,0.1)
  check(rattler.barrelBulge.Transparency<1 and rattler.shotAge~=nil,"cannon swell transfers to wheeled body")

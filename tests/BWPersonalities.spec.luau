@@ -13,7 +13,9 @@ local function check(ok,message)count+=1;assert(ok,message)end
 local tiers=personalityTiers
 local function simulate(id,kind,options)
  options=options or {}
- local state=Sim.new(Vector3.zero,kind)
+ local assembly=Components.copy(require("VehicleAssemblies")[kind])
+ assembly.Chassis="chassis.standard" -- Benchmark the source pack against its configurable legacy fixture.
+ local state=Sim.new(Vector3.zero,kind,nil,assembly)
  local cfg=Hardware.default(tiers[id]or"Quad",Components.get(state))
  if id=="P03"then cfg.devices.drivetrain.allocation=0 end
  if id=="P02"then for name,d in cfg.devices do if name:sub(1,6)=="sensor"then d.allocation=0 end end end
@@ -26,7 +28,7 @@ local function simulate(id,kind,options)
  local target=Vector3.new(0,3.6,-(options.targetDistance or 45))
  local function scan(angle,performance,time,spec)
   scans+=1
-  if options.busyEvery and scans%options.busyEvery==0 then return nil,"scannerBusy"end
+  if options.busyEvery and scans%options.busyEvery==0 then return nil,"scannerBudgetExceeded"end
   local direction=target-state.position
   local bearing=Geometry.worldBearing(direction)
   local heading=(-math.deg(state.yaw)+angle)%360
@@ -178,7 +180,7 @@ end
 if failureOnly then
 for id in personalitySources do
  local transient=simulate(id,"Boomer",{busyEvery=2,seconds=12})
- check(transient.vm.status=="running",id.." handles transient scannerBusy without invalid missing-field arithmetic")
+ check(transient.vm.status=="running",id.." handles transient scannerBudgetExceeded without invalid missing-field arithmetic")
 end
 end
 print((if failureOnly then "BW personality scanner failures passed: "else "BW personalities passed: ")..count.." assertions")

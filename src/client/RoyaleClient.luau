@@ -27,8 +27,8 @@ function Client.start(inLab)
    if joining then (if inLab then experiment else ownedSelection) else reading and reading.selected,if joining then destination else reading and reading.epoch)
  end)
  if not inLab and not startsAtHome then session.mode="Battle" end -- Compatibility with older arena servers.
- local function request(action)
-  session.requestId+=1;remote:FireServer(action,session.requestId,reading and reading.selected,reading and reading.epoch)
+ local function request(action, source)
+  session.requestId+=1;remote:FireServer(action,session.requestId,reading and reading.selected,reading and reading.epoch,source)
  end
  local battle=require(script.Parent.BattleClient).new(function()request("Exit")end,{royale=true})
  local playerGui=Players.LocalPlayer:WaitForChild("PlayerGui")
@@ -178,10 +178,11 @@ end
   modeSwitch.BackgroundColor3=if currentMode=="Auto"then Color3.fromRGB(37,96,64)else Color3.fromRGB(35,67,93)
  end
  modeSwitch.Activated:Connect(function()
-  if modePending or inConfigurationZone or not reading or reading.mode~="Tank"or not (reading.canSwitchMode or reading.personality) then return end
+  if modePending or (inConfigurationZone and currentMode~="Auto") or not reading or reading.mode~="Tank"or not (reading.canSwitchMode or reading.personality) then return end
   modePending=true
   battle.inputController:release()
-  request(if currentMode=="Auto"then "Manual"else "Auto")
+  if currentMode=="Auto" then request("Manual")
+  else request("Auto",if reading.canRunEditorDraft then battle:editedProgram() else nil) end
  end)
  local courseRemote=network:FindFirstChild("ProvingGroundsAction")
  local coursePanel,courseLabel,courseRestart,courseReturn

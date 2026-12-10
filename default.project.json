@@ -114,6 +114,10 @@
             "Value": 5
           }
         },
+        "RandomizeTrainingTankClasses": {
+          "$className": "BoolValue",
+          "$properties": { "Value": true }
+        },
         "PublicTankCount": {
           "$className": "IntValue",
           "$properties": {

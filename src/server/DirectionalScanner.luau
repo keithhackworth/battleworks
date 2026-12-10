@@ -5,6 +5,7 @@ local Components=require(Shared.VehicleComponents)
 local Geometry=require(Shared.ScannerGeometry)
 local Value=require(Shared.BWValue)
 local Terrain=require(script.Parent.ScannerTerrain)
+local Timing=require(Shared.ScannerTiming)
 local Scanner={}
 -- Only queryable, server-allowlisted geometry reaches classification. Metadata
 -- distinguishes scenery from structural walls without exposing occluded objects.
@@ -35,7 +36,7 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
  local sensorHardware=Components.get(source.state).Sensors[mounting]
  if not sensorHardware then return nil,"deviceUnavailable" end
  local cone=hardware.coneWidth or sensorHardware.ConeWidth
- local cooldown=hardware.cooldown or sensorHardware.Cooldown
+ local cooldown=sensorHardware.Cooldown
  local originHeight=hardware.originHeight or sensorHardware.OriginHeight
  local ratedRange=hardware.range or sensorHardware.Range
  local percent=hardware.distancePercent or sensorHardware.DistancePercent
@@ -48,26 +49,29 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
 	angle=Geometry.normalize(angle)
 	local sensor=Geometry.sensorIndex(angle)
 	local times=source.sensorScanTimes or {}; source.sensorScanTimes=times
-	if time-(times[sensor] or -math.huge)<cooldown-1e-8 then return nil,"sensorCooldown" end
+	if Timing.cooldownRemaining(sensorHardware,times[sensor],time)>1e-8 then return nil,"sensorCooldown" end
+ times[sensor]=time
 	self.tokens=math.min(Config.ServerBurst,self.tokens+math.max(0,time-self.lastTime)*Config.ServerRate); self.lastTime=time
-	if self.tokens<1 then return nil,"scannerBusy" end
-	self.tokens-=1; times[sensor]=time
+	if self.tokens<1 then return nil,"scannerBudgetExceeded" end
+	self.tokens-=1
 	local state=source.state
  local yaw=state.yaw -- one authoritative orientation for this entire observation
 	local origin=state.position+Vector3.new(0,originHeight,0)
 	local parts,records,terrainParts=self.scene()
-	local allowed,physical={},{}
-	for _,p in parts do
-		if p~=source.hitbox and p.CanQuery~=false then allowed[p]=true; table.insert(physical,p) end
-	end
-	-- Ground is an occluder, not an obstacle detection. Keep holes/bridges real
- -- without teaching BW programs that every visible grass patch is a wall.
- local present={};for _,p in physical do present[p]=true end
- for _,p in terrainParts or{}do if p~=source.hitbox and p.CanQuery~=false and not present[p]then table.insert(physical,p);present[p]=true end end
+ local allowed,detectable={},{}
+ for _,p in parts do
+  if p~=source.hitbox and p.CanQuery~=false then
+   allowed[p]=true
+   table.insert(detectable,p)
+  end
+ end
+ -- Ground participates in visibility and footprint sampling only. Counting
+ -- terrain tiles in the object overlap could reject every scan in the same
+ -- location even with idle hardware and a full server token bucket.
  local overlap=OverlapParams.new(); overlap.FilterType=Enum.RaycastFilterType.Include
-	overlap.FilterDescendantsInstances=physical; overlap.RespectCanCollide=false; overlap.MaxParts=Config.MaxSpatialParts+1
+ overlap.FilterDescendantsInstances=detectable; overlap.RespectCanCollide=false; overlap.MaxParts=Config.MaxSpatialParts+1
 	local candidates=self.world:GetPartBoundsInRadius(origin,range,overlap)
-	if #candidates>Config.MaxSpatialParts then return nil,"scannerBusy" end
+	if #candidates>Config.MaxSpatialParts then return nil,"scannerBudgetExceeded" end
 	local ordered={}
 	for _,p in candidates do
 		if allowed[p] then
@@ -79,6 +83,14 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
 		if math.abs(a.lower-b.lower)>1e-9 then return a.lower<b.lower end
 		return a.key<b.key
 	end)
+ local physical=table.clone(detectable)
+ local present={}
+ for _,p in terrainParts or {} do
+  if p~=source.hitbox and p.CanQuery~=false and not allowed[p] and not present[p] then
+   table.insert(physical,p)
+   present[p]=true
+  end
+ end
 	local ray=RaycastParams.new(); ray.FilterType=Enum.RaycastFilterType.Include
 	ray.FilterDescendantsInstances=physical; ray.RespectCanCollide=false; ray.IgnoreWater=true
 	local visible,casts={},0
@@ -90,13 +102,13 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
   return kind.."/"..(id or keys[part] or part:GetFullName())
  end
  for i,candidate in ordered do
-  if i>Config.MaxCandidates then return nil,"scannerBusy" end
+  if i>Config.MaxCandidates then return nil,"scannerBudgetExceeded" end
   for _,probe in candidate.probes do
    local found=visible[keyFor(candidate.part)]
    -- Only this object's lower bound may prune its own probes; a nearer object
    -- must never suppress another visible object elsewhere inside the cone.
    if found and found.distance<=candidate.lower+Config.SurfaceTolerance then break end
-   if casts>=Config.MaxRaycasts then return nil,"scannerBusy" end
+   if casts>=Config.MaxRaycasts then return nil,"scannerBudgetExceeded" end
    casts+=1
    local direction=(probe.point-origin).Unit
    local hit=self.world:Raycast(origin,direction*range,ray)
@@ -111,7 +123,7 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
  end
  local found={}; for _,entry in visible do table.insert(found,entry) end
  table.sort(found,function(a,b) if a.distance~=b.distance then return a.distance<b.distance end; return a.key<b.key end)
- if #found>Config.MaxCandidates then return nil,"scannerBusy" end
+ if #found>Config.MaxCandidates then return nil,"scannerBudgetExceeded" end
  local detections={}
  for _,entry in found do
   local hit=entry.hit; local record=records[hit.Instance]; local tank=record and record.state.health>0

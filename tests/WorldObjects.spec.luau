@@ -177,6 +177,12 @@ do
  local Motion=require(Shared.VehicleMotion)
  local dt=1/60
  local size=Vector2.new(230,230)
+ -- The moving obstacle layout was authored for the standard envelope.
+ local function fixtureTank(position,kind)
+  local assembly=Components.copy(require(Shared.VehicleAssemblies)[kind])
+  assembly.Chassis="chassis.standard"
+  return Sim.new(position,kind,nil,assembly)
+ end
  local function world()
   local objects=Objects.new()
   local env=Env.create(size)
@@ -256,8 +262,8 @@ do
   local collider={solid=true,destructible=true,hp=75,regenerates=false,fractions=Vector3.one}
   local _,damaged=asset(bridge,"target_deck",Vector3.new(0,18,-20),Vector3.new(30,2,28),nil,nil,nil,collider)
   local _,intact=asset(bridge,"adjacent_deck",Vector3.new(0,18,20),Vector3.new(30,2,28),nil,nil,nil,collider)
-  local falling=Sim.new(Vector3.new(0,20,-20),"Boomer")
-  local supported=Sim.new(Vector3.new(0,20,20),"Rattler")
+  local falling=fixtureTank(Vector3.new(0,20,-20),"Boomer")
+  local supported=fixtureTank(Vector3.new(0,20,20),"Rattler")
   simulate(bridge,valley,{falling,supported},10)
   check(falling.supportAsset==damaged.id and supported.supportAsset==intact.id,"both independently fitted deck sections support tanks")
   bridge:impact({Instance=damaged.proxy},75,{})
@@ -267,8 +273,8 @@ do
  end
  local ferry,water=world()
  local deck=asset(ferry,"ferry",Vector3.zero,Vector3.new(30,1,28),{{0,0,0},{20,0,0}},10,.5)
- local boomer=Sim.new(Vector3.new(-6,1,0),"Boomer")
- local rattler=Sim.new(Vector3.new(6,1,0),"Rattler")
+ local boomer=fixtureTank(Vector3.new(-6,1,0),"Boomer")
+ local rattler=fixtureTank(Vector3.new(6,1,0),"Rattler")
  boomer.yaw=-math.pi/2
  check(simulate(ferry,water,{boomer,rattler},60)==0,"ferry advances while two tanks share its deck")
  check(math.abs(boomer.position.X-4)<.025 and math.abs(rattler.position.X-16)<.025,"both wheeled and tracked tanks move with the deck")
@@ -291,13 +297,13 @@ do
  end end
  Heightfield.fillWater(field,size.X,size.Y,Vector3.new(0,-12,0),8)
  local riverFerry=asset(river,"river_ferry",Vector3.new(-27,-1,0),Vector3.new(22,1,24),{{0,0,0},{54,0,0}},15,1)
- local riverRider=Sim.new(Vector3.new(-27,0,0),"Boomer")
+ local riverRider=fixtureTank(Vector3.new(-27,0,0),"Boomer")
  local bankRejects=simulate(river,crossing,{riverRider},217)
  check(bankRejects==0 and riverRider.position.X>26.9 and riverFerry:GetPivot().Position.X>26.9,"ferry crosses steep submerged banks while its deck stays above terrain")
 
  local dock,harbor=world()
  local boardingDeck=asset(dock,"boarding",Vector3.zero,Vector3.new(28,1,24),{{0,0,0},{20,0,0}},3,1)
- local boarding=Sim.new(Vector3.new(-20,0,0),"Boomer")
+ local boarding=fixtureTank(Vector3.new(-20,0,0),"Boomer")
  boarding.yaw=-math.pi/2
  local boarded=false
  for _=1,100 do
@@ -308,7 +314,7 @@ do
 
  local raft,bank=world()
  local edge=asset(raft,"edge",Vector3.zero,Vector3.new(22,8,18),{{0,0,0},{40,0,0}},8)
- local rider=Sim.new(Vector3.new(0,8,-7),"Boomer")
+ local rider=fixtureTank(Vector3.new(0,8,-7),"Boomer")
  Motion.setVelocity(rider,Vector3.new(0,0,-20))
  local inherited=false
  local falling=false
@@ -321,7 +327,7 @@ do
 
  local lift,shaft=world()
  local elevator=asset(lift,"lift",Vector3.zero,Vector3.new(20,1,20),{{0,0,0},{0,10,0}},5,.25)
- local passenger=Sim.new(Vector3.new(0,1,0),"Rattler")
+ local passenger=fixtureTank(Vector3.new(0,1,0),"Rattler")
  simulate(lift,shaft,{passenger},60)
  check(math.abs(passenger.position.Y-6)<.025 and passenger.grounded,"vertical elevator lifts a grounded passenger")
  simulate(lift,shaft,{passenger},140)
@@ -330,20 +336,20 @@ do
  local blockedLift,blockedShaft=world()
  local stoppedLift=asset(blockedLift,"stopped_lift",Vector3.zero,Vector3.new(20,1,20),{{0,0,0},{0,10,0}},8)
  asset(blockedLift,"ceiling",Vector3.new(0,9,0),Vector3.new(25,1,25))
- local trapped=Sim.new(Vector3.new(0,1,0),"Boomer")
+ local trapped=fixtureTank(Vector3.new(0,1,0),"Boomer")
  local ceilingBlocks=simulate(blockedLift,blockedShaft,{trapped},100)
  check(ceilingBlocks>0 and trapped.position.Y<=4.03 and stoppedLift:GetPivot().Position.Y<=3.03,"elevator stops before carrying a tank through a ceiling")
 
  local turntable,corner=world()
  local rotating=asset(turntable,"turning",Vector3.zero,Vector3.new(30,1,30),{{0,0,0},{0,0,-4},{4,0,-4}},5,0,nil,true)
- local turning=Sim.new(Vector3.new(6,1,0),"Boomer")
+ local turning=fixtureTank(Vector3.new(6,1,0),"Boomer")
  simulate(turntable,corner,{turning},100)
  local center=rotating:GetPivot().Position
  check(math.abs((turning.position-center).Magnitude-math.sqrt(37))<.1 and turning.position.Z>center.Z+1,"facing changes rotate riders around the platform without throwing them off")
 
  local sweep,ground=world()
  local wall=asset(sweep,"wall",Vector3.new(-8,0,0),Vector3.new(.5,8,30),{{0,0,0},{35,0,0}},60)
- local tank=Sim.new(Vector3.new(0,0,0),"Boomer")
+ local tank=fixtureTank(Vector3.new(0,0,0),"Boomer")
  simulate(sweep,ground,{tank},10)
  check(tank.position.X>6 and tank.position.X>wall:GetPivot().Position.X+4,"thin fast wall sweeps a stationary tank without tunneling")
  local opposing=Input.neutral();opposing.throttle=1;tank.yaw=math.pi/2
@@ -353,7 +359,7 @@ do
  local function pushOf(thickness)
   local weighted,field=world()
   asset(weighted,"weighted",Vector3.new(-6-thickness/2,0,0),Vector3.new(thickness,8,12),{{0,0,0},{30,0,0}},30)
-  local state=Sim.new(Vector3.zero,"Boomer")
+  local state=fixtureTank(Vector3.zero,"Boomer")
   simulate(weighted,field,{state},8)
   return Motion.ensure(state).X
  end
@@ -362,14 +368,14 @@ do
 
  local escape,escapeGround=world()
  asset(escape,"open_rotor",Vector3.new(0,5.1,0),Vector3.new(6,1,18),nil,nil,nil,nil,nil,{axis={1,0,0},speed=180,pause=0})
- local free=Sim.new(Vector3.new(0,0,13.5),"Boomer")
+ local free=fixtureTank(Vector3.new(0,0,13.5),"Boomer")
  simulate(escape,escapeGround,{free},70)
  check(free.position.Z>13.6 and Motion.ensure(free).Magnitude<90,"a tank near the rotating asset's edge is pushed clear when it has an escape route")
 
  local lane,field=world()
  local pusher=asset(lane,"pusher",Vector3.new(-8,0,0),Vector3.new(.5,8,30),{{0,0,0},{40,0,0}},20)
- local first=Sim.new(Vector3.zero,"Boomer")
- local second=Sim.new(Vector3.new(12,0,0),"Rattler")
+ local first=fixtureTank(Vector3.zero,"Boomer")
+ local second=fixtureTank(Vector3.new(12,0,0),"Rattler")
  local stop=Contacts.box("stationary",Vector3.new(23,0,0),.5,20,0,10)
  local rejected=simulate(lane,field,{first,second},85,nil,stop)
  check(first.position.X>0 and first.position.X<second.position.X and second.position.X>12 and second.position.X<=18.55,string.format("pushing a tank chain transmits contacts and respects stationary cover: %.3f %.3f wall %.3f rejected %d",first.position.X,second.position.X,pusher:GetPivot().Position.X,rejected))
@@ -377,7 +383,7 @@ do
 
  local jam,jamGround=world()
  local rotor=asset(jam,"rotor",Vector3.new(0,5.1,0),Vector3.new(6,1,18),nil,nil,nil,nil,nil,{axis={1,0,0},speed=180,pause=0})
- local wedged=Sim.new(Vector3.zero,"Boomer")
+ local wedged=fixtureTank(Vector3.zero,"Boomer")
  local jamWall=Contacts.box("jam_wall",Vector3.new(-6,0,0),.5,20,0,10)
  local peak,rejections=0,0
  for _=1,120 do
@@ -407,7 +413,7 @@ do
  local bridge,ravine=world()
  asset(bridge,"bridge",Vector3.zero,Vector3.new(12,8,28))
  asset(bridge,"sweeper",Vector3.new(-11,8,0),Vector3.new(.5,7,20),{{0,0,0},{24,0,0}},12)
- local victim=Sim.new(Vector3.new(0,8,0),"Rattler")
+ local victim=fixtureTank(Vector3.new(0,8,0),"Rattler")
  simulate(bridge,ravine,{victim},80)
  check(victim.position.X>6 and victim.position.Y<7.5,"a side impact pushes a tank beyond the ledge and gravity takes over")
 
@@ -415,13 +421,13 @@ do
  local faces={{{-.5,.5,-.5},{-.5,.5,.5},{.5,.5,-.5}},{{.5,.5,-.5},{-.5,.5,.5},{.5,.5,.5}}}
  local _,record=asset(imported,"explicit_deck",Vector3.zero,Vector3.new(24,2,24),{{0,0,0},{30,0,0}},9,0,
   {fit="faces",faces=faces,sourceSize={24,2,24},solid=true,destructible=false,hp=100,fractions=Vector3.new(1,1,1)})
- local glbRider=Sim.new(Vector3.new(0,2,0),"Boomer")
+ local glbRider=fixtureTank(Vector3.new(0,2,0),"Boomer")
  simulate(imported,arena,{glbRider},60)
  check(record.bodies[1].polygon and math.abs(glbRider.position.X-9)<.025,"imported collision triangles provide moving support")
  local customWall,customGround=world()
  local _,custom=asset(customWall,"explicit_wall",Vector3.new(-10,0,0),Vector3.new(3,8,24),{{0,0,0},{24,0,0}},20,0,
   {fit="faces",faces=faces,sourceSize={3,8,24},solid=true,destructible=false,hp=100,fractions=Vector3.new(1,1,1)})
- local customVictim=Sim.new(Vector3.zero,"Rattler")
+ local customVictim=fixtureTank(Vector3.zero,"Rattler")
  simulate(customWall,customGround,{customVictim},40)
  check(custom.bodies[1].polygon and customVictim.position.X>5,"custom GLB face prisms push through swept polygon contact")
 end

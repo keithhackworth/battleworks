@@ -124,7 +124,7 @@ check(near(Surface.sample(isolated,0,0),.2),"prepared surfaces do not leak sourc
 check(not pcall(Surface.prepare,{{id="bad",x=0,z=0,rx=10,rz=10,surface={staticFriction=.1,kineticFriction=.2,resistance=1}}}),"invalid friction ordering rejected")
 check(not pcall(M.configure,{},0,1),"zero mass rejected")
 check(not pcall(M.impulse,body(),Vector3.new(0/0,0,0)),"non-finite impulse rejected")
-local patch=Surface.prepare({{id="small",shape="box",x=0,z=0,rx=2,rz=10,surface=Surface.Profiles.Ice}})
+local patch=Surface.prepare({{id="small",shape="box",x=0,z=0,rx=Components.get("Rattler").Chassis.ContactWidth*.40,rz=10,surface=Surface.Profiles.Ice}})
 check(Surface.contact(patch,Vector3.zero,0,Components.get("Rattler").Chassis)==16,"contact patch sampling differs correctly from center-only sampling")
 local invisible=tank(); run(invisible,forward,1,ice)
 check(invisible.surface=="Grass" and invisible.motionSlipping,"visual terrain kind is independent from physical grip")
@@ -141,7 +141,8 @@ local ledge={zones={},trees={},logs={},rocks={{x=8,z=0,rx=2,rz=4,height=3}}}
 Sim.step(landing,neutral,1/60,Vector2.new(2000,2000),ledge,true)
 Contacts.solve({Contacts.body("landing",landing,Components.get(landing).Chassis)},{Contacts.box("cover",Vector3.new(6,0,0),.5,10,0,10)},1/60)
 Sim.reconcileGround(landing,ledge)
-check(landing.position.X<.501 and landing.position.Y>1 and landing.position.Y<1.5,"resolved contact position controls vertical flight support")
+local coverLimit=5.5-Components.get(landing).Chassis.CollisionWidth/2
+check(landing.position.X<coverLimit+.001 and landing.position.Y>1 and landing.position.Y<1.5,"resolved contact position controls vertical flight support")
 check((landing.landingSerial or 0)==0 and landing.linearVelocity.Y< -20 and landing.motionDeferredDt==nil,"no phantom landing or duplicate gravity from deferred contacts")
 local localFlight,serverFlight=tank(),tank()
 for _,s in {localFlight,serverFlight} do s.position=Vector3.new(0,3,0); s.lift=3; M.setVelocity(s,Vector3.new(3,12,-5)); M.setYawVelocity(s,.3) end
@@ -161,7 +162,7 @@ local lifted=tank(); M.force(lifted,Vector3.new(0,Components.get(lifted).Recoil.
 check(not lifted.grounded and lifted.position.Y>0 and lifted.speed==0,"force exceeding weight lifts body and disables ground propulsion")
 print(string.format("Physics support reaction coverage passed: %d assertions",checks))
 
-local catalog=Components.copy(require(Shared.ComponentCatalog)); catalog["chassis.standard"].Properties.Mass=2
+local catalog=Components.copy(require(Shared.ComponentCatalog)); catalog[assembly.Chassis].Properties.Mass=2
 local heavyProfile=Components.resolve(assembly,catalog)
 local lightGun=Sim.new(Vector3.zero,"Rattler",17,assembly)
 local heavyGun=Sim.new(Vector3.zero,"Rattler",17,heavyProfile)

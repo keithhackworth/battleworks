@@ -8,7 +8,6 @@ C.CyclesPerSecond=10
 C.MaxOperationsPerCycle=512
 C.CreditCycles=2
 C.MaxInstructionCredit=1024
-C.AcquisitionSeconds=Catalog["sensor.standard"].Properties.Acquisition
 C.Tiers={}
 for _,entry in Catalog do if entry.Type=="Computer" then C.Tiers[entry.Properties.Tier]=entry.Properties end end
 C.Costs={read=0.1,write=0.2,arithmetic=0.2,comparison=0.2,logical=0.1,access=0.1,branch=1,loop=1,switch=2,print=0,sync=0.2,queue=1,
@@ -109,9 +108,17 @@ function C.driveRates(vehicle,power)
  local turn=if mobility.Kind=="Wheeled" then math.min(maximum,forward/mobility.Wheelbase*math.tan(mobility.MaxSteer)) else maximum*power
  return forward,reverse,turn,maximum
 end
+function C.captureWiring(devices)
+ local wiring={}
+ for name,device in devices do wiring[name]={bus=device.bus,allocation=device.allocation} end
+ return wiring
+end
 function C.categoryDraft(config)
  if config.allocations then
-  return {allocations=table.clone(config.allocations),tuning=table.clone(config.tuning)}
+  local draft={allocations=table.clone(config.allocations),tuning=table.clone(config.tuning)}
+  if config.wiring==true then draft.wiring=C.captureWiring(config.devices)
+  elseif type(config.wiring)=="table" then draft.wiring=C.captureWiring(config.wiring) end
+  return draft
  end
  local allocations={drivetrain=0,turret=0,weapon=0,scanners=0}
  local sum=0
@@ -129,6 +136,16 @@ end
 local function bounded(value,maximum)
  return type(value)=="number" and value>=0 and value<=maximum
 end
+-- The same calibration applies to the shared array and independently wired lenses.
+function C.scannerGeometry(sensor, allocation, bias)
+ local standard=Catalog["sensor.standard"].Properties
+ local cone=interpolate(ConeCurve,allocation)*(1-(1-TradeoffFloor)*bias)
+ local rangeWeight=TradeoffFloor+(1-TradeoffFloor)*bias
+ local balancedWeight=(1+TradeoffFloor)/2
+ local range=40+(interpolate(BalancedRangeCurve,allocation)-40)*rangeWeight/balancedWeight
+ return math.min(ScannerConfig.MaxHardwareRange,range*sensor.Range/standard.Range),
+  math.min(180,cone*sensor.ConeWidth/standard.ConeWidth)
+end
 function C.fromCategories(draft,vehicle,tier)
  if type(draft)~="table" or type(draft.allocations)~="table" or type(draft.tuning)~="table" or not C.Tiers[tier] then return nil,"invalidConfiguration" end
  local allocations,tuning={},{}
@@ -144,7 +161,11 @@ function C.fromCategories(draft,vehicle,tier)
   allocations.retaliatorMesh=meshAllocation
   total+=meshAllocation
  end
- if total>100+1e-8 then return nil,"busOverallocated" end
+ if vehicle.Chassis.HardwareTier and vehicle.Computer.Tier~=tier then return nil,"invalidChassis" end
+ local multi=C.Tiers[tier].threads>1
+ local requested=draft.wiring
+ if requested~=nil and (not multi or type(requested)~="table") then return nil,"invalidWiring" end
+ if not requested and total>100+1e-8 then return nil,"busOverallocated" end
  for _,name in {"scanners","weapon"} do
   local bias=draft.tuning[name]
   if not bounded(bias,1) then return nil,"invalidTuning" end
@@ -153,26 +174,44 @@ function C.fromCategories(draft,vehicle,tier)
  local count=0
  for _ in vehicle.Sensors do count+=1 end
  if count==0 and allocations.scanners>0 then return nil,"noScanners" end
- local config={tier=tier,devices={},allocations=allocations,tuning=tuning}
- for _,name in {"drivetrain","turret","weapon"} do config.devices[name]={bus=1,allocation=allocations[name]} end
+ if requested then
+  allocations.scanners=0
+  for name,d in requested do
+   if type(name)~="string" or type(d)~="table" or not bounded(d.allocation,100) then return nil,"invalidAllocation" end
+   if name:match("^sensor%d+$") then allocations.scanners+=d.allocation
+   elseif allocations[name]~=nil then allocations[name]=d.allocation end
+  end
+  allocations.scanners=math.min(100,allocations.scanners)
+  meshAllocation=allocations.retaliatorMesh
+ end
+ local config={tier=tier,devices={},allocations=allocations,tuning=tuning,wiring=multi or nil}
+ -- Class hulls use their registered wiring even when loading a saved category
+ -- draft. The existing sliders and tuning curves still supply the allocations.
+ local wiring=multi and C.default(tier,vehicle).devices
+ local function bus(name) return if wiring then wiring[name].bus else 1 end
+ for _,name in {"drivetrain","turret","weapon"} do config.devices[name]={bus=bus(name),allocation=allocations[name]} end
  if meshAllocation~=nil then
   config.devices.retaliatorMesh={bus=1,allocation=meshAllocation,componentId=C.RetaliatorMesh.Id}
  end
  if count>0 then
   local allocation=allocations.scanners/count
-  local bias=tuning.scanners
-  local master=allocations.scanners
-  local coneWidth=interpolate(ConeCurve,master)*(1-(1-TradeoffFloor)*bias)
-  local rangeWeight=TradeoffFloor+(1-TradeoffFloor)*bias
-  local balancedWeight=(1+TradeoffFloor)/2
-  local range=40+(interpolate(BalancedRangeCurve,master)-40)*rangeWeight/balancedWeight
   for angle,sensor in vehicle.Sensors do
-   config.devices["sensor"..angle]={bus=1,allocation=allocation,acquisition=sensor.Acquisition,
-    range=range,
-    distancePercent=sensor.DistancePercent,
-    coneWidth=coneWidth,
+   local name="sensor"..angle
+   local lensAllocation=if requested then (if requested[name] then requested[name].allocation else 0) else allocation
+   local range,coneWidth=C.scannerGeometry(sensor,if multi then lensAllocation else allocations.scanners,tuning.scanners)
+   config.devices[name]={bus=bus(name),allocation=lensAllocation,acquisition=sensor.Acquisition,
+    range=range,distancePercent=sensor.DistancePercent,coneWidth=coneWidth,
     cooldown=sensor.Cooldown,originHeight=sensor.OriginHeight}
   end
+ end
+ if requested then
+  for name,d in requested do
+   local device=config.devices[name]
+   if not device then return nil,"deviceUnavailable" end
+   device.bus=d.bus;device.allocation=d.allocation
+  end
+  local valid,reason=C.validate(config)
+  if not valid then return nil,reason end
  end
  return config
 end
@@ -192,7 +231,7 @@ function C.validate(config)
   if count>maxDevices or type(name)~="string" or not (name=="drivetrain" or name=="turret" or name=="weapon" or name=="retaliatorMesh" or (name:match("^sensor%d+$") and table.find(C.Angles,tonumber(name:sub(7))))) then return nil,"invalidDevice" end
   if type(d)~="table" or type(d.bus)~="number" or d.bus%1~=0 or d.bus<1 or d.bus>spec.threads then return nil,"invalidBus" end
   if type(d.allocation)~="number" or d.allocation~=d.allocation or d.allocation<0 or d.allocation>100 then return nil,"invalidAllocation" end
-  if name=="retaliatorMesh" and (d.componentId~=C.RetaliatorMesh.Id or d.bus~=1
+  if name=="retaliatorMesh" and (d.componentId~=C.RetaliatorMesh.Id or (d.bus~=1 and not config.wiring)
    or type(config.allocations)~="table" or d.allocation~=config.allocations.retaliatorMesh) then return nil,"invalidDevice" end
   if d.acquisition~=nil and (type(d.acquisition)~="number" or d.acquisition~=d.acquisition or d.acquisition<0 or d.acquisition>5) then return nil,"invalidAcquisition" end
   if d.range~=nil and (type(d.range)~="number" or d.range~=d.range or d.range<=0 or d.range>ScannerConfig.MaxHardwareRange) then return nil,"invalidRange" end
@@ -206,7 +245,7 @@ function C.validate(config)
  return true
 end
 function C.copy(config)
- local out={tier=config.tier,devices={}}
+ local out={tier=config.tier,devices={},wiring=config.wiring}
  if config.allocations then out.allocations=table.clone(config.allocations);out.tuning=table.clone(config.tuning) end
  for k,d in config.devices do out.devices[k]={bus=d.bus,allocation=d.allocation,acquisition=d.acquisition,range=d.range,distancePercent=d.distancePercent,coneWidth=d.coneWidth,cooldown=d.cooldown,originHeight=d.originHeight,componentId=d.componentId} end
  return out

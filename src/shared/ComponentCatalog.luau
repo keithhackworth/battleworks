@@ -1,4 +1,5 @@
 -- Immutable tuning catalog. Assemblies install IDs; no vehicle-name dispatch here.
+local Classes=require(script.Parent.TankClasses)
 local C={}
 local function freeze(value)
  if type(value)=="table" and not table.isfrozen(value) then for _,v in value do freeze(v) end; table.freeze(value) end
@@ -8,6 +9,32 @@ local function add(id,kind,name,properties,capabilities)
  C[id]={Id=id,Type=kind,DisplayName=name,Properties=properties,Capabilities=capabilities or {}}
 end
 add("chassis.standard","Chassis","Standard toy hull",{Mass=1,Health=100,Radius=5,ContactLength=5.6,ContactWidth=5,Hitbox={X=8,Y=5,Z=10},HitboxHeight=2.5,MountingSlots={Turret=1,Weapon=1,Sensor=8,ReactiveSensor=1,Drivetrain=1,Mobility=1,Computer=1,Bus=1}})
+-- Geometry in studs: contact envelope, damage height, support footprint,
+-- wheelbase and weapon pivot. These are chassis mounts, not equipment ratings.
+local dimensions={
+ Bunny={5.75,5.85,3.55,3.40,3.05,3.20,3.15},
+ Raptor={6.95,7.05,4.05,4.30,3.65,3.90,3.28},
+ Rhino={8.35,8.25,4.55,5.10,4.45,4.65,3.49},
+ Mantis={9.30,9.15,4.90,5.55,4.85,5.00,3.60},
+}
+for _,class in Classes.Order do
+ local id=Classes.Chassis[class]
+ if id then
+  local chassis=table.clone(C["chassis.standard"].Properties)
+  chassis.VisualClass=class
+  chassis.HardwareTier=Classes.Tiers[class]
+  local d=dimensions[class]
+  if d then
+   local width,length,height,supportLength,supportWidth,wheelbase,mount=table.unpack(d)
+   chassis.CollisionWidth=width;chassis.CollisionLength=length
+   chassis.Radius=math.max(width,length)/2
+   chassis.Hitbox={X=width*.90,Y=height,Z=length*.95};chassis.HitboxHeight=height/2
+   chassis.ContactLength=supportLength;chassis.ContactWidth=supportWidth
+   chassis.Wheelbase=wheelbase;chassis.WeaponPivotHeight=mount
+  end
+  add(id,"Chassis",class.." hull",chassis)
+ end
+end
 add("drive.classic","Drivetrain","Scamper v0.1",{Speed=24,ReverseSpeed=24,Response="Immediate",Acceleration=2880,Braking=2880,CoastDrag=1440})
 add("drive.car","Drivetrain","Stride 3.0",{Speed=30,ReverseSpeed=18,Response="Accelerated",Acceleration=22,Braking=38,CoastDrag=14})
 -- Hyper shares Stride response tuning; only its forward rating differs.
@@ -37,7 +64,11 @@ add("weapon.gatling","Weapon","Jackhammer Gatling",{WeaponType="Gatling",MinPitc
 		LandingCompression = 0.3, MaxLandingImpulse = 14,}})
 add("sensor.standard","Sensor","Directional scanner",{Range=150,ConeWidth=15,Acquisition=0.05,Cooldown=0.1,OriginHeight=2.5,DistancePercent=100,GroundObservations=true})
 add("sensor.retaliator_mesh","ReactiveSensor","Retaliator Mesh",{MinimumAllocation=25})
-for name,spec in {Bunny={threads=1,ticks=10,queue=1},Dual={threads=2,ticks=15,queue=2},Quad={threads=4,ticks=20,queue=4},Octa={threads=8,ticks=30,queue=8},Hexadeca={threads=16,ticks=40,queue=16}} do
+local computers={Bunny={threads=1,ticks=10,queue=1},Dual={threads=2,ticks=15,queue=2},Quad={threads=4,ticks=20,queue=4},Octa={threads=8,ticks=30,queue=8},Hexadeca={threads=16,ticks=40,queue=16}}
+-- Reuse the registered Quad per-thread rating. Queue depth follows the
+-- existing one-slot-per-processor rule across all tiers.
+computers.Hex={threads=6,ticks=computers.Quad.ticks,queue=6}
+for name,spec in computers do
  spec.Tier=name; add("computer."..name,"Computer",name.." computer",spec)
 end
 add("bus.standard","Bus","Standard chassis bus",{Capacity=100,PerformanceExponent=2,SharedDrive=40,SharedTurret=20,SharedWeapon=20,SharedSensor=2.5})

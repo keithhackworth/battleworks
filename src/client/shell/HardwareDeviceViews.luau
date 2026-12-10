@@ -3,7 +3,7 @@ local Hardware = require(Shared.BWChassis)
 local Timing = require(Shared.WeaponTiming)
 local HeatWeapon = require(Shared.RattlerWeapon)
 local Geometry = require(Shared.ScannerGeometry)
-local SensorConfig = require(Shared.ScannerConfig)
+local ScannerTiming = require(Shared.ScannerTiming)
 local Devices = {}
 local background = Color3.fromRGB(20, 29, 24)
 local ink = Color3.fromRGB(236, 234, 209)
@@ -40,7 +40,13 @@ local function line(frame, a, b)
  frame.Rotation = math.deg(math.atan2(delta.Y, delta.X))
 end
 
-local function scannerPlot(parent, color)
+local lensColors = {
+ Color3.fromRGB(138, 228, 124), Color3.fromRGB(88, 224, 201),
+ Color3.fromRGB(122, 190, 255), Color3.fromRGB(178, 159, 255),
+ Color3.fromRGB(249, 153, 221), Color3.fromRGB(248, 151, 120),
+ Color3.fromRGB(255, 205, 102), Color3.fromRGB(210, 223, 115),
+}
+local function scannerPlot(parent)
  local plot = block(parent, background, UDim2.new(.98, 0, 0, 144), UDim2.new(.01, 0, 0, 24))
  local scope = block(plot, background, UDim2.fromScale(1, 1), UDim2.fromScale(.5, .5))
  scope.AnchorPoint = Vector2.new(.5, .5)
@@ -57,9 +63,10 @@ local function scannerPlot(parent, color)
   local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(74, 91, 65); stroke.Parent = ring
  end
  local sectors = {}
- for _, angle in Hardware.Angles do
+ for slot, angle in Hardware.Angles do
+  local color = lensColors[slot]
   local heading=Geometry.direction(0,angle)
-  local tick=block(scope,Color3.fromRGB(119,133,102),UDim2.fromOffset(3,3),
+  local tick=block(scope,color,UDim2.fromOffset(3,3),
    UDim2.fromScale(.5+heading.X*.42,.5+heading.Z*.42))
   tick.AnchorPoint=center
   local beam = {}
@@ -81,17 +88,17 @@ local function scannerPlot(parent, color)
  local barrel = block(scope, track, UDim2.fromScale(.014, .085), UDim2.fromScale(.493, .405)); barrel.ZIndex = 3
  local scaleLabel = Devices.label(plot, "", .95, 14, .04, 0)
  scaleLabel.TextSize = 10
- return function(config, reference)
+ return function(readings, reference)
   scaleLabel.Text = string.format("Rings  %g / %g / %g studs", reference / 3, reference * 2 / 3, reference)
   for _, angle in Hardware.Angles do
-   local lens = config.devices["sensor"..angle]
-   local visible = lens ~= nil and lens.allocation > 0 and (lens.coneWidth or 0) > 0
+   local lens = readings[angle]
+   local visible = lens ~= nil and lens.powered and lens.range > 0 and lens.cone > 0
    local beam = sectors[angle]
    for _, segment in beam do segment.Visible = visible end
    if visible then
-    local radius = .42 * lens.range * lens.distancePercent / 100 / reference
+    local radius = .42 * lens.range / reference
     local function point(fraction)
-     local direction = Geometry.direction(0, angle + (fraction - .5) * lens.coneWidth)
+     local direction = Geometry.direction(0, angle + (fraction - .5) * lens.cone)
      return center + Vector2.new(direction.X, direction.Z) * radius
     end
     for index = 1, 5 do
@@ -109,41 +116,49 @@ local function scannerPlot(parent, color)
  end
 end
 
-function Devices.scanners(card, color)
- local draw = scannerPlot(card, color)
- local stats = Devices.label(card, "", .92, 46, .04, 170)
- local timing = Devices.label(card, "", .92, 30, .04, 216)
+function Devices.scanners(card)
+ local draw = scannerPlot(card)
+ local stats = Devices.label(card, "", .92, 32, .04, 168)
+ local timing = Devices.label(card, "", .92, 18, .04, 202)
+ local lenses = {}
+ for slot, angle in Hardware.Angles do
+  local label = Devices.label(card, "", .48, 19, .04 + ((slot - 1) % 2) * .48, 222 + math.floor((slot - 1) / 2) * 20)
+  label.TextColor3 = lensColors[slot]
+  label.TextSize = 11
+  label.TextWrapped = false
+  lenses[angle] = label
+ end
  return {
-  height = 250, tuning = {"Wide Scan", "Focused Scan"},
+  height = 304, tuning = {"Wide Scan", "Focused Scan"},
   update = function(config, profile)
-   local reference = 210
-   for _, sensor in profile.Sensors do reference = math.max(reference, math.ceil(sensor.Range / 30) * 30) end
-   draw(config, math.min(SensorConfig.MaxHardwareRange, reference))
-   local count, minRange, maxRange, minCone, maxCone, slowest = 0, math.huge, 0, math.huge, 0, 0
+   local readings = {}
+   local reference, count, minRange, maxRange, minCone, maxCone, slowest = 210, 0, math.huge, 0, math.huge, 0, 0
    for _, angle in Hardware.Angles do
     local name = "sensor"..angle
-    local lens = config.devices[name]
-    if lens then
-     local power = Hardware.effective(config, name, profile)
-     if power > 0 then
-      count += 1
-      local range = lens.range * lens.distancePercent / 100
-      minRange, maxRange = math.min(range, minRange), math.max(range, maxRange)
-      minCone, maxCone = math.min(lens.coneWidth, minCone), math.max(lens.coneWidth, maxCone)
-      slowest = math.max(slowest, lens.acquisition / power)
-     end
+    local lens, sensor = config.devices[name], profile.Sensors[angle]
+    local label = lenses[angle]
+    label.Text = string.format("%d°  ·  %s", angle, if sensor then "Off" else "Empty")
+    if sensor then
+     local maxRange = Hardware.scannerGeometry(sensor, 100, 1)
+     reference = math.max(reference, math.ceil(maxRange * sensor.DistancePercent / 3000) * 30)
     end
+    if not (lens and sensor) then continue end
+    local duration = ScannerTiming.acquisition(sensor, Hardware.effective(config, name, profile))
+    if not duration then continue end
+    local range, cone = lens.range * lens.distancePercent / 100, lens.coneWidth
+    readings[angle] = {powered = true, range = range, cone = cone}
+    count += 1
+    slowest = math.max(slowest, duration)
+    minRange, maxRange = math.min(range, minRange), math.max(range, maxRange)
+    minCone, maxCone = math.min(cone, minCone), math.max(cone, maxCone)
+    label.Text = string.format("%d°  ·  %g st / %g°", angle, math.round(range*10)/10, math.round(cone*10)/10)
    end
-   if count == 0 then
-    stats.Text = "Scanner array inactive"
-    timing.Text = "0 powered lenses"
-    return
-   end
+   draw(readings, reference)
    local function span(low, high)
     return if high - low < .001 then string.format("%.1f", high) else string.format("%.1f–%.1f", low, high)
    end
-   stats.Text = string.format("Range %s studs\nAperture %s°", span(minRange, maxRange), span(minCone, maxCone))
-   timing.Text = string.format("%d powered lenses · %.2f s slowest acquisition", count, slowest)
+   timing.Text = if count == 0 then "" else string.format("%d powered · %.2f s slowest acquisition", count, slowest)
+   stats.Text = if count == 0 then "Scanner array inactive" else string.format("Range %s studs\nAperture %s°", span(minRange, maxRange), span(minCone, maxCone))
   end,
  }
 end

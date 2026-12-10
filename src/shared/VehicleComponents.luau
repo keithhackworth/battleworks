@@ -2,6 +2,7 @@
 -- The weak registry deliberately keeps configuration out of public state packets.
 local Catalog=require(script.Parent.ComponentCatalog)
 local Assemblies=require(script.Parent.VehicleAssemblies)
+local Classes=require(script.Parent.TankClasses)
 local ScanPolicy=require(script.Parent.ScannerConfig)
 local C={}
 local bound=setmetatable({},{__mode="k"})
@@ -75,6 +76,9 @@ function C.resolve(assembly,catalog)
  for _,key in {"Bob","Pitch","Roll"} do assert(type(out.Mobility.Suspension[key])=="number" and out.Mobility.Suspension[key]>=0,"Invalid suspension amplitude") end
  for _,key in {"Gravity","MaxFallSpeed","GroundFriction","MaxLift","RockRecovery","MaxLandingImpulse","DefaultSeed"} do positive(out.Mobility.Inertia,key) end
  if out.Mobility.Kind=="Wheeled" then
+  if out.Chassis.Wheelbase then
+   out.Mobility.Wheelbase*=out.Chassis.Wheelbase/Catalog["mobility.wheels"].Properties.Wheelbase
+  end
   assert(not out.Capabilities.Pivot,"Wheeled mobility cannot pivot in place")
   assert(out.Mobility.MaxSteer<math.pi/2,"Wheel steering must stay below 90 degrees")
   for _,k in {"Wheelbase","MaxYawRate","SteeringResponse"} do positive(out.Mobility,k) end
@@ -88,6 +92,9 @@ function C.resolve(assembly,catalog)
  out.Turret.MaxPitch=math.min(out.Turret.MaxPitch,out.Weapon.MaxPitch or out.Turret.MaxPitch)
  -- Compatibility alias only: elevation always shares traverse speed and bus.
  out.Turret.PitchSpeed=out.Turret.TraverseSpeed
+ if out.Chassis.WeaponPivotHeight then
+  out.Turret.MuzzleHeight+=out.Chassis.WeaponPivotHeight-Catalog["turret.standard"].Properties.MuzzleHeight
+ end
  for _,k in {"TraverseSpeed","MuzzleHeight"} do positive(out.Turret,k) end
  assert(out.Turret.MinPitch<=out.Turret.MaxPitch,"Invalid turret limits")
  for _,k in {"Recovery","HeatReference"} do positive(out.Weapon.Aim,k) end
@@ -111,6 +118,8 @@ function C.resolve(assembly,catalog)
  positive(out.Bus,"PerformanceExponent")
  local computer=assert(Catalog["computer."..out.Computer.Tier],"Unsupported computer tier")
  for _,k in {"threads","ticks","queue"} do assert(out.Computer[k]==computer.Properties[k],"Computer must use a registered execution tier") end
+ local tier=out.Chassis.HardwareTier
+ assert(not tier or Catalog["computer."..tier].Properties.threads==out.Computer.threads,"Computer architecture does not match the installed class hull")
  out.Recoil=copy(out.Mobility.Inertia)
  if out.Weapon.Recoil then for k,v in out.Weapon.Recoil do out.Recoil[k]=copy(v) end end
  if out.Weapon.Recoil then
@@ -149,6 +158,17 @@ function C.default(id)
  if not defaults[id] then defaults[id]=C.resolve(id) end
  return defaults[id]
 end
+-- Development fixtures and callers with an authorized class loadout share the
+-- stock equipment IDs. Acquisition and persistence still use owned inventory.
+function C.classAssembly(class,mobility,weapon)
+ local chassis=assert(Classes.Chassis[class],"No registered hardware for this tank class")
+ local assembly=copy(if mobility=="mobility.tracks" then Assemblies.Boomer else Assemblies.Rattler)
+ assert(mobility=="mobility.tracks" or mobility=="mobility.wheels","Unsupported class mobility")
+ assembly.Chassis=chassis
+ assembly.Computer="computer."..Classes.Tiers[class]
+ assembly.Weapon=weapon
+ return assembly
+end
 function C.zoneAssembly(assembly,kind,weapon)
  if type(kind)~="string" then return nil end
  local preset=Assemblies[kind]
@@ -178,6 +198,7 @@ end
 function C.withComputer(state,tier)
  local entry=assert(Catalog["computer."..tier],"Unsupported computer tier")
  local profile=C.get(state)
+ assert(not profile.Chassis.HardwareTier or entry.Properties.threads==profile.Computer.threads,"Computer architecture does not match the installed class hull")
  if profile.Computer.Tier==tier then return profile end
  local updated=copy(profile); updated.Computer=copy(entry.Properties); updated.Installed.Computer=entry.Id
  updated=freeze(updated); C.bind(state,updated); return updated

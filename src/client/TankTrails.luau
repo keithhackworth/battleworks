@@ -12,7 +12,6 @@ local styles={
 }
 local limit=16
 local maxJump=24
-local treadOffset=3.8
 
 local function newMark(parent)
  local part=Instance.new("Part");part.Name="TankTrailMark"
@@ -33,8 +32,8 @@ end
 
 local function emit(renderer,trail,style,previous,current,now)
  local tracked=renderer.components.Mobility.Kind=="Tracked"
- local offset=if tracked then treadOffset else 3.5
- local width=if tracked then 1.55 else .82
+ local offset=if tracked then renderer.mobility.trackX else renderer.mobility.wheelX
+ local width=renderer.mobility.width*(if tracked then .9 else .5)
  trail.index=trail.index%limit+1
  local mark=trail.marks[trail.index]
  if not mark then
@@ -97,7 +96,7 @@ function Trails.update(renderer,state,dt)
  local delta=position-previous.Position
  local distance=math.sqrt(delta.X^2+delta.Z^2)
  local turn=math.abs(math.atan2(math.sin(yaw-trail.yaw),math.cos(yaw-trail.yaw)))
- local treadTravel=if renderer.components.Mobility.Kind=="Tracked" then turn*treadOffset else 0
+ local treadTravel=if renderer.components.Mobility.Kind=="Tracked" then turn*renderer.mobility.trackX else 0
  if distance>maxJump or turn>math.pi/2 then
   trail.previous=current;trail.yaw=yaw;trail.last=now
  elseif math.max(distance,treadTravel)>=style.spacing and now-trail.last>=style.interval then

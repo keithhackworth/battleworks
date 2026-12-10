@@ -74,12 +74,12 @@ do
  local s=Sim.new(Vector3.zero,"Rattler"); local calls=0
  local r=Runtime.new(instructions,s,{scan=function(angle,performance,time)
   calls+=1
-  if calls%3==0 then return nil,"scannerBusy" end
+  if calls%3==0 then return nil,"scannerBudgetExceeded" end
   local hit=Value.dictionary({type="wall",distance=20,relative_direction=angle,world_direction=angle,player=Value.Null,relation=Value.Null,point=Value.Null},true)
   return Value.observation(Value.result(nil,{sensor=angle,timestamp=time,count=1,detections=Value.array({hit})}),time,s.position,s.yaw)
  end},Hardware.forTank("Rattler"))
- for _=1,600 do r:step(s,1/60); if r.status~="running" then break end end
- assert(r.status=="running" and calls>512,"transient scannerBusy results do not stop/restrict continuous loops")
+ for _=1,1200 do r:step(s,1/60); if r.status~="running" then break end end
+ assert(r.status=="running" and calls>512,"transient scannerBudgetExceeded results do not stop/restrict continuous loops")
  r.elapsed=181; r:step(s,1/60)
  assert(r.status=="error" and r.message:find("180",1,true) and not r.devices:busy(),"global runtime timeout still safely stops continuous scanner program")
 end
@@ -96,7 +96,7 @@ do
   counts[angle]=(counts[angle] or 0)+1
   return observation,reason
  end},Hardware.forTank("Rattler"))
- for _=1,600 do r:step(s,1/60) end
+ for _=1,1200 do r:step(s,1/60) end
  local report={}; for position=0,7 do local angle=position*45; table.insert(report,string.format("%d: %d successes / %d failures",position,successes[angle] or 0,failures[angle] or 0)) end
  print("Real scanner per-sensor audit:",table.concat(report,"; "))
  assert(r.status=="running",r.message)

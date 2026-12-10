@@ -1,43 +1,28 @@
 # BattleWorks release roadmap
 
-## Hosted preview and editor acceptance
+## Christmas 2026 MVP
 
-Verify valid and stale Global/game sandbox revision handoffs and reserved-server bootstrap in a hosted session. Confirm autosave, partial-write recovery and return to the expected editor context. In native Studio, check context dropdowns, focus-loss commits, outside-click cancellation, marker association and readiness layout at desktop and touch sizes. Exercise destructible support removal, course progression and mixed objectives with native physics and controllers.
+Target a polished player release before Christmas 2026. The release includes onboarding and starter assignment, tank construction and customization, equipment and BW programming, training and practice, public matchmaking and voting, private matches with eligible official games, match scoring and results, rewards and progression, and persistent player ownership.
 
-This is the only active roadmap. Completed implementation histories, milestone reports, and checklists are intentionally not maintained here.
+The release owner will select and build approximately four or five official games in the existing World Editor. Official games use world-centric authoring, Global inheritance, named games and overrides, revision management, publication and rollback, and the shared data-driven Arena runtime. Keep all authoring capabilities available to authorized developers. Public creator access and user-created game publication move to a later release.
 
-## Release gates still requiring evidence
+## Priority and release gates
 
-- Native World Editor acceptance across desktop, touch, and gamepad: focus, picking, safe-area layout, search/filter, dormant overrides, numeric/slider commit, undo/redo, save/play, and published revision pinning.
-- Native HTTP/cloud save, restart/stop/play/open, reserved-server launch, secret configuration, and revision-conflict acceptance.
-- Arena publication and matchmaking acceptance: authorization, compatibility/readiness errors, immutable pinned snapshots, reservations cleanup, disconnect/reconnect, voting, transport failure, and private progression isolation.
-- Native multiplayer combat, spawn safety, damage/respawn, scanner privacy/rate limits, and Studio MicroProfiler performance at intended fleet sizes.
-- BW native editor input/caret/clipboard/IME, live execution highlighting, touch/gamepad behavior, and handbook/export parity.
+1. **Gameplay correctness.** Verify spawn and recovery safety, combat and respawn, scoring and victory, mixed objectives, destruction and structural support, course progression, scanner privacy and rate limits, and performance at intended fleet sizes. Prioritize failures that affect the official games. Replay representative cases with native physics and controllers.
+2. **Official game creation and launch access.** Use the existing draft, sandbox, Arena Test and publication flows. After approval, implement and verify the [MVP authoring access policy](../world-editor/AUTHORING.md#mvp-authoring-access). Address editor defects that block configuration, binding, validation, persistence, testing or publication. Verify sibling publication, immutable match pinning, withdrawal during final pinning, and rollback. Exercise valid and stale Global/game handoffs, ambiguous save acknowledgements, identical retries, revision conflicts, two-client writes, partial Global/game failures, sidecar read failures, Save As and close/reopen on the configured providers.
+3. **Hosted multiplayer.** Verify public discovery and voting, official-game private invitations, reservation and host bootstrap, concurrent queue workers, duplicate admission, missing arrivals, teleport failures, lease recovery, reconnect before and after expiry, return routing and cleanup. Verify hosted secret and storage configuration and private progression isolation.
+4. **Onboarding, ownership and progression.** Verify the journey from a new account through starter assignment, customization, programming, redeployment and durable ownership. Arena result metadata exists, but durable competitive rewards and progression still need an approved policy and implementation. Decide the minimum award and unlock rules and verify idempotent settlement, including duplicate delivery, cancellation and retries. Broader rankings, playlist and rating separation, economy and acquisition features stay deferred.
+5. **Player usability.** Verify the player journey and BW input, caret, clipboard, IME, live execution highlighting, supported input devices and handbook parity. Limit native editor UI acceptance to workflows and environments needed for functional authoring. Defer cosmetic work and beginner-oriented redesigns.
+6. **Release regression and deployment.** Run targeted and broad regressions, then verify the deployed configuration with developer and ordinary-player accounts. Confirm missing permissions fail closed, official games stay discoverable and playable, persistent data survives restart, and rollback preserves drafts and historical snapshots.
 
-Release acceptance must include the documented failure and recovery paths. Exercise ambiguous save acknowledgements, identical receipt retries, revision conflicts, Global-success/game-failure retry, sidecar read failure, Save As, close/reopen, and two-client conflicts. Publish sibling games independently, republish one while another match is active, withdraw a candidate during final pinning, and rehearse operator rollback without changing drafts or historical snapshots. Test simultaneous queue workers, duplicate admission, missing arrivals, teleport failure, lease recovery after crash, reconnect before and after expiry, and return routing.
+During native authoring acceptance, verify editor focus and cancellation, marker selection, readiness messages and exact draft restoration after sandbox return on the developer devices in use. For persistent providers, verify Studio and Live sidecar permissions, HTTP and DataStore acknowledgement/replay and the save debounce under sustained editing.
 
-## Approved but unimplemented capability
+These gates still require native or hosted evidence. The existing automated suites support regression testing of these flows.
 
-- Public review/submission and community discovery/favorites/ratings are future work; they must not grant editable-source access.
-- Competitive rankings, idempotent rewards, playlists, rating separation, and reward policy remain disabled until match results and access policy are production-ready.
-- Later responsive equipment includes named event producers, radio/team queries, progression/inventory, Innovation Lab demonstrations, and campaign/boss scenarios. Preserve current event/runtime limits and authority boundaries when revisiting this work.
-- Additional registered gameplay implementations may use the shared Arena primitives without new engineering documentation when no new engine capability is introduced.
-- Living Playground admission, occupancy, population resource limits, long-running cleanup, and multiplayer soak remain separately authorized capabilities.
+## Post-MVP creator experience
 
-## Deferred decisions
-
-Responsive-device reserve semantics, rank/equipment unlock tables, detection/event cooldown semantics, radio authorization/encryption, progression tables, and reward/promotion policy need explicit product decisions before implementation. Do not infer values from old proposals or current world data.
-
-World-centric migration still requires inventory of legacy pairings, owner mismatches, unassigned modes, name collisions, and active rotation eligibility. Preserve the legacy read path and both catalogs through rehearsal. Retire the legacy Game Mode Manager and mapping UI only after parity, native acceptance, hosted rollback, and an isolated cutover cohort succeed. Deferred authoring capabilities include co-authoring, visual three-way diffs, nested inheritance/templates, per-game terrain layers, cross-world asset sharing, and publication analytics.
-
-## Provider and editor acceptance procedures
-
-- Repeat the bridge workflow in Roblox Studio at desktop, short landscape, and portrait or touch sizes. Check dropdown fit, names and categories, the asset tint preview, camera stability, selection, property restoration, and exact draft retention after a local sandbox return.
-- On persistent providers verify Studio and Live DataStore access for the authoring sidecar, alongside the configured legacy Session, DataStore, or HTTP world provider as applicable. Exercise Save As, close and reopen, two-client revision conflicts, Global-save success followed by sidecar failure, and successful retry. Confirm the prior sandbox and Arena paths still launch from the expected Global revision.
-- Verify durable final deletion and decide the cleanup policy for orphaned authoring sidecars before rollout. Legacy world deletion hides a sidecar by source identity. The sidecar is replaced only after a subsequent explicit game save confirms a different saved world identity. Creating or deleting game-local entities across an acknowledged save still follows the Phase 1 retired-ID contract.
-
-Native Studio and hosted checks remain open. Verify focus loss on desktop, touch and controller, backdrop click isolation, and that long failure messages remain reachable at compact resolutions. In Studio and a hosted build, exercise sidecar permissions, real HTTP and DataStore acknowledgement and replay, concurrent writes, Save As recovery, and a failed game write after a successful Global save. Measure service calls under sustained editing and check the target debounce under native scheduling.
-
-Native Studio and hosted acceptance remains open. Test the dropdowns, focus-loss commits, outside-click cancellation, marker association, and readiness layout at desktop and touch sizes. Replay the bridge, circuit and mixed scenarios with native physics and controllers. In a hosted session verify valid and stale Global/game sandbox revision handoffs and the reserved server bootstrap. Confirm autosave, partial-write recovery, and return to the expected editor context.
-
-See [Developer test possession](../world-editor/VALIDATION.md#developer-test-possession) and [Native private admission acceptance](../arena/MATCHMAKING.md#native-private-admission-acceptance).
+- Build [Game Packs, guided viewport configuration and versioned gameplay templates](../world-editor/AUTHORING.md#post-mvp-game-packs-and-templates) after using the official games to establish actual component, binding and rule needs. Follow with a graphical Game Template Editor, reusable configurations, example worlds and educational resources.
+- Defer public world creation and user-created game publication until the creator experience is ready. Public review/submission and community discovery, favorites and ratings must preserve editable-source privacy.
+- Defer co-authoring, visual three-way diffs, nested inheritance, per-game terrain layers, cross-world asset sharing and publication analytics.
+- Legacy migration still requires inventory of pairings, owner mismatches, unassigned modes, naming collisions and rotation eligibility. Preserve both catalogs and the legacy read path through parity checks, native acceptance, hosted rollback and an isolated cutover cohort before retiring the legacy Game Mode Manager and mapping UI. Verify durable deletion and resolve orphaned sidecar cleanup before broad creator rollout.
+- Keep later responsive-device and radio features, Innovation Lab demonstrations, campaign and boss scenarios, and Living Playground admission, occupancy, cleanup and soak work outside this release. Reserve semantics, detection/event cooldowns and radio policy still need explicit decisions.

@@ -6,6 +6,7 @@ function BattleClient.new(onMenu,options)
 options=options or {}
 local royale=options.royale==true
 local controlEpoch,controlRevision=nil,-1
+local awaitingManualSnapshot=false
 local driving=not royale
 local active=nil
 local savedCamera
@@ -93,6 +94,11 @@ end,function()
 end,function(configuration) if active and driving then bwHardware:FireServer(configuration,selectedId,controlEpoch) end end,function()if active and driving and selectedId then bwRuntimeState:FireServer("Source",selectedId,controlEpoch)end end)
 ide.gui.Enabled=false
 ide.garageOnly=royale
+function self:editedProgram()
+ if active and driving and ide.tankId==selectedId and ide.dirtyDrafts[selectedId] then
+  return ide.editor.Text
+ end
+end
 local touch=controller.providers.Touch
 ide:fitAboveTouchDrive(touch.root,touch.sticks.Drive.frame)
 if not royale then
@@ -135,7 +141,9 @@ end
 local function updateInput(own)
  if not active then return end
  updateConfiguration(own)
- controller:setExternalControl(zoneLease~=nil or not own or own.bwRunning==true or own.controlMode=="Auto" or own.health<=0)
+ if own then awaitingManualSnapshot=false end
+ local manual=if own then own.health>0 and not own.bwRunning and own.controlMode~="Auto" else awaitingManualSnapshot
+ controller:setExternalControl(zoneLease~=nil or not manual)
 end
 if garageRemote then
  gear=Instance.new("TextButton")
@@ -254,7 +262,7 @@ RunService:BindToRenderStep("BattleWorksFrame", Enum.RenderPriority.Camera.Value
 	if elapsed >= 1 / 30 then
   local command=controller:sample(camera,{state=own,id=selectedId},elapsed)
 		elapsed %= 1 / 30
-		if own and driving then input:FireServer(command,selectedId,controlEpoch) end
+		if driving and (own or awaitingManualSnapshot) then input:FireServer(command,selectedId,controlEpoch) end
 	end
 	profileEnd()
 end)
@@ -283,6 +291,7 @@ function self:setActive(enabled)
   battlefieldCamera.gui:SetAttribute("PauseCamera",false)
   TankRenderers.sync(renderers,states,Renderer.new)
   local own=states[selectedId]
+  if royale and own and own.controlEpoch~=controlEpoch then own=nil end
   updateInput(own)
  else
   AudioListener.set(nil)
@@ -325,14 +334,19 @@ function self:setControl(reading,reapply)
  if not royale or type(reading)~="table" or type(reading.revision)~="number" or reading.revision~=reading.revision or reading.revision%1~=0 or reading.revision<1 or reading.revision<controlRevision or (reading.revision==controlRevision and not reapply) then return false end
  if reading.mode~="Tank" and reading.mode~="OnFoot" then return false end
  if reading.mode=="Tank" and (type(reading.selected)~="string" or type(reading.epoch)~="number" or reading.epoch~=reading.epoch or reading.epoch%1~=0 or reading.epoch<1)then return false end
+ local nextId=if reading.mode=="Tank" then reading.selected else nil
+ local nextEpoch=if nextId then reading.epoch else nil
+ local sameSeat=controlRevision>=0 and selectedId==nextId and controlEpoch==nextEpoch
  controlRevision=reading.revision
+ if sameSeat then return true end
  closeConfiguration();updateConfiguration(nil)
  controller:setExternalControl(true);controller:release();controller:takeOrbitDelta(false);ide:close()
  if driving then restoreCharacterCamera()end
  local previousId=selectedId
- selectedId=if reading.mode=="Tank" then reading.selected else nil
+ selectedId=nextId
  if selectedId~=previousId then battlefieldCamera:resetOrbit() end
- controlEpoch=if selectedId then reading.epoch else nil;driving=selectedId~=nil
+ controlEpoch=nextEpoch;driving=selectedId~=nil
+ awaitingManualSnapshot=driving and reading.manualInput==true
  controller:setTankPromptsSuppressed(driving)
  if active then controller:setCharacterControl(not driving) end
  if driving then
@@ -340,7 +354,10 @@ function self:setControl(reading,reapply)
   if camera then savedCamera={camera=camera,CameraType=camera.CameraType,CameraSubject=camera.CameraSubject,CFrame=camera.CFrame,Focus=camera.Focus,FieldOfView=camera.FieldOfView,FieldOfViewMode=camera.FieldOfViewMode}end
   ide:bind(selectedId);ide:setControlEpoch(controlEpoch) -- request IDs stay monotonic across this client's leases
   battlefieldCamera.layoutKey=nil;battlefieldCamera.lastState=nil;battlefieldCamera.focus=nil
- else restoreCharacterCamera()end
+ else
+  ide:bind(nil);ide:setControlEpoch(nil)
+  restoreCharacterCamera()
+ end
  gui.Enabled=active and driving;ide.gui.Enabled=active and driving;battlefieldCamera.gui.Enabled=active and driving
  if battlefieldCamera.testPanel and battlefieldCamera.testPanel.gui then battlefieldCamera.testPanel.gui.Enabled=active and driving end
  local own=states[selectedId]

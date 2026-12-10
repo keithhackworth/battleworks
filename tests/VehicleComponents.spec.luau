@@ -158,3 +158,22 @@ check(defaultBunny.status=="error" and defaultOcta.config.tier=="Octa","runtime 
 local busState=state(bus,"Boomer"); local busRuntime=runtime(busState,'forward()'); run(busRuntime,busState,6)
 check(near(busState.speed,24*0.4),"bus performance applied once to unscaled propulsion rating")
 print('Vehicle component suite passed: '..checks..' assertions')
+
+-- Compare the actual resolved chassis, support geometry and equipment mounts.
+do
+ local Classes=require("TankClasses")
+ local previousWidth,previousLength,previousSupport=0,0,0
+ for _,class in Classes.Order do
+  local wheeled=C.resolve(C.classAssembly(class,"mobility.wheels","weapon.gatling"))
+  local tracked=C.resolve(C.classAssembly(class,"mobility.tracks","weapon.cannon"))
+  local hull=wheeled.Chassis
+  assert(hull.CollisionWidth>previousWidth and hull.CollisionLength>previousLength
+   and hull.ContactWidth>previousSupport,"contact and terrain support dimensions progress by class")
+  assert(hull.CollisionLength==tracked.Chassis.CollisionLength and
+   math.abs(wheeled.Turret.MuzzleHeight-tracked.Turret.MuzzleHeight)<1e-8,"mobility and weapon swaps retain hull mounts")
+  assert(wheeled.Weapon.MuzzleOffset==7 and tracked.Weapon.MuzzleOffset==7,"equipment dimensions stay fixed")
+  assert(wheeled.Mobility.Wheelbase<hull.CollisionLength,"physical wheelbase fits the class hull")
+  previousWidth,previousLength,previousSupport=hull.CollisionWidth,hull.CollisionLength,hull.ContactWidth
+ end
+ print("Class collision, support, and mounting progression passed")
+end

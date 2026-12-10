@@ -25,6 +25,7 @@ local Command = require(Shared.InputCommand)
 local BWController = require(script.BWController)
 local ScannerConfig=require(Shared.ScannerConfig)
 local ScannerGeometry=require(Shared.ScannerGeometry)
+local ScannerTiming=require(Shared.ScannerTiming)
 local ScannerValues=require(Shared.BWValue)
 local DirectionalScanner=require(script.DirectionalScanner)
 local ManualScanner=require(script.ManualScanner)
@@ -109,7 +110,8 @@ local sessions = {}
 local tankProfiles=if isRoyale and not isLab then require(script.PlayerTankPersistence).roblox(studio) else nil
 local function canClaimTank(session,tank)
  local profile=session.appearance
- return tank.public and not tank.sandbox and not tank.ownedTankId and profile~=nil and not profile.stale and not profile.record.starterAssignment
+ local chassis=tank.assembly and tank.assembly.Chassis
+ return (chassis==nil or chassis=="chassis.standard" or chassis=="chassis.bunny") and tank.public and not tank.sandbox and not tank.ownedTankId and profile~=nil and not profile.stale and not profile.record.starterAssignment
 end
 local function publishAssignedTank(player,profile)
  local assignment=profile.record.starterAssignment
@@ -426,6 +428,8 @@ local spawnCount = 0
 local soloFixture=RunService:IsStudio() and workspace:GetAttribute("SoloTankPairs")==true
 local multiplayer=false
 local function findSpawn(tank)
+ local profile=if tank.assembly then Components.resolve(tank.assembly) else Components.get(tank.kind)
+ local chassis=profile.Chassis
  local bodies=table.clone(VehicleContacts.obstacles(environment,mapSize))
  if worldObjects then for _,body in worldObjects:obstacles() do table.insert(bodies,body) end end
  for p,target in targets do if target.health>0 then table.insert(bodies,VehicleContacts.box("spawn-target",p.Position,p.Size.X/2,p.Size.Z/2,-p.Size.Y/2,p.Size.Y/2)) end end
@@ -440,7 +444,7 @@ local function findSpawn(tank)
  end
  if worldSettings and worldSettings.sandboxOwner then
   if worldObjects then worldObjects:sandboxHazards(bodies) end
-  return WorldSettings.sandboxSpawn(worldSettings,tank.kind,tank.spawnIndex,bodies,tank.sandboxAnchor)
+  return WorldSettings.sandboxSpawn(worldSettings,tank.kind,tank.spawnIndex,bodies,tank.sandboxAnchor,chassis)
  end
  local preferred,yaw=Battle.pose(mapSize,tank.spawnIndex,tank.kind)
  if isLab and tank.public then preferred,yaw=Lab.pose(tank.spawnIndex) end
@@ -450,11 +454,11 @@ local function findSpawn(tank)
   for _,spawn in worldSettings.spawns do
    if spawn.tank==tank.kind then preferred=Vector3.new(table.unpack(spawn.position)); yaw=-math.rad(spawn.heading) end
   end
-  local ok,position,heading=pcall(WorldSettings.spawn,worldSettings,tank.kind,tank.spawnIndex,bodies)
+  local ok,position,heading=pcall(WorldSettings.spawn,worldSettings,tank.kind,tank.spawnIndex,bodies,chassis)
   if ok then preferred,yaw=position,heading end
  end
  local function clear(p)
-  if worldSettings and WorldSettings.deepWater(worldSettings,p,Components.get(tank.kind).Chassis) then return false end
+  if worldSettings and WorldSettings.deepWater(worldSettings,p,chassis) then return false end
   if environment.terrainSettings then
    local _,dx,dz=Heightfield.sample(worldSettings.terrain,worldSettings.width,worldSettings.depth,p.X,p.Z,true)
    if dx*dx+dz*dz>.49 then return false end
@@ -576,6 +580,23 @@ local function resetOccupiedTank(tank,player)
  end
  return reset
 end
+local function applyPublicLoadout(tank,kind,assembly,configuration)
+ if tank.assembly~=assembly or tank.kind~=kind then
+  local previous=tank.state
+  tank.assembly=assembly;tank.kind=kind;tank.hardware=configuration
+  Battle.resetTank(tank,mapSize,tank.spawnIndex,"Equipment changed.",previous.position,previous.yaw)
+  local state=tank.state
+  state.health=math.min(previous.health,Components.get(state).Chassis.Health)
+  for _,key in {"public","controlEpoch","occupantUserId","controlMode","personalityName","personalityId","personalityHash","configurationZone","damageByWeapon","course","paint","tankName"} do state[key]=previous[key] end
+  tank.slot.generation=state.generation
+  tank.lastInput=-math.huge;tank.tickCommand=nil;tank.lastBWRequest=0
+  DamageEffects.severity(state)
+  removeOwnedShells(tank.id)
+ end
+ tank.hardware=configuration
+ tank.manualSensors=nil;tank.state.scanManual=nil
+ BWController.clearInputs(tank);BWController.applyHardware(tank)
+end
 local function restorePublicLoadout(tank)
  local slot=tank.slot
  if tank.kind==slot.kind and tank.assembly==slot.assembly then return end
@@ -597,7 +618,7 @@ end
 local function createTank(id,player,kind,index,assembly,spawnPose)
  local owner=if player then player.UserId else 0
 
-		local size=Components.get(kind).Chassis.Hitbox
+		local size=(if assembly then Components.resolve(assembly) else Components.get(kind)).Chassis.Hitbox
 		local hitbox=part("TankHitbox",Vector3.new(size.X,size.Y,size.Z),Vector3.zero,Color3.new(),true)
 		scannerScene:markDynamic(hitbox);hitbox.Parent=arena
 		hitbox.Transparency=1; hitbox.CanCollide=false
@@ -630,11 +651,18 @@ local function createTank(id,player,kind,index,assembly,spawnPose)
 			getClock=function() return bwClock(tank) end,
             getOwnTank=function()local clock=bwClock(tank);return tank,clock,math.floor(clock/Config.Step+.5),Config.Step end,
             cancelWeapon=function() tank.pendingShot=nil; tank.rattlerShot=false; tank.state.weaponPreparationRemaining=nil end,
-            scan=function(angle,performance,time,hardware)
-				local observation,err=executeScan(tank,angle,hardware,bwClock(tank))
-				if observation then publishScan(tank,angle,observation,false) end
-				return observation,err
-			end,
+            scanReadyIn=function(angle,sensor)
+                local index=ScannerGeometry.sensorIndex(angle)
+                return ScannerTiming.cooldownRemaining(sensor,tank.sensorScanTimes and tank.sensorScanTimes[index],simulationTime)
+            end,
+            scan=function(angle,_,_,hardware)
+                return executeScan(tank,angle,hardware,bwClock(tank))
+            end,
+            onScanComplete=function(devices,state,angle,observation)
+                if tank.state==state and tank.bw and tank.bw.devices==devices and tank.bw.status=="running" then
+                    publishScan(tank,angle,observation,false)
+                end
+            end,
             onEvent=function(event)
                 if event.kind~="scan" and event.kind~="print" then sendOutput(event) end
             end,
@@ -724,11 +752,16 @@ deployOwned=function(member,selectedId)
  royale:attachPrompt(tank)
  return tank
 end
+local function garageKey(kind,vehicle)
+ local key=kind.."/"..vehicle.Installed.Weapon
+ local class=vehicle.Chassis.VisualClass
+ return if class and class~="Bunny" then key.."/"..class else key
+end
 local function applyGarageConfiguration(player,tank)
  local saved=sessions[player.UserId].garage
  if not saved then return end
  local profile=Components.get(tank.state)
- local configuration=saved[tank.kind.."/"..profile.Installed.Weapon]
+ local configuration=saved[garageKey(tank.kind,profile)]
  if configuration then
   tank.hardware=Hardware.copy(configuration)
   tank.manualSensors=nil; tank.state.scanManual=nil
@@ -1162,48 +1195,47 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     end
    end
   end
-  rememberGarage(session,kind.."/"..nextWeapon,configuration)
-  if swapping then
-   local previous=tank.state
-   tank.assembly=assembly;tank.kind=kind;tank.hardware=configuration
-   Battle.resetTank(tank,mapSize,tank.spawnIndex,"Equipment changed.",previous.position,previous.yaw)
-   local state=tank.state
-   state.health=math.min(previous.health,vehicle.Chassis.Health)
-   for _,key in {"public","controlEpoch","occupantUserId","controlMode","personalityName","personalityId","personalityHash","configurationZone","damageByWeapon","course","paint","tankName"} do state[key]=previous[key] end
-   tank.slot.generation=state.generation
-   tank.lastInput=-math.huge;tank.tickCommand=nil;tank.lastBWRequest=0
-   DamageEffects.severity(state)
-   removeOwnedShells(tank.id)
-  end
-  BWController.clearInputs(tank)
-  applyGarageConfiguration(player,tank)
+  rememberGarage(session,garageKey(kind,vehicle),configuration)
+  applyPublicLoadout(tank,kind,if swapping then assembly else tank.assembly,Hardware.copy(configuration))
   if paintChanged then
    if not tank.temporaryPaint then tank.temporaryPaint={original=tank.state.paint} end
    tank.state.paint=paint
    paintMessage=paintMessage or "Temporary paint applied until you exit this tank."
   end
+  local member=royale.members[player.UserId]
+  member.trainingLoadouts=member.trainingLoadouts or setmetatable({},{__mode="k"})
+  member.trainingLoadouts[tank]={kind=tank.kind,assembly=tank.assembly,hardware=Hardware.copy(configuration),
+   paint=tank.temporaryPaint and tank.state.paint}
   return {ok=true,draft=Hardware.categoryDraft(configuration),kind=kind,weapon=nextWeapon,assembly=Components.encodeAssembly(tank.assembly),paint=tank.state.paint,message=paintMessage}
  end
  if not session or battles[player.UserId] then return {ok=false,message="Open Garage from Main Menu."} end
  if action~="Read" and action~="Save" then return {ok=false,message="Invalid request."} end
  if action=="Save" and type(key)~="string" then return {ok=false,message="Invalid loadout."} end
  local choices={}
- for _,kind in {"Boomer","Rattler"} do
-  local base=Components.get(kind)
-  local weapons=if isRoyale then {"weapon.cannon","weapon.gatling"} else {base.Installed.Weapon}
-  for _,weapon in weapons do
-   local id=kind.."/"..weapon
-   local vehicle=Components.forWeapon(kind,weapon)
-   local tier=if isRoyale then "Bunny" else vehicle.Computer.Tier
-   if action=="Save" and key==id then
-    local configuration,reason=garageConfiguration(draft,vehicle,tier)
-    if not configuration then return {ok=false,message=reason} end
-    rememberGarage(session,id,configuration)
-    return {ok=true,draft=Hardware.categoryDraft(configuration)}
-   elseif action=="Read" then
-    local saved=session.garage and session.garage[id]
-    local original=if isRoyale then Hardware.playgroundDefault(vehicle) else Hardware.forTank(kind)
-    choices[#choices+1]={id=id,kind=kind,weapon=weapon,tier=tier,allowRetaliatorMesh=not isRoyale,draft=Hardware.categoryDraft(saved or original)}
+ local classes=if isRoyale and not isLab then require(Shared.TankClasses).Order else {"Bunny"}
+ for _,class in classes do
+  for _,kind in {"Boomer","Rattler"} do
+   local base=Components.get(kind)
+   local weapons=if isRoyale then {"weapon.cannon","weapon.gatling"} else {base.Installed.Weapon}
+   for _,weapon in weapons do
+    local assembly=if class~="Bunny" then Components.classAssembly(class,base.Installed.Mobility,weapon) else nil
+    local vehicle=if assembly then Components.resolve(assembly) else Components.forWeapon(kind,weapon)
+    local id=garageKey(kind,vehicle)
+    local tier=vehicle.Computer.Tier
+    if action=="Save" and key==id then
+     local configuration,reason=garageConfiguration(draft,vehicle,tier)
+     if not configuration then return {ok=false,message=reason} end
+     rememberGarage(session,id,configuration)
+     return {ok=true,draft=Hardware.categoryDraft(configuration)}
+    elseif action=="Read" then
+     local saved=session.garage and session.garage[id]
+     local original=if assembly then Hardware.fromCategories(Hardware.categoryDraft(Hardware.default(tier,vehicle)),vehicle,tier)
+      elseif isRoyale then Hardware.playgroundDefault(vehicle) else Hardware.forTank(kind)
+     choices[#choices+1]={id=id,kind=kind,weapon=weapon,tier=tier,allowRetaliatorMesh=not isRoyale,
+      assembly=assembly and Components.encodeAssembly(assembly),
+      label=if assembly then class.." / "..vehicle.Mobility.Kind else nil,
+      draft=Hardware.categoryDraft(saved or original)}
+    end
    end
   end
  end
@@ -1293,7 +1325,7 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
 	end
 	tank.lastBWRun=now
  local ok=BWController.start(tank,source)
- if tank.public and ok then tank.occupantBWSource=source end
+ if royale and tank.public and ok then royale:rememberEditorSource(tank,source) end
  if ok and (tank.personality or tank.ownedTankId or tank.arenaTestPossessable) then
   tank.arenaManualOverride=nil
   tank.state.controlMode="Auto"
@@ -1710,9 +1742,15 @@ if isRoyale then
  if worldObjects then worldObjects.characterCollision=true;for _,record in worldObjects.records do worldObjects:sync(record)end end
  local bwEnabled=network:GetAttribute("PlaygroundBWEnabled")
  startup("Playground BW execution enabled: "..tostring(bwEnabled))
+ local randomClasses=studioConfiguration and studioConfiguration:FindFirstChild("RandomizeTrainingTankClasses")
+ local trainingLoadout=if RunService:IsStudio() and randomClasses and randomClasses:IsA("BoolValue") and randomClasses.Value
+  then RoyaleConfig.trainingLoadouts(math.random) else nil
  royale=require(script.BattleRoyale).new({count=if lab then 0 else settings.count,delay=settings.delay,
   autonomy=if lab then Lab.autonomy elseif bwEnabled and settings.personalities then require(script.PlaygroundAutonomy)else nil,tanks=tanks,characters=Characters,
-  startInMenu=not playgroundLaunch,loadout=Lab and Lab.loadout,
+  startInMenu=not playgroundLaunch,loadout=if lab then Lab.loadout elseif trainingLoadout then function(index,random)
+   if not normalArena or worldSettings==normalArena.settings then return trainingLoadout(index) end
+   return RoyaleConfig.loadout(index,random)
+  end else nil,
   idleSeconds=if lab then nil else 30,
   nativeSpawn=nativeSpawn,programAutonomy=bwEnabled,
   beforeJoin=if lab then function(member,id)return lab:start(royale,member,id)end else function(member,id,destination)
@@ -1779,7 +1817,7 @@ if isRoyale then
   safeExit=function(tank)
    if not environment.playground or environment.playground.authored then
     local p=tank.state.position
-    return not worldSettings or not WorldSettings.deepWater(worldSettings,p,Components.get(tank.kind).Chassis)
+    return not worldSettings or not WorldSettings.deepWater(worldSettings,p,Components.get(tank.state).Chassis)
    end
    local p=tank.state.position
    local v=require(Shared.VehicleMotion).ensure(tank.state)
@@ -1802,7 +1840,7 @@ if isRoyale then
     local session=sessions[userId]
     local function populate(index,anchor)
      local kind,assembly=RoyaleConfig.loadout(index)
-     local position,yaw=findSpawn({kind=kind,spawnIndex=index,characterUserId=userId,sandboxAnchor=anchor})
+     local position,yaw=findSpawn({kind=kind,assembly=assembly,spawnIndex=index,characterUserId=userId,sandboxAnchor=anchor})
      if not position then return end
      local id="sandbox:"..userId..(if first then ":"..index else "")
      local tank=createTank(id,nil,kind,index,assembly,{x=position.X,y=position.Y,z=position.Z,yaw=yaw})
@@ -1822,6 +1860,9 @@ if isRoyale then
    end
    return deployOwned(member,id)
   end,
+  allowEditorSource=function(tank)
+   return not tank.arenaMatchId and network:GetAttribute("PlaygroundBWEnabled")==true
+  end,
   onVacated=releaseOwnedRuntime,
   admit=function(player,member)battles[player.UserId]={owner=player.UserId,index=player.UserId,tanks={},multiplayer=true,royale=true,controlRevision=member.revision}end,
   depart=function(player)
@@ -1833,11 +1874,28 @@ if isRoyale then
     end
    end
   end,
+  restoreOperatorLoadout=function(member,tank)
+   local saved=member.trainingLoadouts and member.trainingLoadouts[tank]
+   if not saved then return false end
+   applyPublicLoadout(tank,saved.kind,saved.assembly,Hardware.copy(saved.hardware))
+   if saved.paint then
+    tank.temporaryPaint={original=tank.state.paint}
+    tank.state.paint=saved.paint
+   end
+   return true
+  end,
   select=function(player,tank,member,preserveHardware)
    local battle=battles[player.UserId];battle.tanks={};battle.selected=if tank then tank.id else nil;battle.controlRevision=member.revision
    if tank then
     battle.tanks[tank.id]=tank
-    if not tank.sandbox and not tank.ownedTankId and not preserveHardware and not isLab and tank.state.controlMode=="Manual" then applyGarageConfiguration(player,tank) end
+    if not tank.sandbox and not tank.ownedTankId and not preserveHardware and not isLab and tank.state.controlMode=="Manual" then
+     local applied=member.trainingLoadouts and member.trainingLoadouts[tank]
+     if applied and applied.assembly==tank.assembly then
+      tank.hardware=Hardware.copy(applied.hardware)
+      tank.manualSensors=nil;tank.state.scanManual=nil
+      BWController.applyHardware(tank)
+     else applyGarageConfiguration(player,tank) end
+    end
    end
   end,
   notify=function(player,reading)royaleControl:FireClient(player,reading)end,
@@ -2283,7 +2341,7 @@ RunService.Heartbeat:Connect(function(dt)
 		snapshotClock %= Config.SnapshotInterval
 		local states = {}
 		for id, tank in tanks do
-   if (tank.ownedTankId or tank.arenaMatchId) and tank.assembly then
+   if tank.assembly then
     if tank.renderAssemblySource~=tank.assembly then
      tank.renderAssemblySource=tank.assembly
      tank.renderAssembly=Components.encodeAssembly(tank.assembly)

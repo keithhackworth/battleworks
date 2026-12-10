@@ -160,6 +160,7 @@ local rayParams=RaycastParams.new();rayParams.FilterDescendantsInstances=walls
 check(world:Raycast(Vector3.new(130,3.6,170),Vector3.new(0,0,42),rayParams)==nil,"cannon barrel-height line passes through window")
 check(world:Raycast(Vector3.new(170,3.6,170),Vector3.new(-40,0,42),rayParams)~=nil,"same weapon ray blocked by neighboring wall")
 -- Real custom physics crosses both exterior doors and an interior doorway.
+local Components=require("VehicleComponents")
 local drive=Input.neutral();drive.throttle=1
 for _,kind in {"Boomer","Rattler"}do
  local state=S.new(Vector3.new(72,0,240),kind);state.yaw=-math.pi/2;state.turretYaw=state.yaw
@@ -167,7 +168,7 @@ for _,kind in {"Boomer","Rattler"}do
  check(state.position.X>260 and near(state.position.Z,240,.2),"both drivetrains traverse full central hallway/opposing doors")
  local room=S.new(Vector3.new(130,0,245),kind)
  for _=1,180 do S.step(room,drive,1/60,size,env)end
- check(room.position.Z<220 and room.position.Z>199,"interior room entry works, exterior windowsill remains solid")
+ check(room.position.Z<220 and room.position.Z>194+Components.get(room).Chassis.CollisionLength/2,string.format("interior room entry works, exterior windowsill remains solid (Z %.3f)",room.position.Z))
 end
 local compactEnv=E.create(T.DefaultSize)
 T.configure(compactEnv,T.DefaultSize)
@@ -183,7 +184,7 @@ end
 local tree=data.trees[1]
 local blocked=S.new(Vector3.new(tree.x,0,tree.z+22),"Boomer")
 for _=1,180 do S.step(blocked,drive,1/60,size,env)end
-check(blocked.position.Z>=tree.z+tree.radius+4.9,"tree trunk is a real custom-physics obstacle")
+check(blocked.position.Z>=tree.z+tree.radius+Components.get(blocked).Chassis.CollisionLength/2-.1,"tree trunk is a real custom-physics obstacle")
 local treeWorldParts=table.clone(trunks);enemy.CFrame=CFrame.new(tree.x,3.5,tree.z-15);table.insert(treeWorldParts,enemy)
 local treeScanner=Scanner.new(world,function()return treeWorldParts,records end)
 source.state.position=Vector3.new(tree.x,0,tree.z+20)

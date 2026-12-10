@@ -45,7 +45,7 @@ function Visual.poseMarks(renderer)
 		mark.hole.CFrame=mark.rim.CFrame
 	end
 end
-function Visual.update(renderer,state,dt,part)
+function Visual.update(renderer,state,dt,part,anchors)
 	renderer.damageClock=(renderer.damageClock or 0)+dt
 	local time=renderer.damageClock
 	marks(renderer,state,part)
@@ -59,15 +59,23 @@ function Visual.update(renderer,state,dt,part)
 	if severity>0 then
 		local strength=severity/3*(if state.immobilized then 2 else 1)
 		local shake=strength*Config.RattleVisualScale
-		for i,item in renderer.details do
-			local wheel=item.anchor:sub(1,5)=="wheel" or item.part.Name=="RoadWheel" or item.part.Name=="WheelHub" or item.part.Name=="TrackEnd"
-			if item.anchor=="body" or item.anchor=="turret" or wheel then
-				local noise=math.sin(time*67+i*1.7)*0.6+math.sin(time*97+i*0.9)*0.4
-				item.part.CFrame=item.part.CFrame*CFrame.new(0,noise*0.1*shake,0)*CFrame.Angles(noise*0.045*shake,0,noise*0.055*shake)
+		local poses={}
+		for _,item in renderer.details do
+			local anchor=item.anchor
+			if anchor=="body" or anchor=="turret" or anchor:sub(1,5)=="wheel" then
+				local pose=poses[anchor]
+				if not pose then
+					local phase=if anchor=="turret" then 1.3 else 0
+					local noise=math.sin(time*33.5+phase)*0.6+math.sin(time*48.5+phase)*0.4
+					pose=anchors[anchor]*CFrame.new(0,noise*0.1*shake,0)*CFrame.Angles(noise*0.045*shake,0,noise*0.055*shake)
+					poses[anchor]=pose
+				end
+				item.part.CFrame=pose*item.offset
 			end
 		end
 		for i,tread in renderer.treads do
-			tread.part.CFrame=tread.part.CFrame*CFrame.Angles(0,0,math.sin(time*81+i)*0.07*shake)
+			tread.part.CFrame=tread.part.CFrame*CFrame.Angles(0,0,math.sin(time*40.5+i)*0.07*shake)
+			if tread.pad then tread.pad.CFrame=tread.part.CFrame*CFrame.new(0,.095,0) end
 		end
 		if time>=(renderer.nextClatter or 0) then
 			sound(renderer,"DamageClatter",0.5+(state.rattleSerial or 0)%3*0.17,0.12+strength*0.35)

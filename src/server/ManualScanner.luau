@@ -2,6 +2,8 @@
 local Config=require(game.ReplicatedStorage.Shared.ScannerConfig)
 local Components=require(game.ReplicatedStorage.Shared.VehicleComponents)
 local Geometry=require(game.ReplicatedStorage.Shared.ScannerGeometry)
+local Hardware=require(game.ReplicatedStorage.Shared.BWChassis)
+local Timing=require(game.ReplicatedStorage.Shared.ScannerTiming)
 local Manual={}
 local function priority(event)
 	return if event.kind=="tank" then (if event.affiliation=="enemy" then 4 else 3) elseif (event.kind=="wall" or event.kind=="object") then 2 else 1
@@ -29,22 +31,30 @@ function Manual.step(tank,enabled,time,dt,scan,publish)
 	end
 	tank.manualSensors=tank.manualSensors or {}
 	local completed=false
-	local hardware=Components.get(state).Sensors
+	local profile=Components.get(state)
 	for index=1,Config.SensorCount do
-        local installed=hardware[(index-1)*45]; if not installed then continue end
-        local acquisition=0
-        if tank.hardware and tank.hardware.allocations then
-            local lens=tank.hardware.devices["sensor"..((index-1)*45)]
-            local power=lens and tank.scannerPower or 0
-            if power<=0 then continue end
-            acquisition=lens.acquisition/power
-        end
+		local mounting=(index-1)*45
+		local installed=profile.Sensors[mounting]
+		local power=if tank.hardware then Hardware.effective(tank.hardware,"sensor"..mounting,profile) else 1
+		local duration=installed and Timing.acquisition(installed,power)
+		if not duration then tank.manualSensors[index]=nil;continue end
+
 		local sensor=tank.manualSensors[index]
-		if not sensor then sensor={nextTime=time+acquisition,phase=0}; tank.manualSensors[index]=sensor end
-		if time<sensor.nextTime-1e-8 then continue end
-		sensor.nextTime=math.max(sensor.nextTime+math.max(Config.ManualSensorInterval,acquisition),time+installed.Cooldown)
+		if not sensor or sensor.installed~=installed or sensor.power~=power then
+			sensor={phase=0,nextStart=time,installed=installed,power=power}
+			tank.manualSensors[index]=sensor
+		end
+		if not sensor.acquireAt then
+			local remaining=Timing.cooldownRemaining(installed,tank.sensorScanTimes and tank.sensorScanTimes[index],time)
+			if time+1e-8<sensor.nextStart or remaining>1e-8 then continue end
+			sensor.acquireAt=time+duration
+		end
+		if time+1e-8<sensor.acquireAt then continue end
+		sensor.acquireAt=nil
+		-- Keep the driver's sweep cadence as an additional observation spacing.
+		sensor.nextStart=time+math.max(installed.Cooldown,Config.ManualSensorInterval-duration)
 		local offset=if sensor.phase==0 then 0 elseif sensor.phase==1 then Config.ManualStep else -Config.ManualStep
-		local angle=((index-1)*360/Config.SensorCount+offset)%360
+		local angle=(mounting+offset)%360
 		local observation=scan(angle)
 		sensor.phase=(sensor.phase+1)%3
 		if observation then publish(angle,observation); completed=true end

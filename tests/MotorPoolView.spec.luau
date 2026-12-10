@@ -191,6 +191,51 @@ assert(record.first.bus.allocations.turret==20.04 and record.first.bus.allocatio
 close()
 dismissNotice()
 task.delay=delay
+do
+ local Components=require("VehicleComponents")
+ local Classes=require("TankClasses")
+ local Hardware=require("BWChassis")
+ single=true
+ for _,class in Classes.Order do
+  for _,mobility in {"mobility.wheels","mobility.tracks"} do
+   made={}
+   local record=record.first
+   local assembly=Components.classAssembly(class,mobility,"weapon.cannon")
+   local profile=Components.resolve(assembly)
+   record.assembly=assembly
+   record.equipment={};record.inventory={}
+   for _,slot in require("OwnedAssembly").slots do
+    local catalogId=profile.Installed[slot]
+    if catalogId then
+     record.equipment[slot]=slot
+     table.insert(record.inventory,{id=slot,catalogId=catalogId,assigned={id="first",slot=slot}})
+    end
+   end
+   record.bus=Hardware.categoryDraft(assert(Hardware.fromCategories({
+    allocations={drivetrain=20,turret=20,weapon=20,scanners=20},tuning={weapon=.5,scanners=.5},
+   },profile,profile.Computer.Tier)))
+   close=enter({tankId="first"})
+   find("Bus").Activated:Fire()
+   local count=profile.Computer.threads
+   for bus=1,count do assert(find("Bus"..bus),"installed bus is visible in the workbench") end
+   for _,item in made do assert(item.Name~="Bus"..(count+1),"workbench does not invent an extra bus") end
+   if count>1 then
+    local row=find("Allocation_drivetrain")
+    for _,item in made do
+     if item.Parent==row and item.Text=="Move to bus ›" then item.Activated:Fire();break end
+    end
+    local picker=find("Destination")
+    for _,item in made do
+     if item.Parent and item.Parent.Parent==picker and item.Text==tostring(count) then item.Activated:Fire();break end
+    end
+    find("ApplyTankConfiguration").Activated:Fire()
+    assert(record.bus.wiring.drivetrain.bus==count,"the workbench saves a real assignment to the last bus")
+   end
+   close()
+  end
+ end
+ print("Motor Pool showed the correct bus count for all ten assemblies and saved independent assignments")
+end
 game.GetService=oldService
 Instance.new=factory
 print("Motor Pool selection, preview paint, saved draft, and routed deployment passed")

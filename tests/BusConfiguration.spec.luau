@@ -24,6 +24,23 @@ local boomer=Components.get("Boomer")
 local function compile(profile,drive,turret,weapon,scanner,bias)
  return assert(Hardware.fromCategories(draft(drive,turret,weapon,scanner,bias),profile,"Bunny"))
 end
+local mixedProfile,mixedConfig
+do
+ local catalog=Components.copy(require("ComponentCatalog"))
+ local front=Components.copy(catalog["sensor.standard"])
+ front.Id="sensor.fixture_front";front.Properties.Range=200;front.Properties.ConeWidth=8
+ local side=Components.copy(catalog["sensor.standard"])
+ side.Id="sensor.fixture_side";side.Properties.Range=100;side.Properties.ConeWidth=25
+ catalog[front.Id]=front;catalog[side.Id]=side
+ local assembly=Components.classAssembly("Bunny","mobility.wheels","weapon.cannon")
+ assembly.Sensors={[0]=front.Id,[90]=side.Id}
+ local profile=Components.resolve(assembly,catalog)
+ local config=compile(profile,0,0,0,30,.5)
+ mixedProfile,mixedConfig=profile,config
+ local a,b=config.devices.sensor0,config.devices.sensor90
+ check(a.range>b.range and a.coneWidth<b.coneWidth and a.allocation==b.allocation,
+  "shared Garage tuning preserves installed front and side geometry")
+end
 check(not Hardware.fromCategories(draft(30,30,30,30,.5),boomer,"Bunny"),"overallocated master bus is rejected")
 check(not Hardware.fromCategories(draft(30,0,20,50,0/0),boomer,"Bunny"),"invalid tuning is rejected")
 check(not Hardware.fromCategories(draft(0,0,math.huge,0,.5),boomer,"Bunny"),"invalid master power is rejected")
@@ -110,12 +127,12 @@ local queue=Devices.new(disabled,off.state)
 check(queue:submit("sensor0",{op="Scanner",value=0},0,1).reason=="deviceDisabled","zero-power array rejects BW scans")
 local lowScanPower=compile(boomer,0,0,0,5,.5)
 local scannerProgram=assert(Parser.parse("sector = 0\nobservation = Scanner(sector * 45)\nfinished_scan = true"))
-local runtime=Execution.new(scannerProgram,state,{scan=function() return nil,"scannerBusy" end},lowScanPower)
+local runtime=Execution.new(scannerProgram,state,{scan=function() return nil,"scannerBudgetExceeded" end},lowScanPower)
 runtime:step(state,.1)
 local waiting=runtime:diagnostics()
 check(waiting.threads[1].waiting=="scan" and waiting.devices.sensor0.active.acquisitionRemaining>4,"a 5% array shows a roughly four-second pending scan")
 for _=1,44 do runtime:step(state,.1) end
-check(runtime.variables.finished_scan and runtime.variables.observation.reason=="scannerBusy","a scan budget rejection resumes the waiting BW program with a failure result")
+check(runtime.variables.finished_scan and runtime.variables.observation.reason=="scannerBudgetExceeded","a scan budget rejection resumes the waiting BW program with a failure result")
 local manualCalls=0
 local function scan() manualCalls+=1 end
 Manual.step(off,true,0,.01,scan,function()end)
@@ -159,6 +176,55 @@ local function findChild(parentName,kind)
 end
 local function slider(parentName)
  return findChild(parentName,function(item)return item.Name=="Slider" end)
+end
+do
+ local card=Instance.new("Frame");card.Name="MixedLensCard"
+ require("HardwareDeviceViews").scanners(card).update(mixedConfig,mixedProfile)
+ local front=findChild(card.Name,function(item) return item.Text and item.Text:find("^0°  ·  %d") end)
+ local side=findChild(card.Name,function(item) return item.Text and item.Text:find("^90°  ·  %d") end)
+ local empty=findChild(card.Name,function(item) return item.Text=="45°  ·  Empty" end)
+ check(front and side and empty and front.TextColor3~=side.TextColor3,
+  "the scanner card distinguishes front and side results and labels empty mounts")
+end
+do
+ local assembly=Components.classAssembly("Scorpion","mobility.wheels","weapon.cannon")
+ local profile=Components.resolve(assembly)
+ local settings=draft(0,0,0,40,.5)
+ settings.wiring={}
+ for bus,angle in Hardware.Angles do settings.wiring["sensor"..angle]={bus=bus,allocation=5} end
+ local before=assert(Hardware.fromCategories(settings,profile,profile.Computer.Tier))
+ settings.wiring.sensor0.allocation=100
+ local after=assert(Hardware.fromCategories(settings,profile,profile.Computer.Tier))
+ local reloaded=assert(Hardware.fromCategories(Hardware.categoryDraft(after),profile,profile.Computer.Tier))
+ local card=Instance.new("Frame");card.Name="IndependentLensCard"
+ local view=require("HardwareDeviceViews").scanners(card)
+ view.update(before,profile)
+ local function read(prefix)
+  for _,item in created do
+   if not item.Text or item.Text:find(prefix,1,true)~=1 then continue end
+   local parent=item.Parent
+   while parent and parent~=card do parent=parent.Parent end
+   if parent==card then return item end
+  end
+  error("Missing scanner readout "..prefix)
+ end
+ local front,side,rings=read("0°  ·"),read("90°  ·"),read("Rings")
+ local frontText,sideText,ringsText=front.Text,side.Text,rings.Text
+ view.update(after,profile)
+ check(front.Text~=frontText and side.Text==sideText and rings.Text==ringsText,
+  "increasing front allocation changes its plotted coverage with fixed rings and side readouts")
+ check(after.devices.sensor0.range>before.devices.sensor0.range and after.devices.sensor0.coneWidth>before.devices.sensor0.coneWidth,
+  "a 100% front lens gains effective range and aperture")
+ for _,angle in Hardware.Angles do
+  local name="sensor"..angle
+  local old,new,reopened=before.devices[name],after.devices[name],reloaded.devices[name]
+  if angle~=0 then
+   check(new.allocation==5 and old.range==new.range and old.coneWidth==new.coneWidth,
+    "unmodified scanners retain their 5% coverage")
+  end
+  check(new.bus==reopened.bus and new.range==reopened.range and new.coneWidth==reopened.coneWidth,
+   "reload preserves independent lens coverage and bus")
+ end
 end
 local scanner=assert(slider("Allocation_scanners"))
 local tuning=assert(slider("Device_scanners"))

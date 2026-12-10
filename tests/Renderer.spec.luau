@@ -31,6 +31,9 @@ CFrame.Angles=function(x,y,z)
  local cx,sx,cy,sy,cz,sz=math.cos(x),math.sin(x),math.cos(y),math.sin(y),math.cos(z),math.sin(z)
  return frame(Vector3.zero,{1,0,0,0,cx,-sx,0,sx,cx})*frame(Vector3.zero,{cy,0,sy,0,1,0,-sy,0,cy})*frame(Vector3.zero,{cz,-sz,0,sz,cz,0,0,0,1})
 end
+CFrame.fromMatrix=function(p,x,y,z)
+ return frame(p,{x.X,y.X,z.X,x.Y,y.Y,z.Y,x.Z,y.Z,z.Z})
+end
 CFrame.lookAt=function(position,target)
  local f=(target-position).Unit
  local r=Vector3.new(-f.Z,0,f.X).Unit
@@ -70,7 +73,7 @@ end
 local boomer=Renderer.new("boomer","Boomer")
 local state=Sim.new(Vector3.zero)
 boomer:resetPose(state); boomer:update(state,1/60)
-check(#boomer.treads==56 and #named(boomer,"RoadWheel")==8,"Boomer keeps original treads and exposed wheels")
+check(#boomer.treads==48 and #named(boomer,"RoadWheel")==8,"Tracked Bunny shows circulating shoes and exposed wheels")
 do
  local slope=Sim.new(Vector3.zero,"Boomer")
  slope.groundPitch=.3;slope.groundRoll=.2;slope.bodyPitch=.34;slope.bodyRoll=.23
@@ -81,7 +84,7 @@ do
  check((boomer.treads[1].part.CFrame.UpVector-expected.UpVector).Magnitude<1e-6,"the animated tread belt follows the same ground plane")
 end
 check(boomer.cannon.Size.X==6 and boomer.cannon.Size.Y==1.6,"Boomer cannon dimensions preserved")
-check(boomer.chassis.Color[1]==245 and boomer.chassis.Color[2]==116,"Boomer retains orange paint")
+check(boomer.chassis.Color[1]==25 and boomer.chassis.Color[2]==144,"Tracked Bunny shares the starter factory body palette")
 boomer:fire(); boomer:update(state,0.1)
 check(boomer.barrelBulge.Transparency<1 and boomer.recoil>0,"Boomer retains swelling and recoil")
 boomer:update(state,0.3)
@@ -294,6 +297,80 @@ do
  damaged:destroy()
  check(holePart.destroyed and deathGroupPart.destroyed,"reset/model cleanup removes scars and collapsed assemblies")
 end
+-- Use the production renderer for every class, with both real equipment variants.
+do
+ local Components=require("VehicleComponents")
+ local Classes=require("TankClasses")
+ local silhouette={Bunny="SlopingHood",Raptor="RaptorHull",Rhino="CrashRail",
+  Mantis="Keel",Scorpion="CentralGlacis"}
+ for _,class in Classes.Order do
+  for _,mobility in {"mobility.wheels","mobility.tracks"} do
+   for _,weapon in {"weapon.cannon","weapon.gatling"} do
+    local assembly=Components.classAssembly(class,mobility,weapon)
+    assembly.Sensors={[90]="sensor.standard"}
+    local profile=Components.resolve(assembly)
+    local state=Sim.new(Vector3.zero,assembly.Id,nil,profile)
+    state.turretYaw=.6; state.turretPitch=.18
+    local renderer=Renderer.new(class,assembly.Id,weapon,nil,profile)
+    renderer:resetPose(state); renderer:update(state,0)
+    check(renderer.visualClass==class and #named(renderer,silhouette[class])>0,"class hull selected independently of equipment")
+    check((renderer.wheels~=nil)==(mobility=="mobility.wheels"),"wheel anchors follow installed mobility")
+    check((#renderer.treads>0)==(mobility=="mobility.tracks"),"treads follow installed mobility")
+    check(#named(renderer,"GatlingBarrel")== (if weapon=="weapon.gatling" then 6 else 0),"Gatling art follows equipment")
+    check(#named(renderer,"Cannon")== (if weapon=="weapon.cannon" then 1 else 0),"cannon art follows equipment")
+    check(#renderer.scannerSensors==1 and renderer.scannerLenses[3]==renderer.scannerSensors[1],"sparse scanner mounts retain compass indexing")
+    local pivot,direction=Sim.shotPose(state)
+    check((renderer.muzzleFrame.Position-(pivot+direction*profile.Weapon.MuzzleOffset)).Magnitude<1e-6,"art shares the authoritative muzzle pose")
+    local weaponColor=renderer.cannon.Color
+    renderer:setPaint({primary="123456",secondary="234567",trim="345678"})
+    check(renderer.chassis.Color[1]==18 and renderer.cannon.Color==weaponColor,"paint applies to armor independently of the weapon")
+    local crown=named(renderer,if class=="Scorpion" then "Hatch" else "TurretCrown")[1]
+    if class~="Scorpion" then
+     check(renderer.turret.Color[1]==35 and crown and crown.Color[1]==52,
+      "secondary covers the turret housing and trim reaches a distinct upper panel")
+    end
+    check(#renderer.details+#renderer.treads<380,"class model stays within cosmetic part budget")
+    renderer:destroy()
+   end
+  end
+ end
+end
+
+-- The benchmark shares the installed barrel, wheel and track pose paths.
+do
+ local Components=require("VehicleComponents")
+ for _,mobility in {"mobility.wheels","mobility.tracks"} do
+  for _,weapon in {"weapon.cannon","weapon.gatling"} do
+   local assembly=Components.classAssembly("Scorpion",mobility,weapon)
+   assembly.Sensors={[90]="sensor.standard"}
+   local profile=Components.resolve(assembly)
+   local state=Sim.new(Vector3.zero,assembly.Id,nil,profile)
+   state.turretPitch=.2; state.turretYaw=.48; state.steeringAngle=.55
+   local renderer=Renderer.new("benchmark",assembly.Id,weapon,{
+    parent=workspace,components=profile,scorpionBenchmark=true,
+   })
+   renderer:resetPose(state); renderer:update(state,0)
+   check(#named(renderer,"CentralGlacisFacet")>0 and #named(renderer,"ScorpionTurretFacet")>0,
+    "the offline benchmark builds shaped armor from its explicit facets")
+   check(#named(renderer,"TrackShoeCleat")== (if mobility=="mobility.tracks" then 56 else 0),
+    "the treaded benchmark has independent skirts and moving shoe cleats")
+   check(#named(renderer,"RimLip")== (if mobility=="mobility.wheels" then 64 else 0),
+    "the wheeled benchmark has recessed hub detail")
+   check(#renderer.scannerSensors==1 and renderer.scannerLenses[3].Size.X<.4,
+    "benchmark still builds only the installed scanner and uses a flush lens")
+   local pivot,direction=Sim.shotPose(state)
+   check((renderer.muzzleFrame.Position-(pivot+direction*profile.Weapon.MuzzleOffset)).Magnitude<1e-6,
+    "benchmark mount matches the authoritative shot pose")
+   check(renderer.cannon.Size.X==(if weapon=="weapon.cannon" then 6 else 4.4),
+    "benchmark uses the unscaled equipment model")
+   for _,detail in renderer.details do
+    check(not detail.part.CanCollide and not detail.part.CanQuery,"benchmark armor is cosmetic")
+   end
+   renderer:destroy()
+  end
+ end
+end
+
 -- Completed observations alone drive harmless sensor decorations and decay.
 do
  local Visual=require("ScannerVisual")
@@ -388,6 +465,18 @@ do
  local pivot=Renderer.new("snow_pivot","Boomer")
  local state=require("TankSimulation").new(Vector3.zero,"Boomer");state.surface="Snow"
  pivot:resetPose(state);Trails.update(pivot,state,0)
+ pivot:update(state,0)
+ local leftBefore=pivot.treads[1].part.CFrame.Position.Z
+ local rightIndex=pivot.mobility.shoes+1
+ local rightBefore=pivot.treads[rightIndex].part.CFrame.Position.Z
+ state.yaw=.05
+ pivot:update(state,.03)
+ -- Subtract the turn of the hull itself before comparing local belt travel.
+ local base=CFrame.Angles(0,pivot.yaw,0)
+ local leftShift=pivot.treads[1].part.CFrame.Position:Dot(base.LookVector * -1)-leftBefore
+ local rightShift=pivot.treads[rightIndex].part.CFrame.Position:Dot(base.LookVector * -1)-rightBefore
+ check(leftShift>0 and rightShift<0,"counter-rotating tracks animate a stationary pivot")
+ state.yaw=0; pivot:resetPose(state); Trails.update(pivot,state,0)
  for i=1,12 do
   pivot.yaw=(i*math.pi/6+math.pi)%(2*math.pi)-math.pi
   Trails.update(pivot,state,.25)

@@ -12,9 +12,9 @@ CPU charges are distinct from physical acquisition/queue time. Chassis tiers pro
 
 The standard result has `status` equal to `success` or `fail` and `reason` null on success or a stable failure code. Movement, turret, and fire success means accepted work, not physical completion. `command_status(id)` returns `commandId`, `device`, `state`, and `completionReason`. States are `accepted`, `queued`, `running`, `completed`, `failed`, and `cancelled`. IDs are scoped to the program run. Terminal command history retains 512 recent records plus active and queued work.
 
-Movement and chassis turns share the drivetrain. Turret operations use the turret. Fire uses the weapon. Each physical scanner has its own acquisition queue and cooldown. `forward()` and `stop()` have continuous-drive replacement rules. `clear_queue(device)` removes pending work while preserving the active operation. `abort_command(device)` cancels active work and allows pending work to start on the next fixed simulation tick. Destruction, reset, and respawn clear queues and waiters. No blocking `wait_for_command` exists.
+Movement and chassis turns share the drivetrain. Turret operations use the turret. Fire uses the weapon. Each physical scanner has its own acquisition queue and cooldown. The full installed acquisition interval, divided by effective bus performance, starts after cooldown. A scan samples one snapshot at its fixed-step deadline regardless of scene content, range, cone, or processor. Separate lenses can run concurrently. A server resource refusal is reported as `scannerBudgetExceeded` at the deadline. `forward()` and `stop()` have continuous-drive replacement rules. `clear_queue(device)` removes pending work while preserving the active operation. `abort_command(device)` cancels active work and allows pending work to start on the next fixed simulation tick. Destruction, reset, and respawn clear queues and waiters. No blocking `wait_for_command` exists.
 
-Stable operational reasons include `deviceQueueFull`, `deviceUnavailable`, `deviceDisabled`, `invalidSensor`, `invalidArgument`, `commandCancelled`, `tankDestroyed`, `sensorCooldown`, `scannerBusy`, `stuck`, `commandTimedOut`, and `executionFailed`. Operational failures are nonfatal to the submitting thread unless the documented lifecycle or compiler error stops the invocation.
+Stable operational reasons include `deviceQueueFull`, `deviceUnavailable`, `deviceDisabled`, `invalidSensor`, `invalidArgument`, `commandCancelled`, `tankDestroyed`, `sensorCooldown`, `scannerBudgetExceeded`, `stuck`, `commandTimedOut`, and `executionFailed`. Operational failures are nonfatal to the submitting thread unless the documented lifecycle or compiler error stops the invocation.
 
 `Scanner(angle)` and `Scanner(position=index)` use physical mounts, chassis-relative bearings, cooldown/range/cone/query limits, and immutable result dictionaries. Terrain fields are documented in [SCANNER_TERRAIN.md](../../SCANNER_TERRAIN.md). Own-state APIs are exact in [BW_CORE_API_SPEC.md](../../BW_CORE_API_SPEC.md); they reveal only the calling tank’s current authoritative state.
 
@@ -31,6 +31,7 @@ These are the current registered defaults, not alternate tuning values:
 | Bunny | 1 | 10 | 100 | 1 |
 | Dual | 2 | 15 | 150 | 2 |
 | Quad | 4 | 20 | 200 | 4 |
+| Hex | 6 | 20 | 200 | 6 |
 | Octa | 8 | 30 | 300 | 8 |
 | Hexadeca | 16 | 40 | 400 | 16 |
 

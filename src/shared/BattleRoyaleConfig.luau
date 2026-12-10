@@ -28,4 +28,22 @@ function C.loadout(index,random)
  assembly.Computer="computer.Bunny";assembly.Weapon=weapons[n]
  return kinds[n],assembly
 end
+-- Shuffle complete sets so a full fleet includes every registered class.
+function C.trainingLoadouts(random)
+ local Classes=require(script.Parent.TankClasses)
+ local Components=require(script.Parent.VehicleComponents)
+ local bag={}
+ return function(index)
+  if index==1 or #bag==0 then
+   bag=table.clone(Classes.Order)
+   for i=#bag,2,-1 do
+    local j=random(1,i)
+    bag[i],bag[j]=bag[j],bag[i]
+   end
+  end
+  local kind,stock=C.loadout(index,random)
+  return kind,Components.classAssembly(table.remove(bag),stock.Mobility,stock.Weapon)
+ end
+end
+
 return C

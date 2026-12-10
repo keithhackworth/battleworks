@@ -287,7 +287,7 @@ function Workbench:rebuild(devices, busCount, tuning, movable)
   device.heading = heading
   device.card = card
   self.deviceViews[kind] = device
-  local hasTuning = device.tuning and tuning and tuning[kind] ~= nil
+  local hasTuning = self.callbacks.tune and device.tuning and tuning and tuning[kind] ~= nil
   card.Size = UDim2.new(1, -5, 0, device.height + (if hasTuning then 53 else 0))
   if hasTuning then
    local low = Devices.label(card, device.tuning[1], .46, 22, .05, device.height)

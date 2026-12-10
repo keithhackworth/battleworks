@@ -166,6 +166,24 @@ do
  check(customized and customized.Mobility.Kind=="Wheeled" and created==2 and destroyed==1,
   "configured tank snapshots select the installed mobility visuals")
 
+ local classAssembly=registryComponents.classAssembly("Raptor","mobility.wheels","weapon.cannon")
+ classAssembly.Sensors={[90]="sensor.standard"}
+ states.one.assembly=registryComponents.encodeAssembly(classAssembly)
+ local function createClass(id,kind,_,_,profile)
+  customized=profile
+  return create(id,kind)
+ end
+ Registry.sync(live,states,createClass)
+ check(customized.Chassis.VisualClass=="Raptor" and created==3 and destroyed==2,
+  "installed hull replacement refreshes visuals even when the model ID and generation match")
+ states.one.assembly=registryComponents.encodeAssembly(classAssembly)
+ Registry.sync(live,states,createClass)
+ check(created==3,"equivalent assembly packets reuse the current visuals")
+ classAssembly.Sensors[90]=nil
+ states.one.assembly=registryComponents.encodeAssembly(classAssembly)
+ Registry.sync(live,states,createClass)
+ check(next(customized.Sensors)==nil and created==4 and destroyed==3,"equipment removal refreshes sparse scanner visuals")
+
  for i=1,20 do
   states.one.tankType=if i%2==0 then "Boomer" else "Rattler"; states.one.generation=i
   Registry.sync(live,states,create)

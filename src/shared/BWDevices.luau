@@ -6,12 +6,16 @@ local Components=require(script.Parent.VehicleComponents)
 local Physical=require(script.Parent.BWRuntime)
 local Input=require(script.Parent.InputCommand)
 local ScannerConfig=require(script.Parent.ScannerConfig)
+local ScannerTiming=require(script.Parent.ScannerTiming)
 local D={}; D.__index=D
 function D.new(config,state,services)
  local self=setmetatable({config=config,services=services or {},devices={},commands={},completed={},retainedCount=0,nextId=0,generation=state.generation,tankType=state.tankType,components=Components.get(state),steering=0},D)
  local names,sensors,sensorSlots={},{},{}
  for name,spec in config.devices do
-  self.devices[name]={name=name,spec=spec,performance=Hardware.effective(config,name,self.components),queue={}}
+  local power=Hardware.effective(config,name,self.components)
+  local sensor=if name:sub(1,6)=="sensor" then self.components.Sensors[tonumber(name:sub(7))] else nil
+  self.devices[name]={name=name,spec=spec,performance=power,queue={},sensor=sensor,
+   acquisition=sensor and ScannerTiming.acquisition(sensor,power)}
   table.insert(names,name)
  end
  table.sort(names)
@@ -154,25 +158,34 @@ function D:step(state,dt,time)
    continue
   end
   if c.state~="running" then
-   c.state="running"; c.started=time
-   if name:sub(1,6)=="sensor" then c.acquireAt=math.max(time+(d.spec.acquisition or Hardware.AcquisitionSeconds)/d.performance,d.readyAt or 0)
+   if d.sensor then
+    local remaining=if self.services.scanReadyIn then self.services.scanReadyIn(c.instruction.value,d.sensor) else 0
+    -- Cooling does not consume any part of the next acquisition interval.
+    if remaining>1e-8 or time+1e-8<(d.readyAt or 0) then continue end
+    c.acquireAt=time+d.acquisition
    else
     local instruction=table.clone(c.instruction); instruction.bestEffort=false
     c.executor=Physical.new({instruction},state,if name=="drivetrain" and self.components.Capabilities.Steer then {followSteering=true} else nil)
    end
+   c.state="running";c.started=time
   end
   if c.acquireAt then
    if time+1e-8<c.acquireAt then continue end
    local observation,reason
-   d.readyAt=time+(d.spec.cooldown or self.components.Sensor.Cooldown)
+   d.readyAt=time+d.sensor.Cooldown
    d.scanAttempts=(d.scanAttempts or 0)+1
-   if self.services.scan then observation,reason=self.services.scan(c.instruction.value,d.performance,time,{range=d.spec.range,distancePercent=d.spec.distancePercent,coneWidth=d.spec.coneWidth,cooldown=d.spec.cooldown,originHeight=d.spec.originHeight}) else reason="deviceUnavailable" end
+   if self.services.scan then observation,reason=self.services.scan(c.instruction.value,d.performance,time,{range=d.spec.range,distancePercent=d.spec.distancePercent,coneWidth=d.spec.coneWidth,cooldown=d.sensor.Cooldown,originHeight=d.spec.originHeight}) else reason="deviceUnavailable" end
    if d.active~=c then continue end -- A synchronous producer may have stopped the invocation.
+   if state.health<=0 or state.generation~=self.generation then
+    self:stop(time,"tankDestroyed")
+    return Input.neutral()
+   end
    if observation then
     d.scanSuccesses=(d.scanSuccesses or 0)+1
     d.lastScan={status="success",count=observation.value.count or 0,timestamp=observation.timestamp or time}
     c.observation=observation; c.result=observation.value
     self:terminal(d,c,"completed",nil,time)
+    if self.services.onScanComplete then self.services.onScanComplete(self,state,c.instruction.value,observation) end
    else
     d.scanFailures=(d.scanFailures or 0)+1; d.lastScan={status="fail",reason=reason or "deviceUnavailable",timestamp=time}
     c.result=Value.result(reason or "deviceUnavailable",{sensor=c.instruction.value}); self:terminal(d,c,"failed",reason,time) end
@@ -206,7 +219,7 @@ function D:diagnostics(time)
    local entry=out[name]
    entry.range=if d.performance>0 then d.spec.range*d.spec.distancePercent/100 else 0
    entry.coneWidth=if d.performance>0 then d.spec.coneWidth else 0
-   entry.acquisitionSeconds=if d.performance>0 then d.spec.acquisition/d.performance else nil
+   entry.acquisitionSeconds=d.acquisition
   end
  end
  return out

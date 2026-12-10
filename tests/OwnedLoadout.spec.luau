@@ -156,3 +156,67 @@ assert(not transport:read("e:91:mesh"))
 assert(not Loadout.withReservations(transport,keys,function()error("cancelled")end))
 assert(not transport:read("e:91:mesh"),"A failed edit releases its lease")
 print("Owned loadout validation, transfers, Bunny library, revision recovery and leases passed")
+
+-- Use the real Motor Pool planner, persistence, and deployment snapshot for
+-- every class and mobility, including explicit wiring and threaded source.
+do
+ local Runtime=require("BWExecution")
+ local Simulation=require("TankSimulation")
+ local Parser=require("BWParser")
+ local Classes=require("TankClasses")
+ local expected={Bunny=1,Raptor=2,Rhino=4,Mantis=6,Scorpion=8}
+ for _,class in Classes.Order do
+  for _,mobility in {"mobility.wheels","mobility.tracks"} do
+   local count=expected[class]
+   local candidate=Components.classAssembly(class,mobility,"weapon.cannon")
+   local prefix=class..mobility
+   adapter:update(key,function(record)
+    for _,slot in {"Chassis","Computer","Mobility"} do
+     record.equipmentInventory[prefix..slot]={catalogId=candidate[slot]}
+    end
+    return record
+   end)
+   session=persistence:load(91)
+   local change=draft()
+   change.equipment.retaliatorMesh=nil
+   for _,slot in {"Chassis","Computer","Mobility"} do change.equipment[slot]=prefix..slot end
+   change.bus={allocations={drivetrain=25,turret=25,weapon=25,scanners=25},tuning={weapon=.5,scanners=.5}}
+   local shell=Components.resolve(candidate)
+   local initial=assert(Hardware.fromCategories(change.bus,shell,candidate.Computer:sub(10)))
+   if count>1 then
+    local wiring=Hardware.captureWiring(initial.devices)
+    for name in wiring do
+     if name:match("^sensor%d+$") and not change.equipment[name] then wiring[name]=nil end
+    end
+    wiring.drivetrain={bus=count,allocation=44}
+    wiring.turret={bus=1,allocation=62}
+    change.bus.wiring=wiring
+   end
+   local blocks={}
+   for thread=1,count do table.insert(blocks,string.format("with thread(%d):\n    ran_%d = true",thread,thread)) end
+   blocks[count]..=string.format("\n    layout = get_bus_configuration()\n    usage = layout.buses[%d].allocated",count-1)
+   local source=table.concat(blocks,"\n")
+   local existing=session.record.programLibrary.new_program
+   change.programEdit={id="new_program",revision=existing.revision,source=source,name="Class wiring"}
+   local planned=plan(change)
+   assert(persistence:saveLoadout(session,planned))
+   session=persistence:load(91)
+   local restored=assert(Loadout.resolve(session.record,id))
+   local deployment=Loadout.snapshot(restored,{})
+   assert(restored.vehicle.Chassis.VisualClass==class and restored.vehicle.Computer.threads==count)
+   assert(deployment.assembly.Mobility==mobility and deployment.source==source)
+   assert(deployment.hardware.devices.drivetrain.bus==count)
+   assert(deployment.hardware.devices.drivetrain.allocation==(if count>1 then 44 else 25))
+   local state=Simulation.new(Vector3.zero,restored.saved.model,nil,restored.vehicle)
+   local machine=Runtime.new(assert(Parser.parse(deployment.source)),state,nil,deployment.hardware)
+   for _=1,60 do machine:step(state,1/60) end
+   assert(machine.status=="completed" and machine.variables.layout.bus_count==count)
+   assert(machine.variables.layout.devices.drivetrain.bus==count)
+   local used=0
+   for _,device in deployment.hardware.devices do if device.bus==count then used+=device.allocation end end
+   assert(math.abs(machine.variables.usage-used)<1e-8)
+   for thread=1,count do assert(machine.variables["ran_"..thread]==true) end
+  end
+ end
+ print("All ten owned class configurations retained topology, utilization and threaded source through save, reload and runtime")
+end

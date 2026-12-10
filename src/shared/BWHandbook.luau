@@ -120,7 +120,7 @@ function Handbook.sections()
  local sections={}
  local function add(id,label,title,body) table.insert(sections,{id=id,label=label,title=title,body=body}) end
  local tiers={}
- for _,name in {"Bunny","Dual","Quad","Octa","Hexadeca"} do
+ for _,name in {"Bunny","Dual","Quad","Hex","Octa","Hexadeca"} do
   local t=Hardware.Tiers[name]
   table.insert(tiers,string.format("%s: %d bus/thread%s, %g ticks/cycle/thread, %d pending/device",name,t.threads,if t.threads==1 then "" else "s",t.ticks,t.queue))
  end
@@ -158,7 +158,7 @@ Drivetrain uses a separate speed curve:0% is unpowered,5% gives15 forward studs/
 
 Garage setups reserve one shared 100% budget across drivetrain, turret, weapon and the scanner array. Array power is split equally among installed lenses. Cone Width / Range trades scanner coverage against reach. Projectile Speed / Reload or Fire Rate trades projectile speed against shot interval. Cannon windup follows master weapon power. The drivetrain speed curve, turret mechanical stops, weapon damage and Gatling heat recovery retain their physical rules.
 
-Save allocations in Main Menu → Garage before taking manual control. Hardware / threads shows the active configuration and runtime state. Legacy Classic configurations still use their existing per-device editor until a Garage setup is saved.
+Save allocations in Main Menu → Garage before taking manual control. Hardware Configuration / N threads shows the active configuration and runtime state. Legacy Classic configurations still use their existing per-device editor until a Garage setup is saved.
 
 WHAT DOES BUSY MEAN?
 A device is busy while it has an active command. A drive remains busy while covering its distance/turn or waiting for genuine progress. A weapon may be busy during preparation, reload, held fire or waiting for its committed shot to release. A scanner is busy during acquisition/cooldown scheduling. Being busy is not a CPU charge every frame.
@@ -204,8 +204,8 @@ fire(2) holds the trigger for 2 simulated seconds; it does not mean two shots. P
  add("radar","Radar","Scanner input, timing and all returned fields",renderCommands(commands,{"Scanner"})..string.format([[
 
 PHYSICAL TIME (separate from CPU cost)
-Default acquisition: %g seconds / effective device performance.
-Each sensor cooldown: %g seconds. Queued acquisition honors that sensor's cooldown; a cooling sensor does not block a different sensor. There is also a separate shared query-work safety budget; scannerBusy means that budget/geometry guard, not a shared sensor cooldown. Acquisition priority rotates deterministically to avoid repeatedly favoring the same sensors. Acquisition occurs on a fixed simulation step; the issuing thread resumes on a CPU cycle, so delivery can be later than the recorded timestamp.
+The standard scanner takes %g seconds at full power. Each model sets its own acquisition interval. Effective duration is that interval divided by effective bus performance.
+The standard scanner cools for %g seconds between acquisitions. A queued request waits for cooldown before its full acquisition begins. Other lenses can acquire concurrently. At the first fixed simulation step on or after the deadline, the server takes one snapshot. Empty and populated scenes take the same physical time, regardless of cone, range, or processor. The issuing thread can resume later on a CPU cycle. A server query limit returns scannerBudgetExceeded at the deadline. Same-lens requests queue in order, up to deviceQueueFull.
 Catalog cone: %g degrees total (±%g). Fixed mounts are 45 degrees apart, leaving angular gaps between narrow cones; a nearby object outside every cone can produce zero detections. Scan activity lights do not guarantee a detected object.
 Catalog distance: %g studs at %g%% distance effectiveness. Garage power and tuning affect cone and range. Read the selected lens in get_tank_state().scanners for effective values.
 
@@ -232,7 +232,7 @@ EACH DETECTION
 Object sensor flashes are yellow; enemy tanks are red, teammates cyan, and walls neutral.
 All entries belong to the same acquisition. The origin is tank position + %g studs world Y. The nearest entry is also exposed through top-level type, distance, relative_direction, world_direction, player, relation, point, object_id and name for existing programs. If nothing is visible, those convenience fields are null and count=0.
 
-Walls/tanks occlude objects behind them. Smoke, cosmetic parts, your own tank and projectiles are ignored. A partially visible physical body can be detected inside the cone. The bounded geometry safety budget may return scannerBusy; it never silently reports a partial successful list. No velocity, prediction or automatic aiming is supplied.
+Walls/tanks occlude objects behind them. Smoke, cosmetic parts, your own tank and projectiles are ignored. A partially visible physical body can be detected inside the cone. The bounded geometry safety budget may return scannerBudgetExceeded; it never silently reports a partial successful list. No velocity, prediction or automatic aiming is supplied.
 
 USAGE
 scan = Scanner(0)
@@ -244,7 +244,7 @@ if scan.status == "success" and scan.count > 0:
     print(first.world_direction)
     turret_right(to=first.world_direction)
 
-Check status before count/detections: failure dictionaries do not contain a successful snapshot. Do not mutate a scan, its detections list or hit points. Use relative_direction for the chassis-relative bearing and world_direction for absolute aiming. The old direction key has been renamed; it is no longer returned. get_facing_direction().world_direction gives your own chassis heading.]],Hardware.AcquisitionSeconds,Scanner.SensorCooldown,Scanner.ConeWidth,Scanner.ConeWidth/2,Scanner.MaxRange,Scanner.DistancePercent,Scanner.OriginHeight))
+Check status before count/detections: failure dictionaries do not contain a successful snapshot. Do not mutate a scan, its detections list or hit points. Use relative_direction for the chassis-relative bearing and world_direction for absolute aiming. The old direction key has been renamed; it is no longer returned. get_facing_direction().world_direction gives your own chassis heading.]],Catalog["sensor.standard"].Properties.Acquisition,Scanner.SensorCooldown,Scanner.ConeWidth,Scanner.ConeWidth/2,Scanner.MaxRange,Scanner.DistancePercent,Scanner.OriginHeight))
  add("clock","Facing / clock","Facing, time, shared readiness and assignment versions",renderCommands(commands,{"get_facing_direction","get_clock","wait_for_clock","wait_for","variable_has_changed"}))
  add("queues","Queues & results","Results, status inspection and cancellation",[[ALL CALLS RETURN A DICTIONARY
 Success always includes status="success" and reason=null.
@@ -254,7 +254,7 @@ Dictionary properties use result.status or result["status"].
 Movement, turret and weapon success means ACCEPTED. Save commandId to inspect its later lifecycle. A scanner waits for the observation instead. A clock call returns .time; a change check returns .changed. These are dictionaries, not bare numbers/booleans.
 
 NORMAL OPERATIONAL FAILURE DOES NOT STOP THE THREAD
-Examples: deviceQueueFull, deviceDisabled (0% allocation), deviceUnavailable (not installed), invalidSensor, invalidArgument, sensorCooldown, scannerBusy. An accepted device command can later be stuck, commandTimedOut, executionFailed or commandCancelled. tankDestroyed cancels lifecycle work. deviceDamaged is reserved for future device-specific damage.
+Examples: deviceQueueFull, deviceDisabled (0% allocation), deviceUnavailable (not installed), invalidSensor, invalidArgument, sensorCooldown, scannerBudgetExceeded. An accepted device command can later be stuck, commandTimedOut, executionFailed or commandCancelled. tankDestroyed cancels lifecycle work. deviceDamaged is reserved for future device-specific damage.
 
 You may inspect or ignore a failed submission. Legacy best_effort=true/false is accepted on movement/turn/fire/Scanner, but it does not make asynchronous operational failures fatal. Undefined variables, invalid operand types, immutable-value mutation and other genuine runtime/syntax errors still stop safely with source lines. Stop/reset cannot be bypassed.
 
@@ -409,7 +409,7 @@ Scanner(0) = an actual sensor observation; its time is acquisition time.
 print = explicit programmer output.
 Indexed [0], [1], ... lines below a scan are detections in that same snapshot, nearest first.
 
-Open Hardware / threads for thread state/current line/tick totals, device allocation, active command, FIFO queue and recent failures. "waiting" may mean CPU budget, clock, variable readiness or scan acquisition; it does not automatically mean a broken tank. Each sensor row also shows successful/failed acquisition totals and its latest object count or failure code/time. Your conditional print only runs on successful nonempty scans; use these rows (or print the scan outside that guard) to distinguish empty space from scannerBusy.
+Open Hardware Configuration / N threads for thread state/current line/tick totals, device allocation, active command, FIFO queue and recent failures. "waiting" may mean CPU budget, clock, variable readiness or scan acquisition; it does not automatically mean a broken tank. Each sensor row also shows successful/failed acquisition totals and its latest object count or failure code/time. Your conditional print only runs on successful nonempty scans; use these rows (or print the scan outside that guard) to distinguish empty space from scannerBudgetExceeded.
 
 The execution log is selectable and read-only. Long retained history is split into bounded pages; Older opens earlier entries and Latest follows new output. The log header shows server prints executed, print events received by this client and the current page. Each thread row also shows loop-test and print counts, so you can distinguish a waiting scan from skipped print code or a display/transport issue. Click it and use Ctrl+A / Ctrl+C (or platform equivalents) to copy. Updates pause only while text is actually selected, so merely clicking/focusing the log does not freeze it. Clear the selection or click away to catch up. Output history retains the latest 256 entries; older entries roll out. Scan history retains 128 recent snapshots, and terminal command history retains 512 records plus all active/queued work. Excess logging is rate-limited per CPU cycle with an explicit notice; it never makes a valid loop fail. Programs continue running while you read this handbook.
 

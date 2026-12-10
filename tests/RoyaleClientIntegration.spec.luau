@@ -123,14 +123,23 @@ local function lastInput()for i=#requests,1,-1 do if requests[i].name=="Input"th
 local before=inputCount()
 UIS.InputBegan:Fire({KeyCode=Enum.KeyCode.W,UserInputType=Enum.UserInputType.Keyboard},false);frame(1/30)
 check(inputCount()==before,"on-foot held keys cannot send tank input, even when a stale snapshot selects a tank")
-remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2})
+local previousSnapshot=table.clone(state);previousSnapshot.controlEpoch=1
+remotes.Snapshot.OnClientEvent:Fire({["public:1"]=previousSnapshot},{})
+remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true})
 check(sprint(nil,Enum.UserInputState.Begin,shift)==Enum.ContextActionResult.Pass,"tank controls retain Shift")
 frame(1/30)
 check(named("TankHUD").Enabled and not client.gui.Enabled and not defaultControls.controlsEnabled,"server occupancy activates tank HUD and disables native character controls")
 check(not prompts.Enabled,"entering a tank hides local proximity prompts")
 check(lastInput().args[1].throttle==0 and lastInput().args[3]==2,"entry clears held keys and stamps authoritative control lease")
 UIS.InputBegan:Fire({KeyCode=Enum.KeyCode.W,UserInputType=Enum.UserInputType.Keyboard},false);frame(1/30)
-check(lastInput().args[1].throttle==1 and workspace.CurrentCamera.CameraType==Enum.CameraType.Scriptable,"existing keyboard path and battle camera drive occupied tank")
+check(lastInput().args[1].throttle==1 and lastInput().args[3]==2,"a fresh key after the seat acknowledgment works before the first matching snapshot")
+bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
+remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true,message="Cannot exit here."})
+frame(1/30)
+check(lastInput().args[1].throttle==1,"a same-seat rejection preserves the held movement key")
+remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+frame(1/30)
+check(lastInput().args[1].throttle==1 and workspace.CurrentCamera.CameraType==Enum.CameraType.Scriptable,"the first matching snapshot preserves active input and attaches the tank camera")
 named("Run").Activated:Fire()
 local firstRun=requests[#requests]
 check(firstRun.name=="BWRun" and firstRun.args[3]=="public:1" and firstRun.args[4]==2,"BW editor Run carries the occupied public tank lease")
@@ -151,7 +160,13 @@ local function exitAndEnter(revision,epoch)
  check(not lastInput().args[1].fire and lastInput().args[1].throttle==0,"re-entry starts with released controls")
  check(workspace.CurrentCamera.CameraType==Enum.CameraType.Scriptable,"a replacement Tank lease restores the tank camera without input")
 end
+local reentryDraft='print("unsaved re-entry draft")'
+named("Source").Text=reentryDraft
+named("Source"):GetPropertyChangedSignal("Text"):Fire()
 exitAndEnter(3,4)
+remotes.BWRuntimeState.OnClientEvent:Fire("public:1",{controlEpoch=4,generation=state.generation,requestId=0,
+ source={text='print("stock")',kind="Personality",name="Stock"}})
+check(named("Source").Text==reentryDraft,"re-entering the same seat preserves an unsaved draft when source arrives")
 named("Run").Activated:Fire()
 local secondRun=requests[#requests]
 check(secondRun.name=="BWRun" and secondRun.args[2]>firstRun.args[2] and secondRun.args[4]==4,"BW request IDs remain monotonic across leases so old log/Stop fences cannot suppress a new program")
@@ -161,6 +176,12 @@ UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.Gamepad1,KeyCode=Enum.Ke
 UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.Gamepad1,KeyCode=Enum.KeyCode.ButtonR2,Position=Vector3.new(0,0,1)})
 frame(1/30)
 check(lastInput().args[1].throttle==1 and lastInput().args[1].fire,"gamepad drives/fires through existing provider")
+-- An Exit press on the destroyed lease can overtake the replacement notification.
+local beforeDeathRequest=client.session.requestId
+bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
+local pendingExit=client.session.requestId
+check(pendingExit==beforeDeathRequest+1,"exit input captures the pre-respawn lease")
+remotes.RoyaleControl.OnClientEvent:Fire({revision=6,mode="Tank",selected="public:1",epoch=6,requestId=beforeDeathRequest})
 exitAndEnter(5,6)
 UIS.PreferredInput=Enum.PreferredInput.Touch;UIS.preferredSignal:Fire()
 local drive=named("Drive");drive.AbsoluteSize=Vector2.new(160,160);drive.AbsolutePosition=Vector2.zero
@@ -485,6 +506,31 @@ state.controlEpoch=32;state.controlMode="Manual";state.bwRunning=false
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 remotes.RoyaleControl.OnClientEvent:Fire({revision=121,mode="Tank",selected="public:1",epoch=32,controlMode="Manual",personality="Marauder"})
 local hardwareButton=named("Hardware")
+do
+ local Classes=require("TankClasses")
+ local Components=require("VehicleComponents")
+ local Hardware=require("BWChassis")
+ local oldKind,oldAssembly,oldWeapon=state.tankType,state.assembly,state.weaponId
+ for _,class in Classes.Order do
+  for _,mobility in {"mobility.wheels","mobility.tracks"} do
+   local assembly=Components.classAssembly(class,mobility,"weapon.cannon")
+   local profile=Components.resolve(assembly)
+   local config=assert(Hardware.fromCategories({
+    allocations={drivetrain=20,turret=20,weapon=20,scanners=20},tuning={weapon=.5,scanners=.5},
+   },profile,profile.Computer.Tier))
+   state.tankType=assembly.Id;state.assembly=Components.encodeAssembly(assembly);state.weaponId=assembly.Weapon
+   remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+   remotes.BWRuntimeState.OnClientEvent:Fire("public:1",{configuration=config,controlEpoch=32})
+   frame(1/30)
+   check(hardwareButton.Text==string.format("Hardware Configuration / %d threads",profile.Computer.threads),
+    "the occupied tank's Bunny editor shows its actual thread capacity")
+  end
+ end
+ state.tankType=oldKind;state.assembly=oldAssembly;state.weaponId=oldWeapon
+ remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+ remotes.BWRuntimeState.OnClientEvent:Fire("public:1",{configuration=Hardware.default("Bunny"),controlEpoch=32})
+ frame(1/30)
+end
 local hardwareBox=named("HardwareConfiguration")
 hardwareBox.ReleaseFocus=function(self)
  if UIS.focusedTextBox==self then UIS.focusedTextBox=nil end
@@ -496,8 +542,10 @@ local function focusHardware()
 end
 editorToggle.Activated:Fire()
 hardwareButton.Activated:Fire()
+check(hardwareButton.Text=="Edit BW Code","hardware view offers a clear return to the code editor")
 focusHardware()
 hardwareButton.Activated:Fire()
+check(hardwareButton.Text=="Hardware Configuration / 1 threads","code view names the hardware destination")
 check(UIS.focusedTextBox==nil,"leaving the hardware panel releases its hidden text box")
 hardwareButton.Activated:Fire()
 focusHardware()
@@ -511,10 +559,15 @@ check(requests[#requests].name=="RoyaleControl" and requests[#requests].args[1]=
 remotes.RoyaleControl.OnClientEvent:Fire({revision=122,mode="OnFoot"})
 check(not client.modeSwitch.Visible,"switch hides outside occupancy")
 remotes.RoyaleControl.OnClientEvent:Fire({revision=123,mode="Tank",selected="owned:101:merlin",epoch=1,
- controlMode="Manual",canSwitchMode=true,tankName="Merlin II"})
+ controlMode="Manual",canSwitchMode=true,canRunEditorDraft=true,tankName="Merlin II"})
 check(client.modeSwitch.Visible and client.modeSwitch.Text:find("Merlin II",1,true),"owned tank exposes its named mode switch without a public personality")
+local ownedDraft='print("Latest owner draft")'
+named("Source").Text=ownedDraft
+named("Source"):GetPropertyChangedSignal("Text"):Fire()
+frame(1/30)
 client.modeSwitch.Activated:Fire()
-check(requests[#requests].args[1]=="Auto" and requests[#requests].args[3]=="owned:101:merlin","owned mode switch requests Auto for the owned tank")
+check(requests[#requests].args[1]=="Auto" and requests[#requests].args[3]=="owned:101:merlin"
+ and requests[#requests].args[5]==ownedDraft,"owned Auto submits the editor draft with the current lease")
 do
  local platform=Instance.new("Part")
  platform.Parent=arena;platform.CanCollide=true

@@ -9,15 +9,16 @@ local BarrelAnimation = require(script.Parent.BarrelAnimation)
 local ScannerVisual = require(script.Parent.ScannerVisual)
 local DamageVisual = require(script.Parent.DamageVisual)
 local CombatVisual = require(script.Parent.TankCombatVisual)
-local Config = require(game.ReplicatedStorage.Shared.TankConfig)
+local ScorpionVisual = require(script.Parent.ScorpionVisual)
+local ClassVisual = require(script.Parent.TankClassVisual)
 local Simulation = require(game.ReplicatedStorage.Shared.TankSimulation)
 local Components = require(game.ReplicatedStorage.Shared.VehicleComponents)
 local Renderer = {}
 Renderer.__index = Renderer
 local BARREL_DIAMETER = 1.6
 local MUZZLE_DIAMETER = 1.8
-local function part(parent, name, size, color)
-	local p = Instance.new("Part")
+local function part(parent, name, size, color, className)
+	local p = Instance.new(className or "Part")
 	p.Name = name; p.Size = size; p.Color = color; p.Anchored = true
 	p.CanCollide = false; p.CanTouch = false; p.CanQuery = false
 	p.Material = Enum.Material.SmoothPlastic
@@ -26,16 +27,11 @@ local function part(parent, name, size, color)
 	return p
 end
 -- Repeat paint colors across both assemblies, with trim reserved for hardware accents.
-local paintRoles={
- FrontPanel="secondary", FenderSeam="trim", HatchBase="secondary", HoodPanel="secondary",
- IvoryHoodBorder="trim", TopLatch="trim", DeckRib="secondary", CheekMount="secondary",
- TurretStripe="trim", WheelGreenHub="secondary", WheelYellowHub="trim",
- AmmoDrumCap="secondary", RotorBraceBolt="trim", BarrelBand="trim",
-}
-local keepFactory={FrontLight=true,Headlight=true,RearLamp=true,RearTailLight=true}
+local paintRoles={WheelGreenHub="secondary",WheelYellowHub="trim"}
+
 
 function Renderer.new(id, tankType, weaponId, inspection, components)
-	local self = setmetatable({ recoil = 0, phase = 0, bounce = 0, bounceVelocity = 0, movement = 0, bounceClock = 0 }, Renderer)
+	local self = setmetatable({ recoil = 0, bounce = 0, bounceVelocity = 0, movement = 0, bounceClock = 0 }, Renderer)
 	self.tankType = tankType or "Boomer"
  self.inspection=inspection~=nil
  self.components=inspection and inspection.components or components or Components.forWeapon(self.tankType,weaponId)
@@ -44,23 +40,39 @@ function Renderer.new(id, tankType, weaponId, inspection, components)
  self.jackhammer=self.components.Recoil.Kind=="Jackhammer"
  self.inertial=self.components.Mobility.Motion=="Inertial" or self.jackhammer
  self.shotState={}; Components.bind(self.shotState,self.components)
-	local rattler = self.tankType == "Rattler"
-	self.model = Instance.new("Model"); self.model.Name = "Tank_" .. id; self.model.Parent = if inspection then inspection.parent else workspace
-	self.model:SetAttribute("TankType",self.tankType)
-	local orange = if rattler then Color3.fromRGB(25,144,62) else Color3.fromRGB(245, 116, 16)
-	local deck = if rattler then Color3.fromRGB(99,190,44) else Color3.fromRGB(255, 147, 26)
-	local yellow = if rattler then Color3.fromRGB(221,246,49) else Color3.fromRGB(255, 211, 27)
+ self.visualClass=(inspection and inspection.visualClass) or self.components.Chassis.VisualClass or "Bunny"
+ self.progressionHull=self.components.Chassis.WeaponPivotHeight~=nil
+ local mobility=if self.progressionHull then ClassVisual.Mobility else ClassVisual.LegacyMobility
+ self.mobility=mobility[self.visualClass]
+ self.scannerMount=if self.progressionHull then ClassVisual.Designs[self.visualClass].scanner else nil
+ self.scorpionBenchmark=self.visualClass=="Scorpion" and inspection and inspection.scorpionBenchmark
+ self.model = Instance.new("Model"); self.model.Name = "Tank_" .. id; self.model.Parent = if inspection then inspection.parent else workspace
+ self.model:SetAttribute("TankType",self.tankType)
+ self.model:SetAttribute("TankClass",self.visualClass)
+ local primary,secondary,trim=table.unpack(ClassVisual.Palettes[self.visualClass])
 	local rubber = Color3.fromRGB(43, 49, 60)
 	local steel = Color3.fromRGB(122, 132, 150)
 	self.details = {}
 	self.paintParts = {}
 	local function detail(name, size, color, anchor, offset, shape)
-		local p = part(self.model, name, size, color)
-		if shape then p.Shape = shape end
+		local wedge = shape=="WedgePart"
+		local mesh=typeof(shape)=="Instance"
+  local p
+  if mesh then
+   p=shape:Clone()
+   p.Name=name; p.Size=size; p.Color=color; p.Anchored=true
+   p.CanCollide=false; p.CanTouch=false; p.CanQuery=false
+   p.Material=Enum.Material.SmoothPlastic; p.Parent=self.model
+  else
+   p=part(self.model,name,size,color,if wedge then "WedgePart" else nil)
+   if shape and not wedge then p.Shape=shape end
+  end
 		table.insert(self.details, { part = p, anchor = anchor, offset = offset })
 		local stem=name:gsub("Face[YZ]$",""):gsub("Edge[XYZ]$",""):gsub("Corner$","")
-		local role=if keepFactory[name] then nil else paintRoles[stem]
-			or (if color==orange then "primary" elseif color==deck then "secondary" elseif color==yellow then "trim" else nil)
+  local role
+  if anchor~="barrel" and anchor~="rotor" then
+   role=paintRoles[stem] or (if color==primary then "primary" elseif color==secondary then "secondary" elseif color==trim then "trim" else nil)
+  end
 		if role then table.insert(self.paintParts,{part=p,role=role,factory=color}) end
 		return p
 	end
@@ -86,49 +98,14 @@ function Renderer.new(id, tankType, weaponId, inspection, components)
 		face:SetAttribute("ArmorSize",size)
 		return face
 	end
-	local colors={body=orange,deck=deck,steel=steel,dark=rubber}
-	if rattler then
-		RattlerVisual.buildBody(self,detail,rounded,colors)
-	else
-		self.chassis = rounded("Chassis", Vector3.new(6.6, 1.5, 7.6), 0.65, orange, "body", CFrame.new())
-		rounded("Deck", Vector3.new(9, 0.6, 7.6), 0.28, deck, "body", CFrame.new(0, 0.75, 0.1))
-		rounded("FrontArmor", Vector3.new(6, 0.6, 2.3), 0.28, orange, "body",
-			CFrame.new(0, 0.55, -4) * CFrame.Angles(math.rad(-32), 0, 0))
-		local front = CFrame.new(0, 0.55, -4) * CFrame.Angles(math.rad(-32), 0, 0)
-		detail("FrontPanel", Vector3.new(2.5, 0.12, 1.1), rubber, "body", front * CFrame.new(0, 0.48, 0))
-		for _, x in {-2.1, 2.1} do for _, z in {-0.65, 0.65} do
-			detail("ArmorBolt", Vector3.new(0.34, 0.2, 0.34), steel, "body", front * CFrame.new(x, 0.4, z), Enum.PartType.Ball)
-		end end
-		-- Reference front plate: raised yellow border around its dark rectangular inset.
-		detail("FrontPanelBorder", Vector3.new(3.3, 0.16, 1.8), yellow, "body", front * CFrame.new(0, 0.36, 0))
-		-- Rear engine grille and fender seams fill the visible deck without cluttering the silhouette.
-		detail("EngineGrille", Vector3.new(3.3, 0.1, 0.95), rubber, "body", CFrame.new(0, 0.91, 3.15))
-		for i = 1, 8 do
-			detail("EngineVent", Vector3.new(0.12, 0.08, 0.78), steel, "body", CFrame.new((i-4.5)*0.37, 1, 3.15))
-		end
-		for _, side in {-1, 1} do
-			detail("FenderSeam", Vector3.new(0.08, 0.04, 5.8), Color3.fromRGB(213, 87, 9), "body", CFrame.new(side*2.95, 1.06, 0.25))
-			for _, z in {-2.7, 2.8} do
-				detail("DeckFastener", Vector3.new(0.22, 0.12, 0.22), steel, "body", CFrame.new(side*2.7, 1.08, z), Enum.PartType.Ball)
-			end
-			detail("RearLamp", Vector3.new(0.6, 0.3, 0.12), Color3.fromRGB(224, 57, 27), "body", CFrame.new(side*2.35, 0.2, 3.94))
-			detail("TowMount", Vector3.new(0.45, 0.4, 0.25), steel, "body", front * CFrame.new(side*1.8, 0.3, 0.9))
-		end
-	end
-	if rattler then
-		RattlerVisual.buildTurret(self,detail,rounded,colors)
-	else
-		-- Short, wide molded-plastic turret; preserve the pivot and lower seating plane.
-		self.turret = rounded("Turret", Vector3.new(6.5, 2.25, 5), 0.85, orange, "turret", CFrame.new(0, 0.375, 0.25))
-		detail("TurretRing", Vector3.new(0.35, 4.1, 4.1), rubber, "turret", CFrame.new(0, -0.75, 0.25) * CFrame.Angles(0, 0, math.pi/2), Enum.PartType.Cylinder)
-		detail("HatchBase", Vector3.new(0.22, 2, 2), Color3.fromRGB(229, 145, 9), "turret", CFrame.new(0.2, 1.57, 0.6) * CFrame.Angles(0, 0, math.pi/2), Enum.PartType.Cylinder)
-		detail("CommanderHatch", Vector3.new(0.35, 1.7, 1.7), yellow, "turret", CFrame.new(0.2, 1.8, 0.6) * CFrame.Angles(0, 0, math.pi/2), Enum.PartType.Cylinder)
- end
+ local colors={body=primary,deck=secondary,trim=trim,steel=steel,dark=rubber}
+ if self.scorpionBenchmark then ScorpionVisual.build(self,detail,colors)
+ else ClassVisual.build(self,detail,rounded,colors) end
  if self.gatling then
-  RattlerVisual.build(self,detail,rounded,colors)
+  RattlerVisual.build(self,detail,{deck=Color3.fromRGB(91,102,117),steel=steel,dark=rubber})
  else
 		self.cannon = detail("Cannon", Vector3.new(6, BARREL_DIAMETER, BARREL_DIAMETER), steel, "barrel", CFrame.new(0, 0, -4) * CFrame.Angles(0, math.pi/2, 0), Enum.PartType.Cylinder)
-		detail("Mantlet", Vector3.new(1, 2.1, 2.1), yellow, "barrel", CFrame.new(0, 0, -2) * CFrame.Angles(0, math.pi/2, 0), Enum.PartType.Cylinder)
+		detail("Mantlet", Vector3.new(1, 2.1, 2.1), Color3.fromRGB(91,102,117), "barrel", CFrame.new(0, 0, -2) * CFrame.Angles(0, math.pi/2, 0), Enum.PartType.Cylinder)
 		detail("BarrelCollar", Vector3.new(0.75, 1.95, 1.95), steel, "barrel", CFrame.new(0, 0, -2.65) * CFrame.Angles(0, math.pi/2, 0), Enum.PartType.Cylinder)
 		for _, z in {-3.05, -6.85} do
 			detail("BarrelBand", Vector3.new(0.16, MUZZLE_DIAMETER, MUZZLE_DIAMETER), rubber, "barrel", CFrame.new(0, 0, z) * CFrame.Angles(0, math.pi/2, 0), Enum.PartType.Cylinder)
@@ -142,53 +119,40 @@ function Renderer.new(id, tankType, weaponId, inspection, components)
 		self.coughBore = part(self.model, "CoughBore", Vector3.new(0.03, 1.3, 1.3), rubber)
 		self.coughBore.Shape = Enum.PartType.Cylinder; self.coughBore.Transparency = 1
 	end
-	self.treads={}
-	if self.components.Mobility.Kind=="Wheeled" then
-		RattlerVisual.buildWheels(self,detail,colors)
-	else
-		self.left = part(self.model, "LeftTrack", Vector3.new(1.7, 2.4, 9), rubber)
-		self.right = part(self.model, "RightTrack", self.left.Size, rubber)
-		-- Hide the square track cores behind the rounded, circulating belt geometry.
-		self.left.Size = Vector3.new(1.7, 2.2, 6.6); self.right.Size = self.left.Size
-		for _, side in {-1, 1} do
-			for _, z in {-3.3, 3.3} do
-				detail("TrackEnd", Vector3.new(1.7, 2.4, 2.4), rubber, "base", CFrame.new(side*3.8, 1.4, z), Enum.PartType.Cylinder)
-			end
-			for i = 1, 4 do
-				local z = (i - 2.5)*2.08
-				detail("RoadWheel", Vector3.new(0.18, 1.85, 1.85), steel, "base", CFrame.new(side*4.68, 1.4, z), Enum.PartType.Cylinder)
-				detail("WheelHub", Vector3.new(0.22, 1.05, 1.05), rubber, "base", CFrame.new(side*4.72, 1.4, z), Enum.PartType.Cylinder)
-				detail("Axle", Vector3.new(0.25, 0.4, 0.4), steel, "base", CFrame.new(side*4.75, 1.4, z), Enum.PartType.Cylinder)
-			end
-			for i = 1, 6 do
-				detail("DeckRib", Vector3.new(1.3, 0.22, 0.4), yellow, "body", CFrame.new(side*3.6, 1.16, (i-3.5)*1.05))
-			end
-			detail("FrontLight", Vector3.new(1.3, 0.16, 0.4), yellow, "body", CFrame.new(side*3.5, 1.08, -3.1))
-			detail("CheekMount", Vector3.new(0.3, 1.2, 1.2), yellow, "turret", CFrame.new(side*3.17, -0.05, -1.25), Enum.PartType.Cylinder)
-			detail("CheekInset", Vector3.new(0.34, 0.9, 0.9), rubber, "turret", CFrame.new(side*3.3, -0.05, -1.25), Enum.PartType.Cylinder)
-			detail("CheekButton", Vector3.new(0.36, 0.48, 0.48), yellow, "turret", CFrame.new(side*3.35, -0.05, -1.25), Enum.PartType.Cylinder)
-			for i = 1, 3 do
-				detail("TurretStripe", Vector3.new(0.035, 0.65, 0.28), yellow, "turret", CFrame.new(side*3.265, 0.375, (i-2)*0.48+0.35) * CFrame.Angles(math.rad(-15), 0, 0))
-			end
-		end
-		self.treads = {}
-		for side = -1, 1, 2 do
-			for index = 1, 28 do
-				local p = part(self.model, "TrackShoe", Vector3.new(1.85, 0.18, 0.62), Color3.fromRGB(72, 82, 100))
-				table.insert(self.treads, { part = p, side = side, index = index })
-			end
-		end
-	end
-	-- Narrow staggered stripes over the turret armor echo the contrasting deck panels.
-	for _,side in {-1,1} do
-		local y=if rattler then 1.16 else 1.51
-		for index,role in ipairs({"secondary","trim"}) do
-			local p=detail("PaintStripe",Vector3.new(if index==1 then .31 else .09,.035,1.65),steel,
-				"turret",CFrame.new(side*(1.17+(index-1)*.23),y,-.35)*CFrame.Angles(0,math.rad(side*13),0))
-			p.Transparency=1
-			table.insert(self.paintParts,{part=p,role=role,factory=steel,overlay=true})
-		end
-	end
+ self.treads={}
+ if self.components.Mobility.Kind=="Wheeled" then
+  if self.scorpionBenchmark then ScorpionVisual.wheels(self,detail,colors)
+  else RattlerVisual.buildWheels(self,detail,colors) end
+ else
+  local m=self.mobility
+  local center=m.radius+.09
+  local diameter=m.radius*2
+  self.left=part(self.model,"LeftTrack",Vector3.new(m.width,diameter-.15,m.straight),rubber)
+  self.right=part(self.model,"RightTrack",self.left.Size,rubber)
+  for _,side in {-1,1} do
+   for _,z in {-m.straight/2,m.straight/2} do
+    detail("TrackEnd",Vector3.new(m.width,diameter-.10,diameter-.10),rubber,"base",CFrame.new(side*m.trackX,center,z),Enum.PartType.Cylinder)
+   end
+   for i=1,m.wheels do
+    local z=((i-1)/(m.wheels-1)-.5)*m.straight
+    local x=m.trackX+m.width/2
+    detail("RoadWheel",Vector3.new(.18,diameter*.78,diameter*.78),steel,"base",CFrame.new(side*x,center,z),Enum.PartType.Cylinder)
+    detail("WheelGreenHub",Vector3.new(.22,diameter*.56,diameter*.56),secondary,"base",CFrame.new(side*(x+.05),center,z),Enum.PartType.Cylinder)
+    detail("Axle",Vector3.new(.22,.41,.41),steel,"base",CFrame.new(side*(x+.09),center,z),Enum.PartType.Cylinder)
+   end
+   local spacing=(2*m.straight+2*math.pi*m.radius)/m.shoes
+   for index=1,m.shoes do
+    local p=part(self.model,"TrackShoe",Vector3.new(m.width+.10,.18,spacing*.88),Color3.fromRGB(72,82,100))
+    local pad
+    if self.scorpionBenchmark or self.progressionHull then
+     p.Color=Color3.fromRGB(47,51,59)
+     pad=part(self.model,"TrackShoeCleat",Vector3.new(m.width*.76,.035,spacing*.37),Color3.fromRGB(76,81,89))
+     pad.CastShadow=false
+    end
+    table.insert(self.treads,{part=p,pad=pad,side=side,index=index})
+   end
+  end
+ end
 	ScannerVisual.build(self,detail)
 	if not self.inspection then CombatVisual.attach(self) end
 	return self
@@ -203,7 +167,6 @@ function Renderer:setPaint(paint)
   local part=record.part
   local color=colors[record.role] or record.factory
   if self.death and self.death.colors[part] then self.death.colors[part]=color else part.Color=color end
-  if record.overlay then part.Transparency=if paint then 0 else 1 end
  end
 end
 function Renderer:fire(rock,windup)
@@ -215,6 +178,7 @@ end
 function Renderer:resetPose(state)
 	TankTrails.reset(self)
 	self.position = state.position; self.yaw = state.yaw
+ self.trackPhase=0; self.trackTurn=0
 	self.turretYaw, self.turretPitch = Simulation.turretAngles(state)
 	self.recoil = 0; self.shotAge = nil
 	self.terrainEffectAge=0; self.lastSurface=nil
@@ -241,11 +205,11 @@ function Renderer:update(state, dt)
 		if not current then return target end
 		return current + math.atan2(math.sin(target - current), math.cos(target - current)) * alpha
 	end
-	self.yaw = smoothAngle(self.yaw, state.yaw)
+	local previousYaw=self.yaw
+ self.yaw = smoothAngle(previousYaw, state.yaw)
 	local actualYaw,actualPitch = Simulation.turretAngles(state)
 	self.turretYaw = smoothAngle(self.turretYaw, actualYaw)
 	self.turretPitch = smoothAngle(self.turretPitch, actualPitch or 0)
-	self.phase += dt * math.abs(state.speed) * 0.7
 	self.recoil *= math.exp(-12 * dt)
 	if self.shotAge then self.shotAge += math.max(dt, 0) end
 	local swelling = BarrelAnimation.sample(self.shotAge,self.shotWindup,self.weapon.FireWindup)
@@ -277,8 +241,8 @@ function Renderer:update(state, dt)
 			self.trackRoll=(self.trackRoll or 0)+((state.groundRoll or 0)-(self.trackRoll or 0))*suspensionAlpha
 			tracks=base*CFrame.Angles(self.trackPitch,0,self.trackRoll)
 		end
-		self.left.CFrame = tracks * CFrame.new(-3.8, 1.4, 0)
-		self.right.CFrame = tracks * CFrame.new(3.8, 1.4, 0)
+		self.left.CFrame = tracks * CFrame.new(-self.mobility.trackX,self.mobility.radius+.09,0)
+		self.right.CFrame = tracks * CFrame.new(self.mobility.trackX,self.mobility.radius+.09,0)
 	end
 	local barrel = turret * CFrame.Angles(self.turretPitch, 0, 0) * CFrame.new(0, 0, self.recoil * 0.8)
  if self.weapon.Trajectory then
@@ -289,7 +253,7 @@ function Renderer:update(state, dt)
   local pivot,direction=Simulation.shotPose(pose)
   barrel=CFrame.lookAt(pivot,pivot+direction,turret.UpVector)*CFrame.new(0,0,self.recoil*0.8)
  end
-	self.muzzleFrame = barrel*CFrame.new(0,0,-7)
+	self.muzzleFrame = barrel*CFrame.new(0,0,-self.weapon.MuzzleOffset)
 	local spin=if self.gatling then RattlerVisual.spin(self,state,dt) else 0
 	local anchors = { body = body, base = tracks, turret = turret, barrel = barrel, rotor = barrel*CFrame.Angles(0,0,spin) }
 	if self.wheels then RattlerVisual.wheelFrames(self,state,dt,base,anchors) end
@@ -303,11 +267,15 @@ function Renderer:update(state, dt)
 		self.coughBore.Size = Vector3.new(0.035, mouth*0.72, mouth*0.72)
 		self.coughBore.CFrame = barrel * CFrame.new(0, 0, -7.12) * CFrame.Angles(0, math.pi/2, 0)
 	end
-	local radius, straight = 1.2, 6.6
+	local radius, straight = self.mobility.radius,self.mobility.straight
 	local arc = math.pi * radius
 	local perimeter = 2 * straight + 2 * arc
-	for _, tread in self.treads do
-		local t = ((tread.index-1)*perimeter/28 + self.phase*math.sign(state.speed)) % perimeter
+ if self.left then
+  self.trackPhase=((self.trackPhase or 0)-state.speed*dt)%perimeter
+  self.trackTurn=((self.trackTurn or 0)-(self.yaw-(previousYaw or self.yaw))*self.mobility.trackX)%perimeter
+ end
+ for _, tread in self.treads do
+		local t = ((tread.index-1)*perimeter/self.mobility.shoes + self.trackPhase+tread.side*self.trackTurn) % perimeter
 		local y, z, angle
 		if t < straight then
 			y, z, angle = radius, -straight/2+t, 0
@@ -320,7 +288,8 @@ function Renderer:update(state, dt)
 			local a = (t-2*straight-arc)/radius
 			y, z, angle = -radius*math.cos(a), -straight/2-radius*math.sin(a), math.pi+a
 		end
-		tread.part.CFrame = tracks * CFrame.new(tread.side*3.8, 1.4+y, z) * CFrame.Angles(angle, 0, 0)
+		tread.part.CFrame = tracks * CFrame.new(tread.side*self.mobility.trackX, self.mobility.radius+(if self.scorpionBenchmark or self.progressionHull then .115 else .09)+y, z) * CFrame.Angles(angle, 0, 0)
+  if tread.pad then tread.pad.CFrame=tread.part.CFrame*CFrame.new(0,.095,0) end
 	end
 	for _, p in self.model:GetChildren() do
 		if p:IsA("BasePart") or p:IsA("Part") then p.Transparency = if state.health <= 0 then 0.35 else 0 end
@@ -334,11 +303,8 @@ function Renderer:update(state, dt)
 		RattlerVisual.landing(state.position,part)
 	end
 	self.landingSerial=state.landingSerial or 0
-	if self.inspection then
-		for _, record in self.paintParts do if record.overlay then record.part.Transparency = 1 end end
-		return
-	end
-	DamageVisual.update(self,state,dt,part)
+	if self.inspection then return end
+	DamageVisual.update(self,state,dt,part,anchors)
 	CombatVisual.update(self,state,part,anchors,dt)
 	DamageVisual.poseMarks(self)
 	ScannerVisual.update(self,state,dt)

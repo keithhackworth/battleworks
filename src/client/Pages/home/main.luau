@@ -424,6 +424,7 @@ local function mount(context)
 	end
 	context.scope:add(scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize))
 	resize()
+	require(script.Parent.Parent.Parent.TankClassGallery).mount(context)
 end
 
 return { layout = "standard", mount = mount, unmount = function() end }

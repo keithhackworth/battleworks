@@ -59,7 +59,8 @@ local function rollHardware(tank,focus,previous)
    end
   end
  end
- return assert(Hardware.fromCategories({allocations=allocations,tuning={scanners=.5,weapon=.5}},Components.get(tank.state),"Bunny"))
+ local profile=Components.get(tank.state)
+ return assert(Hardware.fromCategories({allocations=allocations,tuning={scanners=.5,weapon=.5}},profile,profile.Computer.Tier))
 end
 function A.attach(tank,index,focus,previous)
  local entry=Programs[(index-1)%A.PersonalityCount+1]
@@ -70,7 +71,6 @@ function A.attach(tank,index,focus,previous)
  A.hardware(tank)
 end
 function A.hardware(tank)
- Components.withComputer(tank.state,"Bunny")
  tank.hardware=Hardware.copy(tank.spawnHardware);BW.applyHardware(tank)
 end
 function A.start(tank,now)

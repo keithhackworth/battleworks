@@ -67,7 +67,7 @@ function Controller.reject(tank,message,line)
 end
 function Controller.start(tank,source)
  tank.state.bwProgramSerial=(tank.state.bwProgramSerial or 0)+1
-	if tank.state.manualScannerActive then tank.sensorScanTimes=nil end -- hand off immediately to explicit BW
+ tank.manualSensors=nil -- cancel the pending manual acquisition at handoff
 	tank.state.manualScannerActive=false; tank.state.scanManual=nil; tank.state.scanVisual=nil; tank.state.scanBW=nil
 	tank.bwRunRequestId=tank.lastBWRequest or 0; tank.state.bwRunRequestId=tank.bwRunRequestId
 	tank.state.bwRequestId=tank.lastBWRequest or 0
@@ -97,19 +97,15 @@ function Controller.applyHardware(tank)
   tank.state[field]=if devices[name] then Hardware.effective(tank.hardware,name,profile) else 0
  end
  tank.state.weaponPerformance,tank.state.weaponWindupPerformance,tank.state.projectileSpeed=Hardware.weaponStats(tank.hardware,profile)
- tank.scannerPower=nil
- if tank.hardware.allocations then
-  for angle in profile.Sensors do
-   tank.scannerPower=Hardware.effective(tank.hardware,"sensor"..angle,profile)
-   break
-  end
- end
+
 end
 function Controller.configure(tank,configuration)
  if Controller.running(tank) then return false,"programRunning" end
  if type(configuration)=="table" and (configuration.allocations or configuration.tuning or tank.hardware and tank.hardware.allocations) then return false,"Use the Garage to configure this bus." end
  local valid,reason=Hardware.validate(configuration); if not valid then return false,reason end
- local installed=Hardware.default(configuration.tier,Components.get(tank.state))
+ local profile=Components.get(tank.state)
+ if profile.Chassis.HardwareTier and configuration.tier~=profile.Computer.Tier then return false,"incompatibleComputer" end
+ local installed=Hardware.default(configuration.tier,profile)
  local accepted={tier=configuration.tier,devices={}}
  for name,requested in configuration.devices do
   local device=installed.devices[name]
@@ -122,8 +118,10 @@ end
 function Controller.input(tank,dt)
 	if not Controller.running(tank) then return nil end
 	profileBegin("BattleWorks.BWRuntime")
-	local release=tank.bw.releaseSerial or 0
-	local command=tank.bw:step(tank.state,dt)
+ local invocation,state=tank.bw,tank.state
+ local release=invocation.releaseSerial or 0
+ local command=invocation:step(state,dt)
+ if tank.bw~=invocation or tank.state~=state then profileEnd();return nil end
 	if tank.bw.status~="running" then cleanup(tank)
 	elseif (tank.bw.releaseSerial or 0)~=release then
 		cleanup(tank) -- cancel abandoned preparation/held inputs on the skip tick

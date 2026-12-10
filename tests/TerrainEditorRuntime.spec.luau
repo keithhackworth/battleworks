@@ -3,7 +3,8 @@ do
  local view=controller.view
  local scale=view.tankScaleViewport
  local footprint=scale:FindFirstChild("Footprint")
- check(footprint.Size.X==10 and footprint.Size.Z==10,"corner tank model matches the vehicle solver footprint")
+ local chassis=require("VehicleComponents").get("Boomer").Chassis
+ check(footprint.Size.X==chassis.CollisionWidth and footprint.Size.Z==chassis.CollisionLength,"corner tank model matches the vehicle solver footprint")
  check(scale.CurrentCamera and scale.Parent:FindFirstChild("Label").Text=="Tank Scale","corner tank has its own camera and label")
  local function tankPixelsPerStud(distance)
   controller.distance=distance

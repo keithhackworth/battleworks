@@ -155,8 +155,8 @@ local function mount(context)
  picker=ColorPicker.new(paintCard,drawer,connect,function(role,value) fields[role].Text=value;paintPreview() end,158)
  local workbench
  local busMaximums=BusLimits.maximums(arena and arena.selection.rules)
- local function busDevices()
-  local devices=Allocation.categoryDevices(busDraft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+ local function busDevices(config)
+  local devices=Allocation.editorDevices(busDraft,config,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
   for id,maximum in if lobbyEnded then {} else busMaximums do
    if devices[id] then devices[id].maximum=maximum end
   end
@@ -165,9 +165,9 @@ local function mount(context)
  local function updateBus()
   local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
   if not config then return end
-  local devices=busDevices()
+  local devices=busDevices(config)
   if not next(profile.Sensors) then devices.scanners=nil end
-  workbench:update(devices,1,config,profile,false)
+  workbench:update(devices,if config.wiring then Hardware.Tiers[config.tier].threads else 1,config,profile,config.wiring==true)
  end
  local function busEdited()
   busChanged=true;validation=nil;validationSerial+=1
@@ -182,11 +182,24 @@ local function mount(context)
   scroll=drawer,
   active=function() return live and section=="Bus" and tank~=nil and not busy and not confirmation end,
   allocate=function(id,amount)
-   local devices=busDevices()
+   local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
+   local devices=busDevices(config)
    local requested=if amount==devices[id].maximum then amount else math.floor(amount*10+.5)/10
    Allocation.adjust(devices,id,requested)
-   for device,state in devices do busDraft.allocations[device]=state.allocation end
+   if config.wiring then busDraft.wiring=Hardware.captureWiring(devices)
+   else for device,state in devices do busDraft.allocations[device]=state.allocation end end
    busEdited()
+  end,
+  assign=function(id,bus)
+   local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
+   local devices=busDevices(config)
+   if not Allocation.assign(devices,id,bus,profile.Computer.threads) then
+    feedback.Text="The destination bus has insufficient capacity."
+    return false
+   end
+   busDraft.wiring=Hardware.captureWiring(devices)
+   busEdited()
+   return true
   end,
   tune=function(id,value) busDraft.tuning[id]=math.floor(value*100+.5)/100;busEdited() end,
  })
@@ -252,6 +265,20 @@ local function mount(context)
   if slot then desired[slot]=instance end
   local indexed={}
   for _,item in tank.inventory or {} do indexed[item.id]=item end
+  if slot=="Chassis" and instance then
+   local item=indexed[instance]
+   local entry=item and Catalog[item.catalogId]
+   local tier=entry and entry.Properties.HardwareTier
+   local current=indexed[desired.Computer]
+   if tier and (not current or current.catalogId~="computer."..tier) then
+    for _,cpu in tank.inventory or {} do
+     if cpu.catalogId=="computer."..tier and not cpu.reserved and (not cpu.assigned or cpu.assigned.id==selectedId) then
+      desired.Computer=cpu.id
+      break
+     end
+    end
+   end
+  end
   local ok,assembly,vehicle=pcall(Assembly.resolve,tank.model,desired,indexed)
   if ok then return desired,assembly,vehicle end
  end
@@ -279,7 +306,19 @@ local function mount(context)
   equipmentDraft=desired
   if item and item.assigned and item.assigned.id~=selectedId then transferDraft[instance]=item.assigned.id end
   configChanged=true
+  if busDraft.wiring and profile.Computer.threads~=vehicle.Computer.threads then
+   local old=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
+   if old then
+    local legacy={devices=old.devices}
+    local defaults=Hardware.categoryDraft(legacy)
+    busDraft.allocations=defaults.allocations
+   end
+   busDraft.wiring=nil
+  end
   profile=vehicle
+  if busDraft.wiring then
+   for id in busDraft.wiring do if not desired[id] and (id=="retaliatorMesh" or id:match("^sensor%d+$")) then busDraft.wiring[id]=nil end end
+  end
   if desired.retaliatorMesh then busDraft.allocations.retaliatorMesh=busDraft.allocations.retaliatorMesh or 0
   else busDraft.allocations.retaliatorMesh=nil end
   if not next(vehicle.Sensors) then busDraft.allocations.scanners=0 end
@@ -309,7 +348,7 @@ local function mount(context)
    task.defer(function() if live then checkDraft();showSection("Bunny Code") end end)
    return true
   end)
-  editor:openLibrary(info.source,info.name)
+  editor:openLibrary(info.source,info.name,profile.Computer.threads)
  end
  showSection=function(nextSection, slot)
   if busy or not tank or confirmation then return end
@@ -339,7 +378,8 @@ local function mount(context)
     if not entry or entry.Type~=Assembly.slotType(selected) then continue end
     local assigned=item.assigned
     local foreign=assigned and assigned.id~=selectedId
-    local compatible=trial(selected,item.id)~=nil
+    local planned=trial(selected,item.id)
+    local compatible=planned~=nil
     local rule=arena and not lobbyEnded and arena.selection.rules.equipment
     local prohibited=selected=="Weapon" and ((rule=="CannonOnly" and item.catalogId~="weapon.cannon")
      or (rule=="GatlingOnly" and item.catalogId~="weapon.gatling"))
@@ -347,6 +387,9 @@ local function mount(context)
     local state=if item.reserved then "Reserved by match" elseif installed then "Installed in draft"
      elseif foreign then "Installed on "..assigned.name elseif assigned then "Saved on this tank · "..assigned.slot else "Available"
     if not compatible then state..=" · Incompatible with tank" end
+    if planned and selected=="Chassis" and planned.Computer~=equipmentDraft.Computer then
+     state..=" · Stages matching "..entry.Properties.HardwareTier.." computer"
+    end
     if prohibited then state..=" · Prohibited by Arena rules" end
     if confirmTransfer==item.id then
      state=if table.find(Assembly.required,selected) then "Confirm swap with "..assigned.name else "Confirm transfer from "..assigned.name
@@ -389,6 +432,12 @@ local function mount(context)
     contents.Text..="\nArena maximums · "..table.concat(caps," · ")
     choice("FitArenaBus","Fit allocations to Arena limits",function()
      if lobbyEnded then return end
+     local config=Hardware.fromCategories(busDraft,profile,profile.Computer.Tier)
+     if config and config.wiring then
+      busDraft=Hardware.categoryDraft(BusLimits.fitStock(config,arena.selection.rules))
+      busEdited()
+      return
+     end
      for id,maximum in busMaximums do
       local current=busDraft.allocations[id]
       if current and current>maximum then busDraft.allocations[id]=maximum end

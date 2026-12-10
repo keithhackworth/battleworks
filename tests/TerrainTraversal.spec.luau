@@ -2,6 +2,7 @@ local Traverse=require(Shared.TerrainTraversal)
 local Drive=require(Shared.RattlerDrive)
 local Motion=require(Shared.VehicleMotion)
 local Sim=require(Shared.TankSimulation)
+local Components=require(Shared.VehicleComponents)
 local Input=require(Shared.InputCommand)
 local Materials=require(Shared.TerrainMaterials)
 local Environment=require(Shared.Environment)
@@ -128,14 +129,15 @@ do
  assert(resized.traction.Ice==8,"map resize preserves material traction")
  local crossing=Input.neutral();crossing.throttle=1
  for _,kind in {"Boomer","Rattler"} do
-  for _,depth in {20,21} do
+  local shallow=math.floor(Components.get(kind).Chassis.Hitbox.Y/2*Heightfield.Unit)
+  for _,depth in {shallow,shallow+1} do
    pond.water[index]=Heightfield.WaterOffset+depth
    local tank=Sim.new(Vector3.new(-.1,0,0),kind);tank.yaw=-math.pi/2
    Motion.setVelocity(tank,Vector3.new(12,0,0))
    Sim.step(tank,crossing,1/60,Vector2.new(96,96),env)
    assert(tank.position.X>=0 and tank.speed>0,"both drivetrains can move into deep water")
    assert(not Sim.stepDeepWater(tank,settings,1/60),"entry does not destroy the tank")
-   if depth==20 then
+   if depth==shallow then
     assert(tank.deepWaterRemaining==nil,"half-hull depth still counts as shallow")
    else
     assert(tank.deepWaterRemaining==3,"deep water starts a full three-second countdown")
@@ -188,4 +190,19 @@ do
  assert(Heightfield.sample(high,96,96,0,0)==500,"raising terrain clamps at 500 studs")
  high.heights[1]=-769
  assert(not pcall(Heightfield.validate,high,96,96),"the existing lower height limit is preserved")
+end
+
+do
+ local Settings=require(Shared.WorldSettings)
+ local world={width=96,depth=96,spawns={{slot=1,position={0,0,0},heading=0}},zones={}}
+ world.terrain=Heightfield.new(world.width,world.depth)
+ local terrain=world.terrain
+ terrain.water=table.create(terrain.columns*terrain.rows,0)
+ local x,z=Heightfield.cell(terrain,world.width,world.depth,0,0)
+ terrain.water[z*terrain.columns+x+1]=Heightfield.WaterOffset+2*Heightfield.Unit
+ local compact=Components.resolve(Components.classAssembly("Bunny","mobility.wheels","weapon.cannon")).Chassis
+ local larger=Components.resolve(Components.classAssembly("Scorpion","mobility.wheels","weapon.cannon")).Chassis
+ assert((Settings.spawn(world,"Rattler",1,{},larger)).Magnitude==0,"the larger hull may use the shallow authored start")
+ local safe=Settings.spawn(world,"Rattler",1,{},compact)
+ assert(safe.Magnitude>0 and not Settings.deepWater(world,safe,compact),"the same model with a compact hull skips its deep-water spawn")
 end

@@ -31,7 +31,10 @@ function Battle.resetTank(tank,size,index,reason,spawnPosition,spawnYaw)
  tank.bw=nil -- discard previous lifecycle command history and observation snapshots
 	local generation=(tank.state and tank.state.generation or -1)+1
 	local position,yaw=Battle.pose(size,index,tank.kind)
- if tank.worldSettings and not spawnPosition then position,yaw=WorldSettings.spawn(tank.worldSettings,tank.kind,index,if tank.worldObjects then tank.worldObjects:obstacles() else {}) end
+ if tank.worldSettings and not spawnPosition then
+  local profile=if tank.assembly then Components.resolve(tank.assembly) else Components.get(tank.kind)
+  position,yaw=WorldSettings.spawn(tank.worldSettings,tank.kind,index,if tank.worldObjects then tank.worldObjects:obstacles() else {},profile.Chassis)
+ end
 	if spawnPosition then position,yaw=spawnPosition,spawnYaw end
  tank.respawnAt=nil
  tank.spawn=position; tank.spawnYaw=yaw

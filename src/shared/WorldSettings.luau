@@ -89,7 +89,7 @@ function Settings.checkSpawns(v,bodies)
   for _,body in bodies do assert(not Settings.blocked(p,body,if Settings.numbered(v) then 20 else 6),"Starting position "..tostring(spawn.slot or spawn.tank).." intersects solid "..tostring(body.id)) end
  end
 end
-function Settings.spawn(v,kind,index,bodies)
+function Settings.spawn(v,kind,index,bodies,chassis)
  local anchor
  local numbered=Settings.numbered(v)
  for _,p in v.spawns do if (numbered and p.slot==(index-1)%5+1) or (not numbered and p.tank==kind) then anchor=p end end
@@ -105,7 +105,7 @@ function Settings.spawn(v,kind,index,bodies)
   end
   if z< -v.depth/2+7 then z=anchor.position[3]; x+=offset end
   local p=Vector3.new(x,anchor.elevation or Heightfield.sample(v.terrain,v.width,v.depth,x,z),z)
-  local clear=math.abs(x)<=v.width/2-7 and math.abs(z)<=v.depth/2-7 and not Settings.deepWater(v,p)
+  local clear=math.abs(x)<=v.width/2-7 and math.abs(z)<=v.depth/2-7 and not Settings.deepWater(v,p,chassis)
    and (not anchor.elevation or Settings.elevatedSupport(bodies,x,anchor.elevation,z))
   if clear then for _,body in bodies do if Settings.blocked(p,body) then clear=false; break end end end
   if clear then return p,-math.rad(anchor.heading) end
@@ -163,7 +163,7 @@ end
 
 -- Tank-only test anchors. Never add them to saved settings or the published
 -- marker list. Use actual collider bodies so high bridge decks stay passable.
-function Settings.sandboxSpawn(v,kind,index,bodies,anchor)
+function Settings.sandboxSpawn(v,kind,index,bodies,anchor,chassis)
  local radius=7
  local function candidate(x,z,elevation,heading)
   if math.abs(x)>v.width/2-radius or math.abs(z)>v.depth/2-radius then return end
@@ -183,7 +183,7 @@ function Settings.sandboxSpawn(v,kind,index,bodies,anchor)
    local ground,dx,dz=Heightfield.sample(v.terrain,v.width,v.depth,px,pz,true)
    local foot=Vector3.new(px,y,pz)
    if ground>y+2 or (not elevation and (math.abs(ground-y)>2 or ((dx or 0)^2+(dz or 0)^2)>.49))
-    or Settings.deepWater(v,foot) then return end
+    or Settings.deepWater(v,foot,chassis) then return end
    if not elevation then
     for _,zone in v.zones do
      if zone.kind=="Water" and ((px-zone.x)/zone.rx)^2+((pz-zone.z)/zone.rz)^2<=1 then return end

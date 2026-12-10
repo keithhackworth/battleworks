@@ -7,6 +7,7 @@ local Adapter=require(script.Parent.BWTankAdapter)
 local Simulation=require(script.Parent.TankSimulation)
 local Aim=require(script.Parent.TurretAim)
 local Timing=require(script.Parent.WeaponTiming)
+local ScannerTiming=require(script.Parent.ScannerTiming)
 local Read={Names={get_race_state=true,get_weapon_speed=true,get_current_coordinates=true,get_weapon_type=true,is_weapon_ready=true,get_turret_direction=true,get_tank_direction=true,get_drivetrain_type=true,get_bus_configuration=true,get_tank_state=true}}
 -- Static value shapes for the existing const/alias analyzer. `true` means a
 -- scalar (including null), `*` describes collection entries. Never live state.
@@ -92,7 +93,9 @@ local function buses(ctx)
   sums[d.bus]=(sums[d.bus]or 0)+d.allocation
  end
  local buses={}
- local count=if hardware.allocations then 1 else Hardware.Tiers[hardware.tier].threads
+ local class=ctx.components.Chassis.VisualClass
+ local shared=hardware.allocations and not hardware.wiring and (not class or class=="Bunny")
+ local count=if shared then 1 else Hardware.Tiers[hardware.tier].threads
  for i=1,count do table.insert(buses,dict({index=i,allocated=sums[i]or 0,available=100-(sums[i]or 0)}))end
  return {tier=hardware.tier,bus_count=#buses,buses=Value.array(buses),devices=dict(devices),
   allocations=if hardware.allocations then dict(table.clone(hardware.allocations)) else Value.Null,
@@ -109,8 +112,8 @@ local function scanners(ctx)
     cone_degrees=d.coneWidth or sensor.ConeWidth,catalog_range=sensor.Range,max_range=range,distance_percent=percent,
     effective_cone_degrees=if p>0 then d.coneWidth or sensor.ConeWidth else 0,
     configured_range=range*percent/100,effective_range=if p>0 then range*percent/100 else 0,performance=p,enabled=p>0,
-    acquisition_seconds=if p>0 then (d.acquisition or sensor.Acquisition)/p else Value.Null,
-    cooldown_seconds=d.cooldown or sensor.Cooldown,origin_height=d.originHeight or sensor.OriginHeight}))
+    acquisition_seconds=ScannerTiming.acquisition(sensor,p) or Value.Null,
+    cooldown_seconds=sensor.Cooldown,origin_height=d.originHeight or sensor.OriginHeight}))
   end
  end
  return Value.array(result)

@@ -158,13 +158,34 @@ for _=1,Config.ServerBurst do
  check(service:execute(independent,0,1)~=nil,"initial global scanner token")
 end
 local exhausted,reason=service:execute({state=Sim.new(Vector3.zero),hitbox=source.hitbox},0,1)
-check(not exhausted and reason=="scannerBusy","server-wide scanner throughput bounded across independent tanks")
+check(not exhausted and reason=="scannerBudgetExceeded","server-wide scanner throughput bounded across independent tanks")
+check(service:execute(source,0,2)~=nil,"a real server budget exhaustion recovers as tokens refill")
 service,source,add,world,parts,records=setup()
 for i=1,Config.MaxSpatialParts do add("crowded"..i,Vector3.new(0,2.5,-30),Vector3.new(1,1,1)) end
 -- Include one extra object beyond the spatial cap (own body is excluded).
 add("overflow",Vector3.new(0,2.5,-31),Vector3.new(1,1,1))
 local overflow,why=service:execute(source,0,1)
-check(not overflow and why=="scannerBusy","crowded scenes fail explicitly rather than leaking a false visibility claim")
+check(not overflow and why=="scannerBudgetExceeded","crowded scenes fail explicitly rather than leaking a false visibility claim")
+-- A tiled ground scene used to exhaust MaxSpatialParts on every scan.
+-- Keep those parts in the occlusion filter while excluding them from the overlap.
+do
+ local _,source,add,world,parts,records=setup()
+ local ground={}
+ for i=1,Config.MaxSpatialParts+2 do
+  ground[i]=part("TerrainTile"..i,Vector3.new(i%16,0,math.floor(i/16)),Vector3.new(1,1,1))
+ end
+ local target=add("behindTerrain",Vector3.new(0,2.5,-25))
+ local cover=part("TerrainRidge",Vector3.new(0,2.5,-10),Vector3.new(8,8,1))
+ table.insert(ground,cover)
+ local scanner=Scanner.new(world,function() return parts,records,ground end)
+ for time=1,55 do
+  local observation=assert(scanner:execute(source,0,time))
+  check(observation.value.count==0,"dense terrain stays opaque without exhausting detection candidates")
+ end
+ cover.CanQuery=false
+ check(assert(scanner:execute(source,0,56)).value.type=="wall","removing the ridge reveals the real detector target")
+ check(target.CanQuery,"the target was never removed from the scene")
+end
 -- Human-readable identifiers remain unique with multiple same-type tanks.
 do
  local first={playerName="pilot",state=Sim.new(Vector3.zero,"Rattler"),id="tank-17"}
@@ -190,10 +211,10 @@ do
  end
  Manual.step(source,false,time,1/60,scan,publish)
  check(world.overlaps==0 and not source.state.manualScannerActive,"unselected/BW-controlled tank never auto-scans")
- for i=0,2 do
-  time=i*Config.ManualSensorInterval
-  Manual.step(source,true,time,if i==0 then 0 else Config.ManualSensorInterval-0.01,scan,publish)
-  Manual.step(source,true,time+0.01,0.01,scan,publish)
+ for tick=0,54 do
+  time=tick/60
+  Manual.step(source,true,time,1/60,scan,publish)
+  if tick<3 then check(world.overlaps==0,"manual scan waits for its full installed acquisition") end
  end
  local directions={}; for _,angle in angles do directions[angle]=true end
  check(#angles==24 and source.manualSensors[1].phase==0,"each sensor scans all three local sub-cones independently")
@@ -207,9 +228,12 @@ do
  Manual.record(source,0,{angle=0,kind="none",proximity=0,remaining=3,serial=102})
  check(source.state.scanManual["1"].kind=="none","rescan of original cone clears an enemy that is no longer visible")
  local before=#angles
- source.manualSensors[1].nextTime=time+Config.ManualSensorInterval*3
- time+=Config.ManualSensorInterval
- Manual.step(source,true,time,Config.ManualSensorInterval,scan,publish)
+ source.manualSensors[1].nextStart=time+Config.ManualSensorInterval*3
+ local base=time
+ for tick=1,24 do
+  time=base+tick/60
+  Manual.step(source,true,time,1/60,scan,publish)
+ end
  check(#angles==before+7,"one sensor cooling down never blocks the other seven")
  Manual.step(source,false,time+0.02,1/60,scan,publish)
  check(source.state.scanManual==nil and not source.state.manualScannerActive and world.overlaps==31,"switching to BW/unselecting clears manual reactions without any free query")
@@ -218,7 +242,9 @@ do
  check(world.overlaps==31 and not source.state.manualScannerActive,"destroyed tank cannot run automatic scans")
  source.state.health=100; source.manualSensors=nil
  local before=#angles
- Manual.step(source,true,time+2,1/60,function() return nil,"busy" end,publish)
+ local function budgetFailure() return nil,"scannerBudgetExceeded" end
+ Manual.step(source,true,time+2,1/60,budgetFailure,publish)
+ Manual.step(source,true,time+2+Config.SensorCooldown,1/60,budgetFailure,publish)
  check(#angles==before and source.manualSensors[1].phase==1,"busy sensor does not fabricate readings or freeze neighboring channels")
 end
 -- All eight channels can be invoked at the same timestamp; wraparound cannot
@@ -428,5 +454,188 @@ do
  Manual.record(source,0,{serial=1,angle=0,kind="object",proximity=.5,remaining=2})
  Manual.record(source,15,{serial=2,angle=15,kind="none",proximity=0,remaining=2})
  check(source.state.scanManual["1"].kind=="object","manual object warning survives neighboring empty cone")
+end
+-- Drive the actual controller, scheduler, device queues, and scanner service
+-- on a Scorpion assembly. No reset of scene budgets or cooldowns between runs.
+do
+ local Components=require("VehicleComponents")
+ local Controller=require("BWController")
+ local Battle=require("LocalBattle")
+ local scanner,tank=setup()
+ tank.kind="Rattler"
+ tank.seed=1
+ tank.assembly=Components.classAssembly("Scorpion","mobility.wheels","weapon.gatling")
+ tank.state=Sim.new(Vector3.zero,tank.kind,tank.seed,tank.assembly)
+ local now,queries,published=1,0,0
+ local intercept
+ tank.bwServices={
+  getClock=function()return now end,
+  scanReadyIn=function(angle,sensor)
+   return require("ScannerTiming").cooldownRemaining(sensor,tank.sensorScanTimes and tank.sensorScanTimes[G.sensorIndex(angle)],now)
+  end,
+  scan=function(angle,_,_,hardware)
+   queries+=1
+   if intercept then return intercept(angle) end
+   return scanner:execute(tank,angle,now,hardware)
+  end,
+  onScanComplete=function(devices,state)
+   check(devices==tank.bw.devices and state==tank.state,"only the current acquisition publishes")
+   published+=1
+  end,
+ }
+ local function run(seconds)
+  for _=1,math.floor(seconds*60) do now+=1/60;Controller.input(tank,1/60) end
+ end
+ local function start(source)
+  assert(Controller.start(tank,source),tank.state.bwMessage)
+  return tank.bw
+ end
+ local function pending()
+  local previous=start("scan = Scanner(0)")
+  run(1/60)
+  local active=previous.devices.devices.sensor0.active
+  check(active and active.acquireAt>now,"scanner is actively awaiting acquisition")
+  return previous
+ end
+
+ local previous=pending()
+ Controller.stop(tank)
+ check(not previous.devices:busy() and queries==0,"stopping cancels the suspended operation before any physical query")
+ local current=start("scan = Scanner(0)")
+ run(.25)
+ check(current.variables.scan.status=="success","fresh invocation acquires immediately after cancellation")
+
+ previous=pending()
+ current=start("scan = Scanner(0)")
+ run(.3)
+ check(not previous.devices:busy() and current.variables.scan.status=="success","replacement releases the previous scanner and runs the new one")
+
+ local before=published
+ intercept=function(angle)
+  intercept=nil
+  current=start("scan = Scanner(0)")
+  return Values.observation(Values.result(nil,{sensor=angle,count=99}),now,Vector3.zero,0)
+ end
+ previous=start("stale = Scanner(0)")
+ run(.3)
+ check(not previous.devices:busy() and published==before+1 and current.variables.scan.count==0,
+  "a result returned after replacement cannot publish into the new run")
+
+ previous=pending()
+ tank.state.health=0
+ run(1/60)
+ check(not previous.devices:busy(),"destruction cancels active scanner work")
+ local savedNew,savedAngles=CFrame.new,CFrame.Angles
+ local poseMeta={__mul=function(left) return left end}
+ CFrame.new=function(position) return setmetatable({Position=position},poseMeta) end
+ CFrame.Angles=function()return {}end
+ assert(Battle.resetTank(tank,Vector2.new(160,120),1,"Respawn"))
+ CFrame.new,CFrame.Angles=savedNew,savedAngles
+ check(tank.sensorScanTimes==nil and tank.state.generation>previous.generation,"real respawn replaces the generation and sensor timestamps")
+
+ local blocks={}
+ for i=1,8 do
+  blocks[i]=string.format("with thread(%d):\n    index%d = 0\n    while index%d < 120:\n        result%d = Scanner(%d)\n        index%d = index%d + 1\n        wait_for_clock(get_clock().time + 0.25)",i,i,i,i,(i-1)*45,i,i)
+ end
+ current=start(table.concat(blocks,"\n"))
+ run(55)
+ check(current.status=="completed","eight threads finish sustained independent scanning")
+ for _,d in current.devices.devices do
+  if not d.name:match("^sensor") then continue end
+  check(d.scanSuccesses==120 and (d.scanFailures or 0)==0,"each of eight physical lenses repeatedly acquires without starvation")
+ end
+ -- Two threads share one lens and must queue, not report scene saturation.
+ current=start("with thread(1):\n    first = Scanner(0)\nwith thread(8):\n    second = Scanner(0)")
+ run(1/60)
+ check(#current.devices.devices.sensor0.queue==1,"same-lens contention queues behind the active acquisition")
+ run(.5)
+ check(current.variables.first.status=="success" and current.variables.second.status=="success"
+  and current.variables.second.timestamp-current.variables.first.timestamp>=Config.SensorCooldown-1e-8,
+  "same-lens contenders serialize at the physical cooldown")
+ local first,second=current.devices.commands[1],current.devices.commands[2]
+ local installed=require("VehicleComponents").get(tank.state).Sensors[0]
+ check(second.started-first.completed>=installed.Cooldown-1e-8 and
+  second.completed-second.started>=installed.Acquisition-1e-8,"queued work gets the entire acquisition interval after cooldown")
+ current=start("scan = Scanner(0)")
+ before=published
+ for _=1,60 do
+  run(1/60)
+  if published>before then break end
+ end
+ check(published==before+1,"first invocation completed a physical acquisition before replacement")
+ local completedAt=now
+ current=start("scan = Scanner(0)")
+ run(1/60)
+ local pendingScan=current.devices.devices.sensor0.active
+ check(pendingScan and not pendingScan.started,"new invocation waits for the previous invocation's physical cooldown")
+ run(.3)
+ check(current.variables.scan.status=="success" and pendingScan.started>=completedAt+installed.Cooldown-1e-8
+  and pendingScan.completed-pendingScan.started>=installed.Acquisition-1e-8,
+  "restart preserves the cooldown and the full next acquisition interval")
+end
+-- Compare the actual physical start and finish separately from CPU delivery.
+-- Alternate ratings are fixture equipment, not new catalog products.
+do
+ local Components=require("VehicleComponents")
+ local Controller=require("BWController")
+ local Hardware=require("BWChassis")
+ local Catalog=Components.copy(require("ComponentCatalog"))
+ for id,interval in {["sensor.fixture_fast"]=.05,["sensor.fixture_slow"]=.20} do
+  local sensor=Components.copy(Catalog["sensor.standard"])
+  sensor.Id=id;sensor.Properties.Acquisition=interval
+  Catalog[id]=sensor
+ end
+ local function timing(class,scene,overflow,alteredGeometry)
+  local scanner,tank,add,world=setup()
+  if overflow then world.GetPartBoundsInRadius=function() return table.create(Config.MaxSpatialParts+1,false) end end
+  for i=1,scene do
+   add("target"..i,Vector3.new(if i<=5 then (i%5-2)*2 else 35+i,2.5,-25-i),Vector3.new(1,2,1),i%2==0)
+  end
+  local assembly=Components.classAssembly(class,"mobility.wheels","weapon.cannon")
+  assembly.Sensors={[0]="sensor.fixture_fast",[90]="sensor.fixture_slow"}
+  local profile=Components.resolve(assembly,Catalog)
+  tank.state=Sim.new(Vector3.zero,assembly.Id,nil,profile)
+  tank.hardware=Hardware.default(profile.Computer.Tier,profile)
+  for name,device in tank.hardware.devices do
+   device.allocation=if name:match("^sensor") then 50 else 0
+   if name:match("^sensor") then
+    device.acquisition=0 -- obsolete metadata cannot shorten installed timing
+    if alteredGeometry then device.range=75;device.coneWidth=180 end
+   end
+  end
+  local time=1
+  tank.bwServices={
+   getClock=function()return time end,
+   scan=function(angle,_,_,spec) return scanner:execute(tank,angle,time,spec) end,
+  }
+  local source=if class=="Bunny" then "short = Scanner(0)"
+   else "with thread(1):\n    short = Scanner(0)\nwith thread(2):\n    long = Scanner(90)"
+  assert(Controller.start(tank,source))
+  for _=1,60 do time+=1/60;Controller.input(tank,1/60) end
+  local fast=tank.bw.devices.commands[1]
+  local slow=tank.bw.devices.commands[2]
+  local reading=tank.bw.variables.short
+  if overflow then
+   check(reading.reason=="scannerBudgetExceeded","query-budget refusal is distinct from hardware cooldown and queueing")
+  else
+   check(reading.status=="success","detector fixture returned "..tostring(reading.reason).." at density "..scene)
+  end
+  check(near(fast.completed-fast.started,4/60),"the fast lens uses its installed interval divided by bus performance")
+  if slow then
+   check(near(slow.started,fast.started) and near(slow.completed-slow.started,16/60),
+    "mixed lenses begin concurrently and complete on their own hardware deadlines")
+  end
+  return fast.completed-fast.started,tank.bw.variables.short.count
+ end
+ local empty,count=timing("Scorpion",0)
+ check(count==0,"empty fixture is a successful empty observation")
+ local sparse,sparseCount=timing("Scorpion",1)
+ local dense,denseCount=timing("Scorpion",30)
+ check(sparseCount>0 and denseCount>0 and near(empty,sparse) and near(sparse,dense),
+  "empty, sparse and dense detections do not change physical acquisition time")
+ local single=timing("Bunny",0)
+ check(near(single,empty),"a one-thread computer cannot slow the same powered scanner")
+ check(near(timing("Bunny",0,true),empty),"internal work limit also reports at the physical acquisition deadline")
+ check(near(timing("Scorpion",0,false,true),empty),"configured cone and range do not change acquisition deadlines")
 end
 print(string.format("Directional scanner/value/runtime suite passed: %d assertions",count))

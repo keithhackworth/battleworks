@@ -178,7 +178,7 @@ check(not garage.OnServerInvoke(first,"Read").ok,"Garage cannot change equipment
 local loadout=snapshots[b].tankType.."/"..snapshots[b].weaponId
 wall+=1;remote.OnServerEvent:Fire(first,"Menu",7);advance(4)
 local choices=garage.OnServerInvoke(first,"Read")
-check(choices.ok and #choices.choices==4,"Playground Garage lists registered chassis and weapon combinations")
+check(choices.ok and #choices.choices==20,"Playground Garage lists registered chassis and weapon combinations")
 local setup={allocations={drivetrain=5,turret=15,weapon=50,scanners=30},tuning={weapon=1,scanners=0}}
 check(garage.OnServerInvoke(first,"Save",loadout,setup).ok,"public tank preference is saved in the server session")
 wall+=1;remote.OnServerEvent:Fire(first,"Join",8);advance(4);enter(first,b,9)
@@ -220,7 +220,7 @@ check(manual.state.weaponShotSerial==serial and manual.pendingShot==nil and not 
 wall+=1;remote.OnServerEvent:Fire(first,"Exit",13,b,zoneEpoch);advance(4)
 check(snapshots[b].controlMode=="Parked" and not snapshots[b].bwRunning and not snapshots[b].paint,"vacating inside parks the tank and retains factory paint")
 wall+=1;enter(first,b,14)
-check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99 and not snapshots[b].paint,"a new manual lease restores the bus without changing factory paint")
+check(snapshots[b].controlMode=="Manual" and snapshots[b].weaponPerformance==.99 and snapshots[b].paint.trim=="FFBD59","a new manual lease restores the operator’s bus and paint")
 manual.state.position=Vector3.new(westZone.x+westZone.halfX+12,westZone.y,westZone.z);require("VehicleMotion").setVelocity(manual.state,Vector3.zero);advance(4)
 check(not snapshots[b].configurationZone and not garage.OnServerInvoke(first,"SaveZone",b,updated,controls[101].epoch).ok,"leaving the zone revokes the live settings permission")
 check(require("LocalBattle").damage({multiplayer=true},manual,auto,25,"Cannon",manual.state.position),"the same damage path resumes once the tank exits")
@@ -247,8 +247,8 @@ local rounds={}
 for _,part in created do
  if part.Parent and part.Parent.Name=="Shell_"..b and part.Color then rounds[part.Name]=part.Color end
 end
-check(rounds.Body and rounds.Body[1]==77 and rounds.Nose and rounds.Nose[2]==158 and rounds.Band and rounds.Band[3]==64,
- "unassigned tank projectiles retain factory colors")
+check(rounds.Body and rounds.Body[1]==52 and rounds.Nose and rounds.Nose[2]==150 and rounds.Band and rounds.Band[3]==89,
+ "public tank projectiles use the returning operator’s paint")
 check(impacted and targetHealth>0 and auto.state.health==targetHealth,"an actual in-flight shell hits and is consumed without harming the protected tank")
 check(snapshots[b].weaponPerformance==.99,"new bus tuning remains active in combat")
 players.PlayerRemoving:Fire(first);advance(4)
@@ -270,6 +270,18 @@ swap.kind=if manual.kind=="Boomer" then "Rattler" else "Boomer"
 swap.weapon=if manual.state.weaponId=="weapon.cannon" then "weapon.gatling" else "weapon.cannon"
 check(garage.OnServerInvoke(first,"SaveZone",b,swap,assignmentEpoch).ok and manual.kind==swap.kind,
  "training fixture changes the public tank's equipment before assignment")
+local appliedLoadout=Hardware.categoryDraft(manual.hardware)
+check(royale:release(royale.members[101],"Stepped out after applying custom loadout."),
+ "operator can leave the customized training tank")
+check(manual.kind==manual.slot.kind and manual.assembly==manual.slot.assembly,
+ "vacant training tank uses the stock drivetrain and weapon")
+advance(4)
+wall+=1;enter(first,b,royale.members[101].lastRequest+1)
+assignmentEpoch=controls[101].epoch
+check(manual.kind==swap.kind and manual.state.weaponId==swap.weapon
+ and manual.hardware.allocations.weapon==appliedLoadout.allocations.weapon
+ and manual.hardware.tuning.scanners==appliedLoadout.tuning.scanners,
+ "the same operator recovers drivetrain, weapon, allocation and tuning on re-entry")
 assignmentBay=garage.OnServerInvoke(first,"ReadZone",b,nil,assignmentEpoch)
 local assignment=assignmentBay.choices[1].draft
 assignment.name="Merlin"
@@ -299,7 +311,7 @@ royale:release(royale.members[101],"Exited owned tank.")
 check(ownedRuntime.state.paint.trim=="FFBD59" and ownedRuntime.prompt.Enabled and not ownedRuntime.occupant,
  "stepping out preserves the paint and leaves the owned tank available")
 advance(4)
-wall+=1;enter(first,ownedRuntime.id,2)
+wall+=1;enter(first,ownedRuntime.id,royale.members[101].lastRequest+1)
 check(royale.members[101].tank==ownedRuntime,"owner can re-enter the same parked tank")
 royale:menu(royale.members[101])
 wall+=1;enterPlayground(first);advance(4)
@@ -329,6 +341,32 @@ wall+=1
 check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
  and redeployed.state.controlMode=="Manual","Manual cancels the basic driving drill")
 redeployed.ownedSource=ownedSource
+;(function()
+ local source="owner_session_marker = 42\nwait_for_clock(get_clock().time + 10)"
+ local firstLease=redeployed.state.controlEpoch
+ wall+=1
+ check(royale:request(first,"Auto",member.lastRequest+1,redeployed.id,firstLease,source),
+  "Auto starts the current editor draft without a prior Run")
+ advance(12)
+ check(redeployed.bw.variables.owner_session_marker==42 and redeployed.ownedSource==ownedSource,
+  "Auto executes the draft and preserves the assigned program")
+ royale:release(member,"Owner stepped out.")
+ advance(4)
+ wall+=1;enter(first,redeployed.id,member.lastRequest+1)
+ local newLease=redeployed.state.controlEpoch
+ check(member.tank==redeployed and newLease~=firstLease and redeployed.state.controlMode=="Manual",
+  "the same owned tank re-enters Manual with a fresh lease")
+ local staleRequest=member.lastRequest+1
+ check(not royale:request(first,"Auto",staleRequest,redeployed.id,firstLease)
+  and controls[101].requestId==staleRequest,"a stale mode request is rejected and acknowledged")
+ wall+=1
+ check(royale:request(first,"Auto",member.lastRequest+1,redeployed.id,newLease)
+  and redeployed.bwSource==source and redeployed.hardware.tuning.weapon==savedBus.tuning.weapon,
+  "Auto after re-entry runs the owner's accepted source on the saved bus")
+ wall+=1
+ check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch),
+  "Manual works again after re-entry")
+end)()
 redeployed.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
 require("VehicleMotion").setVelocity(redeployed.state,Vector3.zero)
 advance(4)
@@ -472,6 +510,42 @@ end
  local saved=record.tanks[record.starterAssignment.tankId]
  check(record.programLibrary[saved.software.programId].source==source and member.tank.ownedSource==source,
   "the exact stock source is saved and loaded on the owned tank")
+end)()
+
+;(function()
+ local driver,other=royale.members[101],royale.members[102]
+ if driver.tank then royale:release(driver,"Test public wiring.") end
+ if other.tank then royale:release(other,"Test public wiring.") end
+ local assembly=Components.classAssembly("Scorpion","mobility.wheels","weapon.gatling")
+ local slot={id="public:wiring",index=#royale.slots+1,epoch=0,generation=-1,kind=assembly.Id,assembly=assembly}
+ royale:spawn(slot)
+ local tank=assert(slot.tank)
+ local function takeSeat(member)
+  tank.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+  require("VehicleMotion").setVelocity(tank.state,Vector3.zero)
+  roots[member.player.UserId].CFrame=CFrame.new(tank.state.position+Vector3.new(0,3,0))
+  wall+=1
+  check(royale:enter(member.player,tank.id,tank.state.controlEpoch),"operator enters the eight-bus training tank")
+ end
+ takeSeat(driver)
+ local wiring={drivetrain={bus=1,allocation=30},weapon={bus=2,allocation=20},turret={bus=3,allocation=20}}
+ for bus,angle in Hardware.Angles do wiring["sensor"..angle]={bus=bus,allocation=bus+1} end
+ local draft={allocations={drivetrain=30,turret=20,weapon=20,scanners=0},tuning={weapon=.61,scanners=.73},wiring=wiring}
+ local applied=garage.OnServerInvoke(first,"SaveZone",tank.id,draft,tank.state.controlEpoch)
+ check(applied.ok,"the real bay accepts per-device wiring")
+ royale:release(driver,"Return the tank to stock.")
+ takeSeat(other)
+ check(tank.hardware.devices.sensor315.allocation~=9 or tank.hardware.devices.sensor315.bus~=8,
+  "another operator receives stock wiring")
+ royale:release(other,"Return the tank to its previous operator.")
+ takeSeat(driver)
+ local restored=garage.OnServerInvoke(first,"ReadZone",tank.id,nil,tank.state.controlEpoch)
+ check(restored.ok and restored.choices[1].current.tier=="Octa"
+  and restored.choices[1].current.tuning.scanners==.73,"reopened bay reports the restored computer and tuning")
+ for key,expected in wiring do
+  local actual=restored.choices[1].current.devices[key]
+  check(actual.bus==expected.bus and actual.allocation==expected.allocation,"the applied bus and allocation return for "..key)
+ end
 end)()
 
 os.clock=oldClock

@@ -81,11 +81,15 @@ function Screen.new(context)
  end
  local status
  local workbench
+ local function busConfig()
+  return actual or Hardware.fromCategories(draft,profile,choices[index].tier)
+ end
  local function renderBus()
-  local config=actual or assert(Hardware.fromCategories(draft,profile,choices[index].tier))
-  local devices=Allocation.categoryDevices(draft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+  local config=busConfig()
+  if not config then return end
+  local devices=Allocation.editorDevices(draft,config,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
   if not next(profile.Sensors) then devices.scanners=nil end
-  workbench:update(devices,1,config,profile,false)
+  workbench:update(devices,if config.wiring then Hardware.Tiers[config.tier].threads else 1,config,profile,config.wiring==true)
  end
  workbench=Workbench.new(workspace,connect,{
   scroll=bay and view.content,
@@ -97,11 +101,24 @@ function Screen.new(context)
     and (not choice.owned or choice.canEditPaint==true)
   end,
   allocate=function(name,amount)
-   local devices=Allocation.categoryDevices(draft,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+   local config=busConfig()
+   local devices=Allocation.editorDevices(draft,config,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
    Allocation.adjust(devices,name,math.floor(amount*10+.5)/10)
-   for id,device in devices do draft.allocations[id]=device.allocation end
+   if config.wiring then draft.wiring=Hardware.captureWiring(devices)
+   else for id,device in devices do draft.allocations[id]=device.allocation end end
    actual=nil;status.Text="";renderBus()
    workbench:focusDevice(name)
+  end,
+  assign=function(name,bus)
+   local config=busConfig()
+   local devices=Allocation.editorDevices(draft,config,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+   if not Allocation.assign(devices,name,bus,Hardware.Tiers[config.tier].threads) then
+    status.Text="The destination bus has insufficient capacity."
+    return false
+   end
+   draft.wiring=Hardware.captureWiring(devices)
+   actual=nil;status.Text="";renderBus()
+   return true
   end,
   tune=function(name,value)
    draft.tuning[name]=math.floor(value*100+.5)/100
@@ -122,7 +139,7 @@ function Screen.new(context)
    renameStatus.Text=""
   end
   selectedKind,selectedWeapon=choice.kind,choice.weapon
-  profile=if choice.assembly then Components.resolve(choice.assembly) else Components.forWeapon(choice.kind,choice.weapon)
+  profile=if choice.assembly then Components.resolve(Components.decodeAssembly(choice.assembly)) else Components.forWeapon(choice.kind,choice.weapon)
  end
  local picker=view:button("Loadout","Load loadouts",function()
   if requesting then return end
@@ -225,6 +242,7 @@ function Screen.new(context)
  local mesh=view:button("RetaliatorMesh","Equip Retaliator Mesh",function()
   if not draft or requesting or workbench.drag then return end
   draft.allocations.retaliatorMesh=if draft.allocations.retaliatorMesh==nil then 0 else nil
+  if draft.wiring then draft.wiring.retaliatorMesh=nil end
   actual=nil;status.Text="";refresh()
  end)
  if bay then bay:add("Hardware",mesh) end
@@ -363,7 +381,7 @@ function Screen.new(context)
    return
   end
   workspace.Visible=true
-  if not bay then picker.Text=choice.kind.." / "..profile.Weapon.WeaponType.."  ›" end
+  if not bay then picker.Text=(choice.label or choice.kind).." / "..profile.Weapon.WeaponType.."  ›" end
   if mobility then
    mobility.Visible=not choice.owned;weapon.Visible=not choice.owned
    mobility.Text="Drivetrain  ·  "..(if selectedKind=="Boomer" then "Tracks" else "Wheels").."  ›"

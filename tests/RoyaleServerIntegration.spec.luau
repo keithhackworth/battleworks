@@ -243,6 +243,10 @@ do
   "new mobility and weapon are installed in the actual simulation")
 end
 victim.state.position=previousPosition
+local victimSource="print(42)\nwait_for_clock(get_clock().time + 120)"
+bwRun.OnServerEvent:Fire(second,victimSource,1,a,epochSecond)
+advance(4)
+check(victim.state.bwRunning and victim.occupantBWSource==victimSource,"the public victim is running custom BW at destruction")
 local hits=0;local weapon=require("VehicleComponents").forWeapon(snapshots[b].tankType,snapshots[b].weaponId).Weapon
 local needed=math.ceil(snapshots[a].health/weapon.Damage)
 workspace.Spherecast=function(_,origin,_,delta,params)
@@ -268,7 +272,13 @@ check(controls[102].selected==a and controls[102].controlMode=="Manual","client 
 check(victim.hardware.allocations.drivetrain==32 and victim.hardware.tuning.weapon==.35 and victim.state.weaponId==victim.assembly.Weapon,"respawn retains the applied physical equipment and bus configuration")
 check(battleStates["102"].score.deaths==1 and battleStates["101"].score.kills==1,"coordinated respawn preserves scores")
 remote.OnServerEvent:Fire(second,"Exit",5,a,epochSecond);advance(4)
-check(controls[102].selected==a,"old lease cannot exit a replacement tank")
+check(controls[102].selected==a and controls[102].requestId==5 and controls[102].epoch~=epochSecond,
+ "rejected pre-death exit acknowledges the current replacement lease")
+check(not victim.state.bwRunning and victim.occupantBWSource==victimSource,
+ "respawn stops execution but preserves the operator's source")
+input.OnServerEvent:Fire(second,move,a,controls[102].epoch);advance(4)
+check(victim.command.throttle==1,"replacement lease accepts manual keyboard movement")
+
 humanoids[102].Health=0;humanoids[102].Died:Fire();advance(4)
 check(not controls[102].selected and snapshots[a].health==0,"native character death queues coordinated replacement")
 roots[102],humanoids[102]=character(second);second.CharacterAdded:Fire(second.Character);advance(25)

@@ -348,3 +348,73 @@ do
  check(longest>=115,"single-thread CPU waits do not pulse an active drivetrain between scheduling cycles")
  check(r.status=="completed","continuous drive test stops through ordinary command scheduling")
 end
+
+-- Exercise registered class assemblies with their actual runtime computers and buses.
+do
+ local Components=require("VehicleComponents")
+ local Classes=require("TankClasses")
+ for _,class in {"Bunny","Raptor","Rhino","Mantis","Scorpion"} do
+  for _,mobility in {"mobility.wheels","mobility.tracks"} do
+   local assembly=Components.classAssembly(class,mobility,"weapon.cannon")
+   local profile=Components.resolve(Components.decodeAssembly(Components.encodeAssembly(assembly)))
+   local state=Sim.new(Vector3.zero,assembly.Id,nil,profile)
+   local config=H.forTank(state)
+   local expected=({Bunny=1,Raptor=2,Rhino=4,Mantis=6,Scorpion=8})[class]
+   check(profile.Computer.threads==expected and config.tier==Classes.Tiers[class],"installed computer selects runtime tier")
+   check(H.validate(config),"class bus configuration validates")
+   local buses={}
+   for _,device in config.devices do buses[device.bus]=true end
+   for bus=1,expected do check(buses[bus],"default configuration uses every class bus") end
+   local saved=assert(H.fromCategories(H.categoryDraft(config),profile,config.tier))
+   check(H.validate(saved),"saved category draft resolves to valid class wiring")
+   for name,device in config.devices do
+    check(saved.devices[name].bus==device.bus,"class bus assignment survives saved category resolution")
+   end
+   local source={}
+   for thread=1,expected do
+    table.insert(source,string.format("with thread(%d):\n    ran_%d = true",thread,thread))
+   end
+   local program=assert(Parser.parse(table.concat(source,"\n")))
+   local runtime=R.new(program,state,nil,config)
+   run(runtime,state,.4)
+   check(runtime.status=="completed","all class threads finish")
+   for thread=1,expected do check(runtime.variables["ran_"..thread]==true,"thread executes in the resolved class") end
+   if expected>1 then
+    local commands="with thread(1):\n    drive = forward(4)\nwith thread(2):\n    aim = turret_right(45)"
+    if expected>=4 then
+     commands..="\nwith thread(3):\n    shot = fire(0)\nwith thread(4):\n    contact = Scanner(0)"
+     if class=="Mantis" then commands..="\nwith thread(5):\n    contact5 = Scanner(45)\nwith thread(6):\n    contact6 = Scanner(90)\n    layout = get_bus_configuration()" end
+    end
+    local operating=R.new(assert(Parser.parse(commands)),state,{scan=function(angle,_,time)
+     return V.observation(V.result(nil,{type=V.Null,sensor=angle}),time,state.position,state.yaw)
+    end},saved)
+    run(operating,state,3)
+    local move=operating.devices.commands[operating.variables.drive.commandId]
+    local aim=operating.devices.commands[operating.variables.aim.commandId]
+    check(move.state=="completed" and aim.state=="completed" and aim.started<move.completed,
+     "drive and turret finish concurrently on different class buses after saved draft resolution")
+    if expected>=4 then
+     check(operating.variables.shot.status=="success" and operating.variables.contact.status=="success",
+      "weapon and scanner submit or acquire on the third and fourth device buses")
+     if class=="Mantis" then
+      check(operating.variables.contact5.status=="success" and operating.variables.contact6.status=="success",
+       "Hex scans from the fifth and sixth device buses")
+      check(operating.variables.layout.bus_count==6,"BW reports all six buses for a saved category layout")
+     end
+    end
+   end
+   local unsupported=assert(Parser.parse(string.format("with thread(%d):\n    extra = true",expected+1)))
+   check(R.new(unsupported,state,nil,config).status=="error","runtime rejects the first unsupported thread")
+   local otherBus=if expected==1 then 2 else expected+1
+   config.devices.drivetrain.bus=otherBus
+   local valid,reason=H.validate(config)
+   check(not valid and reason=="invalidBus","class cannot address a bus above capacity")
+   if class~="Bunny" then
+    assembly.Computer="computer.Bunny"
+    check(not pcall(Components.resolve,assembly),"class hull rejects mismatched architecture")
+   end
+  end
+ end
+ check(H.Tiers.Hex.ticks==H.Tiers.Quad.ticks and H.Tiers.Hex.queue==H.Tiers.Hex.threads,"Hex reuses Quad per-thread ticks and existing queue sizing")
+ print("Tank class thread and bus execution passed for Bunny, Raptor, Rhino, Mantis, and Scorpion")
+end

@@ -112,7 +112,7 @@ check(shallowResult.drop_depth~=Value.Null and near(shallowResult.drop_depth,.6)
 local raised=fixture({plane(10)},{height=10})
 local bridge=assert(raised()).value.terrain
 check(near(bridge.samples[1].elevation,10)and near(bridge.samples[1].relative_elevation_change,0),"elevated bridge uses physical top, not world-zero floor")
-local narrow=fixture({plane(10,-200,200,0,4)},{height=10})
+local narrow=fixture({plane(10,-200,200,0,Components.get("Boomer").Chassis.ContactWidth*.8)},{height=10})
 local narrowResult=assert(narrow()).value.terrain
 local unknownSides=false;local center=false
 for _,s in narrowResult.samples do

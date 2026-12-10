@@ -8,6 +8,8 @@ In Battle Royale, Training Grounds opens the live Playground through the
 existing session. The dog tags stack into the Menu box below the Roblox controls. Click the
 box to drop them back down or park them again.
 
+In Studio, Home shows **Tank classes** after the server grants the existing Arena developer permission. F8 uses that same Home scope. The gallery uses private viewport cameras and tears down its panel and input connections when it closes or the route exits.
+
 Home reads optional artwork from `home/paper.png`, `home/bunny-tank.png`,
 and `home/river-crossing.png` through `UIAssets`. It uses a generated paper
 finish and in-engine previews until those images are registered.

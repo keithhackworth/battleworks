@@ -10,6 +10,30 @@ Simulation.step=function(...)
  steps+=1
  return step(...)
 end
+do
+ local Hardware=require("BWChassis")
+ local garage=network:FindFirstChild("GarageConfiguration")
+ local response=garage.OnServerInvoke(first,"Read")
+ check(response.ok and #response.choices==20,"Garage exposes each class, mobility and weapon configuration")
+ for _,choice in response.choices do
+  local threads=Hardware.Tiers[choice.tier].threads
+  if threads==1 then continue end
+  local draft=choice.draft
+  draft.wiring.drivetrain={bus=threads,allocation=31}
+  local invalid=require("VehicleComponents").copy(draft)
+  invalid.wiring.drivetrain={bus=threads,allocation=75}
+  invalid.wiring.turret={bus=threads,allocation=75}
+  check(not garage.OnServerInvoke(first,"Save",choice.id,invalid).ok,"Garage rejects overloading one bus even with spare capacity elsewhere")
+  local saved=garage.OnServerInvoke(first,"Save",choice.id,draft)
+  check(saved.ok and saved.draft.wiring.drivetrain.bus==threads,"the normal Garage saves explicit device assignments")
+ end
+ local reopened=garage.OnServerInvoke(first,"Read")
+ for _,choice in reopened.choices do
+  if Hardware.Tiers[choice.tier].threads>1 then
+   check(choice.draft.wiring.drivetrain.allocation==31,"opening Garage restores the class-specific allocation")
+  end
+ end
+end
 advance(4)
 check(steps==0,"the empty Training Grounds starts suspended even with menu players connected")
 local testWorld=require("WorldEditorDocument").fresh()
@@ -40,6 +64,32 @@ os.clock=clock
 check(controls[101].mode=="OnFoot" and arena:GetAttribute("WorldId")==originalId
  and arena:GetAttribute("MapWidth")==originalWidth,"Training Grounds restores the original world after the test")
 check(testScenery.destroyed and original.Parent==arena,"temporary scenery is removed and original scenery is remounted")
+advance(10)
+do
+ local Components=require("VehicleComponents")
+ local published=0
+ local classes={}
+ for _,slot in royale.slots do
+  local tank=slot.tank
+  if not tank then continue end
+  local state=assert(snapshots[tank.id],"public tank is published after the original world returns")
+  local installed=Components.get(tank.state)
+  local assembly=Components.resolve(Components.decodeAssembly(assert(state.assembly,"public snapshot carries its installed assembly")))
+  check(assembly.Installed.Chassis==installed.Installed.Chassis and assembly.Installed.Weapon==installed.Installed.Weapon,
+   "public tank art and projectile mounts are based on the server-installed assembly")
+  check(tank.hitbox.Size.Y==installed.Chassis.Hitbox.Y and state.tankType==tank.kind,
+   "public training hitbox uses the live chassis height")
+  local class=installed.Chassis.VisualClass
+  classes[class]=true
+  check(tank.hardware.tier==installed.Computer.Tier,"training personalities keep the installed computer tier")
+  published+=1
+ end
+ check(published>0,"Training Grounds restores the public fleet")
+ for _,class in require("TankClasses").Order do
+  check(classes[class],"randomized training fleet includes "..class)
+ end
+end
+
 do
  local now=os.clock()
  local originalClock=os.clock

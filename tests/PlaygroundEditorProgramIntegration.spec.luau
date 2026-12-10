@@ -56,7 +56,37 @@ wall+=1
 editorTank.state.position=Vector3.new(110,0,40)
 remote.OnServerEvent:Fire(first,"Exit",4,a,controls[101].epoch);advance(4)
 check(not controls[101].selected and editorTank.occupantBWSource==nil and editorTank.bwSource==editorTank.personality.source
- and editorTank.state.bwProgramKind=="Personality","vacating discards the occupant's edit and restores the public personality")
+ and editorTank.state.bwProgramKind=="Personality","the vacant public tank restores its stock personality")
+local function reenter(player,requestId)
+ roots[player.UserId].CFrame=CFrame.new(editorTank.state.position+Vector3.new(0,3,0))
+ wall+=1
+ remote.OnServerEvent:Fire(player,"Enter",requestId,a,editorTank.state.controlEpoch)
+ advance(15)
+ check(controls[player.UserId].selected==a,"the public tank can be occupied again")
+end
+reenter(second,1)
+check(editorTank.occupantBWSource==nil and editorTank.bwSource==editorTank.personality.source,
+ "another operator receives the stock personality rather than private editor source")
+for _,event in privateRuntime do
+ local diagnostic=event.args[2]
+ if event.recipient==second and event.args[1]==a and diagnostic.source then
+  check(diagnostic.source.text~=edited,"the earlier operator's source never replicates to the next operator")
+ end
+end
+wall+=1
+remote.OnServerEvent:Fire(second,"Exit",2,a,controls[102].epoch);advance(4)
+reenter(first,5)
+local restored
+for _,event in privateRuntime do
+ local diagnostic=event.args[2]
+ if event.recipient==first and event.args[1]==a and diagnostic.controlEpoch==controls[101].epoch and diagnostic.source then
+  restored=diagnostic.source
+ end
+end
+check(restored and restored.text==edited and restored.kind=="Player","re-entry delivers the original operator's accepted source")
+wall+=1
+remote.OnServerEvent:Fire(first,"Auto",6,a,controls[101].epoch);advance(15)
+check(editorTank.bw and editorTank.bw.variables.resume_marker==42,"Auto restarts the accepted source after re-entry")
 os.clock=oldClock
 print("Playground editor program isolation passed: "..count.." assertions")
 end

@@ -108,7 +108,8 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
     local logStatus=text(frame,"TextLabel","LogStatus"); logStatus.Position=UDim2.new(0,134,.75,-46); logStatus.Size=UDim2.new(1,-146,0,28)
     logStatus.TextSize=11; logStatus.TextWrapped=true; logStatus.TextXAlignment=Enum.TextXAlignment.Left; logStatus.BackgroundTransparency=1; self.logStatus=logStatus
 	local hardware=text(frame,"TextButton","Hardware")
-    hardware.Position=UDim2.new(.5,6,0,63); hardware.Size=UDim2.new(.5,-18,0,22); hardware.Text="Hardware / threads"; self.hardwareButton=hardware
+    hardware.Position=UDim2.new(.5,6,0,63); hardware.Size=UDim2.new(.5,-18,0,22); hardware.Text="Hardware Configuration"; hardware.TextScaled=true; self.hardwareButton=hardware
+    local hardwareText=Instance.new("UITextSizeConstraint"); hardwareText.MaxTextSize=14; hardwareText.Parent=hardware
     scroll.Position=UDim2.fromOffset(12,118); scroll.Size=UDim2.new(1,-24,0.75,-172)
     local panel=Instance.new("Frame"); panel.Name="HardwarePanel"; panel.Position=UDim2.fromOffset(12,90); panel.Size=UDim2.new(1,-24,0.75,-144)
     panel.BackgroundColor3=Color3.fromRGB(21,28,33); panel.Visible=false; panel.Parent=frame; self.hardwarePanel=panel
@@ -137,7 +138,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
     end
     report()
     self.workbench=Workbench.new(panel,connect,{
-     active=function()return frame.Visible and panel.Visible and self.workbench.frame.Visible end,
+     active=function()return frame.Visible and panel.Visible and self.workbench.frame.Visible and self.configEditor.TextEditable end,
      allocate=function(id,value)
       Allocation.adjust(self.hardwareDraft.devices,id,math.floor(value*10+.5)/10)
       self:updateHardwareWorkbench();self.workbench:focusDevice(id);report()
@@ -249,7 +250,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 	self:layoutSource(); self:layoutOutput(false);self:sourceStatusChanged()
 	return self
 end
-function IDE:openLibrary(source,name)
+function IDE:openLibrary(source,name,threads)
  self.toggle.Visible=false
  self.stop.Visible=false
  self.hardwareButton.Visible=false
@@ -263,7 +264,7 @@ function IDE:openLibrary(source,name)
  self.libraryName=nameBox
  self:bind("motor_pool")
  self:loadTankSource({text=source})
- self:setOutput("Edit the source, then use it in your Motor Pool draft.",true)
+ self:setOutput(if threads then string.format("Installed hardware supports %d BW threads. Use with thread(n) to assign a block.",threads) else "Edit the source, then use it in your Motor Pool draft.",true)
  self.frame.Visible=true
 end
 
@@ -284,6 +285,7 @@ function IDE:releaseTextFocus()
 end
 function IDE:close()
  self.workbench:cancelDrag()
+ self.workbench:closeBusPicker()
  if self.window then self.window.stop()end
  self.editorController:release()
 	self.handbook:close()
@@ -314,6 +316,8 @@ function IDE:setControlEpoch(epoch)
  if self.controlEpoch==epoch and self.controlTankId==self.tankId then return end
  self.statusMemoTank=nil;self.renderedDiagnosticTank=nil
  self.controlTankId=self.tankId;self.controlEpoch=epoch;self.pendingRequest=nil;self.lastObservedState=nil
+ self.lastHardwareTank=nil;self.hardwareDraft=nil;self.hardwareDraftKey=nil;self.configurationAck=nil
+ self.hardwareThreads=nil;self:updateHardwarePresentation()
  if self.tankId then
   self.scanOutputs[self.tankId]=nil;self.minimumScanRequests[self.tankId]=0
   self.runtimeReadings[self.tankId]=nil;self.requests[self.tankId]=nil;self.serverSources[self.tankId]=nil
@@ -504,12 +508,14 @@ function IDE:updateHardwareWorkbench()
  local config=self.hardwareDraft
  local state=self.lastObservedState
  if not config or not state or not state.tankType then return end
- local profile=Components.forWeapon(state.tankType,state.weaponId)
- self.workbench:update(config.devices,Hardware.Tiers[config.tier].threads,config,profile,true)
+ local profile=if state.assembly then Components.resolve(Components.decodeAssembly(state.assembly)) else Components.forWeapon(state.tankType,state.weaponId)
+ self.workbench:update(config.devices,Hardware.Tiers[config.tier].threads,config,profile,self.configEditor.TextEditable)
 end
 
 function IDE:updateHardwarePresentation()
- local graphical=self.configEditor.TextEditable and self.hardwareDraft~=nil
+ self.hardwareButton.Text=if self.hardwarePanel.Visible then "Edit BW Code"
+  elseif self.hardwareThreads then string.format("Hardware Configuration / %d threads",self.hardwareThreads) else "Hardware Configuration"
+ local graphical=self.hardwareDraft~=nil
   and self.lastObservedState~=nil and self.lastObservedState.tankType~=nil
  local showGraphical=graphical and not self.hardwareAdvanced
  self.workbench.frame.Visible=showGraphical
@@ -519,7 +525,7 @@ function IDE:updateHardwarePresentation()
   self.hardwareWorkbenchStatus.Visible=showGraphical
  if showGraphical and self.hardwarePanel.Visible then
   local state=self.lastObservedState
-  local profileKey=state.tankType..":"..(state.weaponId or "")
+  local profileKey=state.tankType..":"..(state.weaponId or "")..":"..(state.assembly and state.assembly.Chassis or "")
   if self.workbench.currentDevices~=self.hardwareDraft.devices or self.hardwareProfileKey~=profileKey then
    self.hardwareProfileKey=profileKey
    self:updateHardwareWorkbench()
@@ -538,6 +544,7 @@ function IDE:renderRuntime()
  self.renderedDiagnostic=reading;self.renderedDiagnosticTank=self.tankId;self.renderedDiagnosticGeneration=own and own.generation;self.renderedDiagnosticRun=own and own.bwRunRequestId;self.renderedDiagnosticSerial=own and own.bwProgramSerial;self.renderedDiagnosticClock=clock
  local config=reading.configuration
  if config then
+  self.hardwareThreads=Hardware.Tiers[config.tier].threads
   self.configEditor.TextEditable=config.allocations==nil and not self.garageOnly
   self.applyHardware.Visible=self.configEditor.TextEditable
   if config.allocations then
@@ -549,8 +556,8 @@ function IDE:renderRuntime()
    for _,name in names do local d=config.devices[name]; table.insert(lines,string.format("%s %d %g",name,d.bus,d.allocation)) end
    self.configEditor.Text=table.concat(lines,"\n")
   end
-  if self.configEditor.TextEditable then
-   local busKey={tostring(self.tankId),config.tier}
+  if self.configEditor.TextEditable or config.wiring then
+   local busKey={tostring(self.tankId),config.tier,tostring(config.tuning and config.tuning.scanners),tostring(config.tuning and config.tuning.weapon)}
    for name,device in config.devices do table.insert(busKey,name..":"..device.bus..":"..tostring(device.allocation)) end
    table.sort(busKey)
    busKey=table.concat(busKey,";")

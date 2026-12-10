@@ -77,10 +77,10 @@ local profile=Components.resolve(assembly);Components.bind(state,profile);state.
 state.tankType="Rattler";tank.hardware=Hardware.forTank(state);tank.rattler=Heat.new(profile.Weapon);Controller.applyHardware(tank)
 local changed=read("get_tank_state")
 check(changed.weapon.id=="weapon.gatling"and changed.weapon.projectile_speed==85 and first.weapon.id=="weapon.cannon","equipment and speed metadata are refreshed after binding changes")
-check(changed.motion.drivetrain_type=="Wheeled"and not changed.motion.can_pivot and changed.motion.steering_mode=="front_wheel"and changed.motion.wheelbase==5.2,"wheeled state never implies tracked pivot steering")
+check(changed.motion.drivetrain_type=="Wheeled"and not changed.motion.can_pivot and changed.motion.steering_mode=="front_wheel"and changed.motion.wheelbase==profile.Mobility.Wheelbase,"wheeled state never implies tracked pivot steering")
 state.steeringAngle=.25;Motion.setVelocity(state,Vector3.new(12,0,0))
 local moving=read("get_tank_state")
-check(near(moving.motion.turning_radius,5.2/math.tan(.25))and moving.motion.min_turning_radius>0,"wheel turning geometry derives from real wheelbase/steer/yaw cap")
+check(near(moving.motion.turning_radius,profile.Mobility.Wheelbase/math.tan(.25))and moving.motion.min_turning_radius>0,"wheel turning geometry derives from real wheelbase/steer/yaw cap")
 check(read("is_weapon_ready").ready,"cold enabled Gatling is ready")
 Heat.step(tank.rattler,true,true,1/60,state.weaponPerformance)
 check(read("is_weapon_ready").state=="cooldown"and read("is_weapon_ready").remaining_seconds>0,"real Gatling shotClock is visible despite replicated weaponCooldown being zero")
@@ -129,7 +129,12 @@ end
 -- Exact CPU accounting through real production parser/scheduler/values.
 local function vm(source,tier,customServices,s)
  local instructions,err=Parser.parse(source);assert(instructions,err and err.message)
- local state=s or Sim.new(Vector3.zero,"Boomer")
+ local state=s
+ if not state then
+  local assembly=Components.copy(require("VehicleAssemblies").Boomer)
+  assembly.Chassis="chassis.standard"
+  state=Sim.new(Vector3.zero,"Boomer",nil,Components.resolve(assembly))
+ end
  Components.withComputer(state,tier or "Bunny")
  return VM.new(instructions,state,customServices,Hardware.default(tier or "Bunny")),state
 end

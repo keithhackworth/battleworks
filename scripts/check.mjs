@@ -206,6 +206,7 @@ try {
     ['WorldAuthoring'],
     ['WorldGameAuthoring'],
     ['ArenaTestPossession'],
+    ['TankClassGallery'],
   ];
   if (groupIndex === null) {
     state.destroy(); state = null;
@@ -333,7 +334,7 @@ try {
           const royale=await readFile('tests/RoyaleServerIntegration.spec.luau','utf8');
           setup=harness.slice(0,harness.indexOf(' require("ServerEntrypoint")'))+'\nlocal headlessStartup=false\n'+royale.slice(0,royale.indexOf('advance(4)')).replace('require("ServerEntrypoint")',' require("ServerEntrypoint")');
         }
-        setup=setup.replace(' require("ServerEntrypoint")',(await readFile('tests/BuilderIntegrationSetup.luau','utf8'))+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?'\n'+await readFile('tests/PlayerWorldIntegrationSetup.luau','utf8'):'')+(suite==='TeamWorldServerIntegration'?'\n'+await readFile('tests/TeamWorldSetup.luau','utf8'):'')+'\n require("ServerEntrypoint")');
+        setup=setup.replace(' require("ServerEntrypoint")',(await readFile('tests/BuilderIntegrationSetup.luau','utf8'))+(suite==='TrainingGroundsWorldIntegration'?'\nlocal randomized=Instance.new("BoolValue");randomized.Name="RandomizeTrainingTankClasses";randomized.Value=true;randomized.Parent=config\n':'')+((suite==='PlayerWorldServerIntegration'||suite==='PlayerWorldPublishedIntegration'||suite==='TeamWorldServerIntegration'||suite==='TrainingGroundsWorldIntegration')?'\n'+await readFile('tests/PlayerWorldIntegrationSetup.luau','utf8'):'')+(suite==='TeamWorldServerIntegration'?'\n'+await readFile('tests/TeamWorldSetup.luau','utf8'):'')+'\n require("ServerEntrypoint")');
         tests+='\ndo\nlocal builderCatalog='+lua(catalog)+'\nlocal builderItems='+lua(items)+'\nlocal builderSettings='+lua(manifest.builderSettings)+'\nlocal builderPublished='+String(published)+'\n'+setup;
         if(suite==='PlayerWorldServerIntegration'){
           const chunks=JSON.parse(await readFile('assets/editor-catalog.model.json','utf8')).Children;

@@ -90,6 +90,7 @@ function Loadout.plan(record,id,draft,createId)
   if Assembly.slotType(from.slot)=="Sensor" or from.slot=="retaliatorMesh" then
    donor.hardware.equipmentBySlot[from.slot]=nil
    local allocations=donor.configuration.bus.allocations
+   if donor.configuration.bus.wiring then donor.configuration.bus.wiring[from.slot]=nil end
    if from.slot=="retaliatorMesh" then allocations.retaliatorMesh=nil
    else
     local anySensor=false

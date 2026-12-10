@@ -3,8 +3,7 @@
 ## Current installed weapons
 
 The live assemblies restore **weapon.cannon + mobility.tracks on Boomer** and
-**weapon.gatling + mobility.wheels on Rattler**. Boomer has the cannon, track belts
-and orange palette; Rattler has the six-barrel Gatling, four tires and green palette.
+**weapon.gatling + mobility.wheels on Rattler**. Boomer has the cannon, track belts; Rattler has the six-barrel Gatling and four tires. Both stock assemblies use the compact Bunny class hull with factory green and per-tank paint overrides. Existing saved standard hulls retain their original class geometry.
 Current engine upgrades remain independent: Boomer keeps drive.hyper_p35 and
 Rattler keeps drive.car. Chassis, turret, sensor, computers and bus allocations
 are unchanged. The newer Gatling hopping/heat/airborne platform-leveling behavior
@@ -13,6 +12,16 @@ and mobility combinations; the former swapped configuration is retained only as
 an explicit test fixture, not live gameplay.
 
 Weapon `Properties.Visual` selects Kind, Swelling and cosmetic Recoil. Physical `Recoil.Kind=Jackhammer` is independent of mobility and selects the shared recoil overlay. The renderer now composes body/turret art separately from mounted gun art and receives a compact weaponId descriptor; full custom component profiles remain private. Event/HUD effects follow the descriptor. TankConfig and the default heat-weapon helper are canonical cannon/Gatling compatibility defaults, not aliases for whichever tank currently carries a gun.
+
+Training Grounds resolves the installed chassis before spawning. Authored spawn and sandbox water-depth checks use that chassis, as does the initial damage hitbox. Live public snapshots carry their installed assembly so an equipment swap uses the same mounts and mobility on both sides of replication.
+
+The [tank class contract](TANK_CLASSES.md) covers class-specific hulls, existing hardware tiers, and the Studio gallery.
+
+## Scanner equipment timing
+
+`sensor.standard` is the registered directional scanner. Its catalog defines 0.05 seconds of acquisition at full bus performance, 0.10 seconds of cooldown, 150 studs of range, and a 15-degree cone. The Retaliator Mesh is a separate reactive component. No new directional scanner or price is introduced here.
+
+A scanner model's `Acquisition` property is independent of range, cone and CPU tier. Equipment with a shorter approved interval acquires faster at the same allocated power. `ScannerTiming` applies the existing bus-performance curve output to the installed lens rating. A lens waits out its cooldown before starting a full acquisition. The authoritative snapshot is taken at the first fixed simulation step at or after its deadline.
 
 ## Drivetrain models
 
@@ -68,7 +77,7 @@ The state registry keeps full configuration out of every snapshot. Existing snap
 | Turret: `turret.standard` | `TraverseSpeed=3.5`, `PitchSpeed` derived from `TraverseSpeed` (3.5), `MinPitch=-15°` (cannon weapon limit: −12°), `MaxPitch=30°`, `MuzzleHeight=3.6` | Standard ground muzzle height remains the projectile leveling reference, independent of upgraded firing turret height. |
 | Weapon: `weapon.cannon`, `weapon.gatling` | `Operation`, `WeaponType`, `FireWindup`/`PreparationImpulse`, `Cooldown`, `Damage`, `Range`, `MuzzleOffset`, `ShellSpeed`, `ShellRadius`; heat/burst/recovery fields, optional trajectory, `Aim`, optional jackhammer `Recoil` | Cannon remains25 damage/.65 reload/.20 preparation/24 projectile speed. Gatling remains6 damage/.1 interval/85 speed/3-second heat limit/2-second cooldown. Seeded kick/jolt and trajectory algorithms are unchanged. |
 | Sensor: `sensor.standard` | `Range=150`, `ConeWidth=15`, `Acquisition=.05`, `Cooldown=.1`, `OriginHeight=2.5`, `DistancePercent=100` | A default sensor component supplies all eight mounts unless assembly `Sensors` explicitly lists installed positions. Hardware mounts are still 0..315 in 45-degree steps. |
-| Computer: `computer.Bunny`, `.Dual`, `.Quad`, `.Octa`, `.Hexadeca` | `Tier`, `threads`, `ticks`, `queue` | Existing 1/2/4/8/16 thread profiles and budgets/queue depths unchanged. Boomer installs Bunny; Rattler installs Octa. Custom catalogs cannot manufacture unregistered CPU budgets. |
+| Computer: `computer.Bunny`, `.Dual`, `.Quad`, `.Hex`, `.Octa`, `.Hexadeca` | `Tier`, `threads`, `ticks`, `queue` | 1/2/4/6/8/16 threads. Hex uses the registered Quad per-thread ticks and the existing queue-depth rule. Both compact stock Bunny assemblies install Bunny. Custom catalogs cannot manufacture unregistered CPU budgets. |
 | Bus: `bus.standard` | `Capacity=100`, `PerformanceExponent=2`, single/dual-bus default drive/turret/weapon/sensor reservations | The existing percentage capacity and nonlinear curve are preserved. Idle reservations are not donated. No electrical power simulation is added. |
 
 Global policy remains global: fixed 60Hz physics/10Hz BW cycles, network cadence, world size, operation limits, CPU instruction costs, scanner query-work limits, terrain material definitions, and combat effects scheduling. A drivetrain upgrade does not silently change steering geometry, recoil, CPU throughput or weapon damage. Chassis mass does not secretly change acceleration.
