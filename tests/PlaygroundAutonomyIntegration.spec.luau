@@ -298,6 +298,12 @@ check(accepted.ok and accepted.assigned and controls[101].mode=="Tank" and owned
 check(manual.hitbox==hitbox and manual.slot.tank==manual and manual.kind==originalKind
  and manual.state.weaponId==originalWeapon and manual.state.tankName==publicName and not manual.state.paint and not manual.occupantBWSource,"same public tank resets to its original configuration")
 local stored=profileMemory:read("player:101")
+local progress=garage.OnServerInvoke(first,"ReadProgression",102,{credits=90000,highestClass="Scorpion"})
+check(progress.ok and progress.progression.rank=="Recruit" and progress.progression.credits==0
+ and progress.progression.highestClass=="Bunny","the progression endpoint ignores another actor and client-supplied awards")
+check(not garage.OnServerInvoke(first,"AwardCredits",102,{credits=90000}).ok,
+ "the client has no progression mutation endpoint")
+
 local ownedId=stored.starterAssignment.tankId
 local ownedTank=stored.tanks[ownedId]
 check(ownedTank.name=="Merlin" and ownedTank.model==swap.kind and stored.programLibrary[ownedTank.software.programId].source==assignment.source
@@ -610,6 +616,16 @@ end)()
  local slot={id="public:wiring",index=#royale.slots+1,epoch=0,generation=-1,kind=assembly.Id,assembly=assembly}
  royale:spawn(slot)
  local tank=assert(slot.tank)
+ roots[101].CFrame=CFrame.new(tank.state.position+Vector3.new(0,3,0))
+ wall+=1
+ check(not royale:enter(first,tank.id,tank.state.controlEpoch),"Training Grounds rejects a locked advanced class")
+ for _,actor in {first,second} do
+  profileMemory:update("player:"..actor.UserId,function(record)
+   record.progression.highestClass="Scorpion";record.revision+=1
+   return record
+  end)
+  check(garage.OnServerInvoke(actor,"ReadProgression").ok,"profile refresh picks up the earned class")
+ end
  local function takeSeat(member)
   tank.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
   require("VehicleMotion").setVelocity(tank.state,Vector3.zero)

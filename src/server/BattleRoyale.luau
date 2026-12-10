@@ -180,8 +180,9 @@ function R:enter(player,id,epoch)
  if not self.options.characters:alive(player)then return false end
  local root=self.options.characters:root(player)
  if (root.Position-(tank.state.position+Vector3.new(0,2.5,0))).Magnitude>Config.InteractionDistance then return false end
- if self.options.enterBlocked and self.options.enterBlocked(tank) then
-  member.revision+=1;self:notify(member,"The owner is saving this tank. Try entering again in a moment.")
+ local blocked=self.options.enterBlocked and self.options.enterBlocked(tank,member)
+ if blocked then
+  member.revision+=1;self:notify(member,blocked)
   return false,true
  end
  member.lastAction=now;member.tank=tank;tank.occupant=player.UserId

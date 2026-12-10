@@ -166,7 +166,7 @@ function Integration.install(options)
   local ok,result=pcall(function()
    local adapter=RobloxTransport.new(game,options.players)
    return Coordinator.new({
-    transport=adapter,host=host,job=game.JobId,reservedId=game.PrivateServerId,place=game.PlaceId,clock=os.time,
+    transport=adapter,host=host,settlement=options.settlement,job=game.JobId,reservedId=game.PrivateServerId,place=game.PlaceId,clock=os.time,
     timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
     player=function(id)return options.players:GetPlayerByUserId(id)end,
     register=function(match) worlds.arenaTests.matches[match.config.id]=match end,
@@ -212,6 +212,14 @@ function Integration.install(options)
    end
    assert(not options.distributed,"Cross-server transport is unavailable. Try again later.")
    local match=Match.new(config,runtime,host:create(config))
+   if options.settlement then
+    local view=match.view
+    function match:view(actor)
+     if self.terminal and actor and self.rewardPlan and next(self.rewardPlan.awards) then options.settlement:ensure(self) end
+     return view(self,actor)
+    end
+    match.onRewardPlan=function(plan) options.settlement:offer(plan) end
+   end
    worlds.arenaTests.matches[config.id]=match
    local ok,reason=match:start()
    if not ok then worlds.arenaTests.matches[config.id]=nil;error(reason,0) end

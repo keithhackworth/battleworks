@@ -144,6 +144,15 @@ function View.summary(match)
   elseif result.winnerParticipant then table.insert(lines,"Winner   "..result.winnerParticipant) end
   if result.reason then table.insert(lines,result.reason) end
   if result.duration then table.insert(lines,"Match duration   "..math.floor(result.duration).."s") end
+  local reward=result.myReward
+  if reward and reward.status=="Settled" then
+   table.insert(lines,string.format("Credits earned   %d",reward.credits))
+   table.insert(lines,string.format("Progression earned   %d XP",reward.xp))
+   if reward.rank then table.insert(lines,"Promoted to "..reward.rank) end
+   for _,class in reward.unlocked or {} do table.insert(lines,class.." class unlocked") end
+  elseif reward then
+   table.insert(lines,reward.reason or "Rewards pending")
+  end
   values(lines,result.mode,"")
   for index,round in result.rounds or {} do values(lines,round,"Round "..index.." / ") end
  end

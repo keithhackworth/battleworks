@@ -5,6 +5,8 @@ local Goals=require(script.Parent.ArenaGoals)
 -- those resources and supplies an already resolved, authorized configuration.
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local Race=require(script.Parent.ArenaRace)
+local Rewards=require(script.Parent.RewardPolicy)
+local RewardActivity=require(script.Parent.ArenaRewardActivity)
 local Match={}
 Match.__index=Match
 
@@ -86,6 +88,10 @@ local function configuration(input)
  end
  local snapshot=table.clone(input)
  snapshot.rewardEligible=input.classification=="Competitive" and input.rewardEligible==true
+ if not snapshot.rewardPolicy or input.classification=="EditorTest" then
+  local channel=if input.classification=="Private" then "Private" elseif input.classification=="EditorTest" then nil else "Public"
+  snapshot.rewardPolicy=Rewards.pin(channel,input.mode.id,input.publicationId~=nil)
+ end
  return immutable(snapshot)
 end
 Match.configuration=configuration
@@ -135,6 +141,8 @@ function Match.forViewer(view,actor)
  if view.results then
   filtered.results=table.clone(view.results)
   filtered.results.goals=relevant(view.results.goals)
+  filtered.results.rewards=nil
+  filtered.results.myReward=view.results.rewards and view.results.rewards[tostring(actor)]
  end
  return filtered
 end
@@ -184,7 +192,10 @@ function Match:context()
    selfMatch.checkpointAttemptSerial=(selfMatch.checkpointAttemptSerial or 0)+1
    return selfMatch.checkpointAttemptSerial
   end,
-  goalEvent=function(event) Goals.event(selfMatch.goals,event) end,
+  goalEvent=function(event)
+   RewardActivity.event(selfMatch.rewardActivity,selfMatch.config,event)
+   Goals.event(selfMatch.goals,event)
+  end,
   note=function(kind,details) selfMatch:record(kind,details) end,
   respawn=function(id)
    if not selfMatch.host.respawn then return false,"Host does not provide respawns" end
@@ -226,11 +237,15 @@ function Match:hook(name,...)
 end
 
 function Match:connectionChanged(id,connected)
+ local evidence=self.rewardActivity and self.rewardActivity[id]
+ if evidence then evidence.connected=connected end
  if self.race then self.race:connection(id,connected,self.roundElapsed,self.contextValue,false) end
  return self:hook("participantConnectionChanged",id,connected)
 end
 
 function Match:participantDisconnected(id)
+ local evidence=self.rewardActivity and self.rewardActivity[id]
+ if evidence then evidence.connected=false;evidence.abandoned=true end
  if self.race then return self.race:connection(id,false,self.roundElapsed,self.contextValue,true) end
  return self:hook("participantDisconnected",id)
 end
@@ -254,6 +269,7 @@ function Match:finish(result,cancelled)
  end
  collected.cancelled=cancelled
  collected.duration=collected.duration or self.activeElapsed or 0
+ collected.authoritativeDuration=self.activeElapsed or 0
  collected.scores=table.clone(self.scores)
  collected.individualScores=table.clone(self.individualScores)
  collected.rounds=table.clone(self.roundResults)
@@ -264,7 +280,10 @@ function Match:finish(result,cancelled)
   if measured then collected.performance=values else self:record("MetricError",tostring(values)) end
  end
  collected.competitiveRecord=Records.result(self.config,collected)
- collected.rewardEligible=self.config.rewardEligible and not cancelled
+ self.rewardPlan=Rewards.plan(self.config,collected,self.rewardActivity,os.time())
+ if self.onRewardPlan then self.onRewardPlan(self.rewardPlan) end
+ collected.rewards=self.rewardPlan.views
+ collected.rewardEligible=next(self.rewardPlan.awards)~=nil
  local ok,detail=pcall(self.hook,self,"results",immutable(collected))
  if ok then collected.mode=detail else self:record("Error",tostring(detail)) end
  local sealed,results=pcall(immutable,collected)
@@ -318,6 +337,7 @@ local function initialize(self)
   self.history,self.roundResults,self.scores,self.participantStatus,self.individualScores={},{},{},{},{}
   self.terminal,self.cleanupFailed,self.results,self.presentation=false,false,nil,nil
  self.visibleAssets,self.nextAssetObservation=nil,nil
+ self.rewardActivity=RewardActivity.new(self.config.participants);self.rewardPlan=nil
   for team in self.config.teams do self.scores[team]=0 end
   for _,participant in self.config.participants do
    self.participantStatus[participant.id]="Preparing"
@@ -404,6 +424,9 @@ function Match:step(dt)
   else
    self.roundElapsed+=dt
    self.activeElapsed+=dt
+   for _,evidence in self.rewardActivity do
+    if evidence.connected and not evidence.abandoned then evidence.active+=dt end
+   end
    self:hook("step",dt)
    if self.race then self.race:tick(self.roundElapsed,self.contextValue) end
    Goals.tick(self.goals,dt)
@@ -451,6 +474,7 @@ function Match:emitBatch(envelopes)
     or envelope.round~=self.round or not events[envelope.kind] then continue end
    if envelope.participant and not self.participantStatus[envelope.participant] then continue end
    local event=immutable(envelope)
+   RewardActivity.event(self.rewardActivity,self.config,event)
    if self.race then self.race:event(event,self.roundElapsed,self.contextValue) end
    if event.kind=="AssetContacted" then
     self:assetContact(event)

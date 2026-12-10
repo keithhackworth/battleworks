@@ -5,6 +5,7 @@ local Paint=require(Shared.TankPaint)
 local Components=require(Shared.VehicleComponents)
 local Data=require(Shared.ArenaData)
 local Compatibility=require(script.Parent.BWProgramCompatibility)
+local Progression=require(script.Parent.PlayerProgression)
 local Loadout={}
 
 function Loadout.assignments(tanks)
@@ -38,6 +39,8 @@ function Loadout.resolve(record,id,busDraft,snapshotOnly,knownAssignments)
   if not knownAssignments then Loadout.assignments(record.tanks) end
   local installed=saved.hardware.equipmentBySlot
   local assembly,vehicle=Assembly.resolve(saved.model,installed,record.equipmentInventory or {})
+  local class=vehicle.Chassis.VisualClass
+  assert(Progression.allowed(record,class),"Unlock "..tostring(class).." through gameplay before using this hull.")
   local draft=busDraft or saved.configuration.bus
   assert(type(draft)=="table" and type(draft.allocations)=="table","Invalid bus configuration")
   assert((draft.allocations.retaliatorMesh~=nil)==(installed.retaliatorMesh~=nil),"Mesh power requires an installed Retaliator Mesh")

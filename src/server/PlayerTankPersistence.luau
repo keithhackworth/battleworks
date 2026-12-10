@@ -4,16 +4,21 @@ local Paint = require(Shared.TankPaint)
 local Components = require(Shared.VehicleComponents)
 local Hardware = require(Shared.BWChassis)
 local Compatibility = require(script.Parent.BWProgramCompatibility)
+local Progression = require(script.Parent.PlayerProgression)
 local Persistence = {}
 Persistence.__index = Persistence
 
-local VERSION = 1
+local VERSION = 2
 local migrations = {
 	[0] = function(record)
 		record.appearanceDefaults = record.paint
 		record.paint = nil
 		record.schemaVersion = 1
 	end,
+ [1] = function(record)
+  record.progression=Progression.initial(record)
+  record.schemaVersion=2
+ end,
 }
 
 local function copy(value)
@@ -25,7 +30,7 @@ end
 
 local function decode(raw, playerId)
 	if raw == nil then
-		return {schemaVersion = VERSION, playerId = playerId, revision = 0}
+		return {schemaVersion = VERSION, playerId = playerId, revision = 0, progression=Progression.initial({})}
 	end
 	assert(type(raw) == "table" and raw.playerId == playerId, "Invalid player tank record")
 	local record = table.clone(raw)
@@ -205,6 +210,53 @@ function Persistence:writeProgram(session, change)
  end)
  if saved and not id then id=change.id or "program-"..saved.lastMutation end
  return saved,reason,id
+end
+
+-- Read the profile before checking the uncached journal. The revision fence
+-- keeps a stale worker from paying again after another worker clears a receipt.
+function Persistence:applySettlement(session, id, award, policy, issuedAt)
+ local previous=session.record.progression.receipts[id]
+ if previous then return previous end
+ local saved,reason=commit(self,session,"settlement",{id=id},equal,function(record)
+  local progress=copy(record.progression)
+  local count=0
+  for _ in progress.receipts do count+=1 end
+  assert(count<64,"Pending settlement limit")
+  progress.cooldowns=progress.cooldowns or {}
+  local last=progress.cooldowns[award.bucket]
+  local receipt={id=id,credits=0,xp=0,status="Ineligible",reason="The activity reward interval has not elapsed."}
+  if not award.minimumInterval or award.minimumInterval==0 or not last or issuedAt-last>=award.minimumInterval then
+   local rank=progress.rank
+   receipt={id=id,credits=award.credits,xp=award.xp,status="Settled",unlocked=Progression.apply(progress,award,policy)}
+   if rank~=progress.rank then receipt.rank=progress.rank end
+   if award.minimumInterval and award.minimumInterval>0 then
+    for bucket,time in progress.cooldowns do
+     if issuedAt-time>=30*24*60*60 then progress.cooldowns[bucket]=nil end
+    end
+    local buckets=0
+    for _ in progress.cooldowns do buckets+=1 end
+    assert(last or buckets<128,"Settlement activity limit")
+    progress.cooldowns[award.bucket]=issuedAt
+   end
+  end
+  progress.receipts[id]=receipt
+  table.insert(progress.recent,receipt)
+  if #progress.recent>12 then table.remove(progress.recent,1) end
+  record.progression=progress
+ end)
+ return saved and saved.progression.receipts[id],reason
+end
+
+function Persistence:clearSettlement(user,id)
+ local session=self:load(user)
+ if not session then return false end
+ if not session.record.progression.receipts[id] then return true end
+ return commit(self,session,"settlementReceipt",{id=id},equal,function(record)
+  local progress=table.clone(record.progression)
+  progress.receipts=table.clone(progress.receipts)
+  progress.receipts[id]=nil
+  record.progression=progress
+ end)~=nil
 end
 
 function Persistence:writePackage(session,revision,id,package)

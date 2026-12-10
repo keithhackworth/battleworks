@@ -80,6 +80,7 @@ local function mount(context)
   end
   return {ok=false,message="Motor Pool is unavailable. Try again."}
  end
+ local progression
  local inventory = scroll(root, "OwnedTanks")
  local right = make(root,"Frame","Inspection",{BackgroundTransparency=1})
  local name = control(right,"TextBox","TankName","")
@@ -270,6 +271,13 @@ local function mount(context)
   for _,item in tank.inventory or {} do if item.id==id then return item end end
  end
  local function trial(slot,instance)
+  if slot=="Chassis" and instance and progression then
+   local component=catalogItem(instance)
+   local entry=component and Catalog[component.catalogId]
+   local class=entry and entry.Properties.VisualClass
+   local order=require(Shared.TankClasses).Order
+   if class and table.find(order,class)>table.find(order,progression.highestClass) then return end
+  end
   local desired=table.clone(equipmentDraft)
   if instance then
    for other,value in desired do if other~=slot and value==instance then desired[other]=nil end end
@@ -481,6 +489,38 @@ local function mount(context)
    choice("Associate_"..program.id,"Associate "..program.name,function()mutate("Associate",{programId=program.id})end)
   end
  end
+ local function showProgression()
+  local report=request("ReadProgression")
+  if not live or section~="Progression" then return end
+  if report.ok then progression=report.progression end
+  if not progression then contents.Text=report.message or "Progression unavailable.";return end
+  local p=progression
+  local lines={p.rank.."  •  "..p.xp.." XP",p.highestClass.." class unlocked",
+   string.format("%d credits  •  %d earned  •  %d spent",p.credits,p.creditsEarned,p.creditsSpent)}
+  local function requirement(title,rule)
+   if not rule then table.insert(lines,title.." requirements pending");return end
+   table.insert(lines,title.."  •  "..p.xp.." / "..rule.xp.." XP")
+   for name,count in rule.stats or {} do
+    table.insert(lines,string.format("%s  •  %d / %d",name,p.lifetime[name] or 0,count))
+   end
+   for _,name in rule.achievements or {} do
+    table.insert(lines,name..(if p.achievements[name] then " achieved" else " required"))
+   end
+  end
+  if p.nextRank then requirement("Next rank  •  "..p.nextRank.name,p.nextRank) end
+  if p.nextClass then requirement("Next class  •  "..p.nextClass,p.classRequirements) end
+  local lifetime={}
+  for key,value in p.lifetime do table.insert(lifetime,key.."  •  "..value) end
+  for name in p.achievements do table.insert(lifetime,"Achievement  •  "..name) end
+  table.sort(lifetime)
+  for _,line in lifetime do table.insert(lines,line) end
+  for i=#p.recent,math.max(1,#p.recent-3),-1 do
+   local entry=p.recent[i]
+   table.insert(lines,entry.reason or string.format("Recent results  •  +%d credits  •  +%d XP",entry.credits,entry.xp))
+   for _,class in entry.unlocked or {} do table.insert(lines,class.." unlocked") end
+  end
+  contents.Text=table.concat(lines,"\n")
+ end
  showSection=function(nextSection, slot)
   if busy or not tank or confirmation then return end
   section=nextSection
@@ -495,8 +535,9 @@ local function mount(context)
   packageName.Visible=section=="Tank Packages"
   menu.Visible=section=="Equipment" or section=="Bunny Code" or section=="Bus" or section=="Tank Packages"
   source.Visible=section=="Bunny Code" and (programEdit~=nil or (tank.program~=nil and programId==tank.program.id))
-  contents.Visible=menu.Visible
-  if section=="Tank Packages" then showPackages()
+  contents.Visible=menu.Visible or section=="Progression"
+  if section=="Progression" then showProgression()
+  elseif section=="Tank Packages" then showPackages()
   elseif section=="Equipment" then
    equipmentSlot=if slot=="Scanners" then "sensor0" else slot or equipmentSlot or "Weapon"
    local selected=equipmentSlot
@@ -531,7 +572,10 @@ local function mount(context)
     local installed=equipmentDraft[selected]==item.id
     local state=if item.reserved then "Reserved by match" elseif installed then "Installed in draft"
      elseif foreign then "Installed on "..assigned.name elseif assigned then "Saved on this tank · "..assigned.slot else "Available"
-    if not compatible then state..=" · Incompatible with tank" end
+    if not compatible then
+     local class=selected=="Chassis" and entry.Properties.VisualClass
+     state..=if class and progression then " · Check "..class.." class requirements and mounts" else " · Incompatible with tank"
+    end
     if planned and selected=="Chassis" and planned.Computer~=equipmentDraft.Computer then
      state..=" · Stages matching "..entry.Properties.HardwareTier.." computer"
     end
@@ -618,11 +662,11 @@ local function mount(context)
   validation=if result.ok then result else nil
   feedback.Text=if result.ok then result.issue or "Draft is valid. Apply to save changes." else result.message
  end
- for index,id in ipairs({"Equipment","Bus","Appearance","Bunny Code","Tank Packages"}) do
+ for index,id in ipairs({"Equipment","Bus","Appearance","Bunny Code","Tank Packages","Progression"}) do
   local button=control(actions,"TextButton",id,if id=="Bus" then "Bus Configuration" else id)
   button.TextScaled=true
   make(button,"UITextSizeConstraint","ActionText",{MinTextSize=9,MaxTextSize=13})
-  button.Position=UDim2.new((index-1)/5,0,0,0);button.Size=UDim2.new(.20,-3,1,0)
+  button.Position=UDim2.new((index-1)/6,0,0,0);button.Size=UDim2.new(1/6,-3,1,0)
   connect(button.Activated,function() showSection(id) end)
  end
  connect(root:GetPropertyChangedSignal("AbsoluteSize"),layout)
@@ -690,7 +734,17 @@ local function mount(context)
   section=nil
   buildPreview(assembly)
   for _,row in rows do row.button.BackgroundColor3=if row.entry.id==id then olive else recess end
-  feedback.Text=tank.programError or ""
+  local status=""
+  if progression then
+   status=string.format("%s · %d XP · %d credits · %s unlocked",progression.rank,progression.xp,progression.credits,progression.highestClass)
+   local nextClass=progression.nextClass
+   if nextClass then
+    local requires=progression.classRequirements
+    status..=if requires then string.format(" · %s at %d XP",nextClass,requires.xp)
+     else " · "..nextClass.." requirements pending"
+   end
+  end
+  feedback.Text=tank.programError or status
   showSection(nil)
   if arena and not lobbyEnded then checkDraft() end
   if conflict then
@@ -864,6 +918,8 @@ local function mount(context)
  updateFooter()
  task.defer(function()
   if not live then return end
+  local report=request("ReadProgression")
+  progression=report.ok and report.progression or nil
   local roster=request("ReadMotorPool",nil,"inspection")
   if not live then return end
   if not roster.ok or #roster.tanks==0 then

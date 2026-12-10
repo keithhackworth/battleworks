@@ -242,7 +242,7 @@ local function mount(context)
 	end)
 
 	for index, entry in ipairs({
-		{ "NAME", player.DisplayName }, { "RANK", "Private First Class" }, { "SERVICE NO.", tostring(player.UserId) },
+		{ "NAME", player.DisplayName }, { "RANK", player:GetAttribute("BattleWorksRank") or "Recruit" }, { "SERVICE NO.", tostring(player.UserId) },
 	}) do
 		local y = 132 + (index - 1) * 31
 		local isRank = entry[1] == "RANK"
@@ -250,13 +250,28 @@ local function mount(context)
 		box(text(personnel, entry[1], 13, { font = Enum.Font.Code }), 153, y, valueLeft - 155, 23)
 		local value = text(personnel, entry[2], 16)
 		box(value, valueLeft, y, 380 - valueLeft, 23)
-		if isRank then
-			value.TextTruncate = Enum.TextTruncate.None
+  if isRank then
+   context.scope:add(player:GetAttributeChangedSignal("BattleWorksRank"):Connect(function()
+    value.Text=player:GetAttribute("BattleWorksRank") or "Recruit"
+   end))
+   value.TextTruncate = Enum.TextTruncate.None
 			value.TextScaled = true
 			create("UITextSizeConstraint", value, { MaxTextSize = 16 })
 		end
 		box(frame(personnel, brass), 153, y + 25, 227, 1)
 	end
+
+ local balance=text(personnel,"",13,{font=Enum.Font.Code})
+ box(balance,153,225,227,34)
+ local function updateBalance()
+  balance.Text=(player:GetAttribute("BattleWorksHighestClass") or "Bunny").."  •  "..tostring(player:GetAttribute("BattleWorksCredits") or 0).." credits"
+ end
+ updateBalance()
+ context.scope:add(player:GetAttributeChangedSignal("BattleWorksHighestClass"):Connect(updateBalance))
+ context.scope:add(player:GetAttributeChangedSignal("BattleWorksCredits"):Connect(updateBalance))
+ if context.garageRequest then
+  task.defer(function() pcall(context.garageRequest,"ReadProgression") end)
+ end
 
 	local assigned = frame(personnel, cream)
 	box(assigned, 23, 269, 361, 152)

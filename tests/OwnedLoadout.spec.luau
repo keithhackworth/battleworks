@@ -172,6 +172,7 @@ do
    local candidate=Components.classAssembly(class,mobility,"weapon.cannon")
    local prefix=class..mobility
    adapter:update(key,function(record)
+    record.progression.highestClass="Scorpion" -- Fixture inventory already earned all classes.
     for _,slot in {"Chassis","Computer","Mobility"} do
      record.equipmentInventory[prefix..slot]={catalogId=candidate[slot]}
     end

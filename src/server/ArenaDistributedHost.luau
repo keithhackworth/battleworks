@@ -1,5 +1,6 @@
 local Definitions=require(script.Parent.ArenaDefinitions)
 local Match=require(script.Parent.ArenaMatch)
+local RewardPolicy=require(script.Parent.RewardPolicy)
 local Coordinator={}
 Coordinator.__index=Coordinator
 
@@ -15,6 +16,20 @@ function Coordinator:travel(actor,record)
  return ok,reason
 end
 
+local function refreshRewards(coordinator,holder,id,result)
+ if not result or not result.results or not result.results.rewardEligible or not coordinator.options.settlement then return result end
+ local pending=false
+ for _,status in result.results.rewards or {} do if status.status=="Pending" then pending=true;break end end
+ if not pending or coordinator.options.clock()<(holder.nextRewardRead or 0) then return result end
+ holder.nextRewardRead=coordinator.options.clock()+5
+ local ok,rewards=pcall(coordinator.options.settlement.result,coordinator.options.settlement,id)
+ if not ok or not rewards then return result end
+ local updated=table.clone(result)
+ updated.results=table.clone(result.results)
+ updated.results.rewards=rewards
+ return updated
+end
+
 function Coordinator:launch(config,keys,lobbyId)
  local origin={place=self.options.place,job=self.options.job,lobby=lobbyId}
  local record=self.transport:provision(config,keys,origin,self.options.timeout,self.options.reconnect)
@@ -22,6 +37,7 @@ function Coordinator:launch(config,keys,lobbyId)
  local matchId,modeName=config.id,config.mode.name
  local proxy={config={id=matchId},state="Waiting",travelRecord=record}
  function proxy:view(actor)
+  self.result=refreshRewards(coordinator,self,matchId,self.result)
   return Match.forViewer(self.result,actor) or {id=matchId,state=self.state,modeName=modeName,scores={}}
  end
  function proxy:cancel(message)
@@ -80,6 +96,10 @@ function Coordinator:depart(actor)
   return true
  end
  self.options.host:detach(actor)
+ if self.match and self.match.rewardActivity then
+  local evidence=self.match.rewardActivity[record.users[tostring(actor)].participant]
+  if evidence then evidence.connected=false end
+ end
  if self.match and self.match.state=="Active" then
   local ok,reason=pcall(self.match.connectionChanged,self.match,record.users[tostring(actor)].participant,false)
   if not ok then warn("BattleWorks Arena disconnect hook: "..tostring(reason)) end
@@ -106,6 +126,9 @@ function Coordinator:state(actor,verb)
  assert(verb=="State" or verb=="Return" or verb=="QueueAgain","This server only hosts the assigned Arena match")
  if verb=="Return" or verb=="QueueAgain" then
   assert(self.result or (self.match and self.match.terminal),"Wait for match results")
+  if self.match and self.match.rewardPlan and next(self.match.rewardPlan.awards) then
+   assert(self.match.rewardDurable,"Saving the match result. Try again shortly.")
+  end
   if verb=="QueueAgain" then
    assert(record.origin.public,"Public results are unavailable")
    local tank=self.requeueTanks and self.requeueTanks[actor]
@@ -122,8 +145,13 @@ function Coordinator:state(actor,verb)
  end
  if verb~="State" then return nil end
  local match=self.match
+ if self.options.settlement and match and match.terminal and match.rewardDurable then
+  self.options.settlement:ensure(match)
+ end
+ if not match then self.result=refreshRewards(self,self,record.id,self.result) end
+ local result=self.result
  return {crossServer=true,tanks={},players={},invited={},lobby={host=record.host or 0,members={},rules={},bots={},invites={},
-  remoteMatch=true,publicMatch=record.origin.public==true,format=record.origin.format,match=match and match:view(actor) or Match.forViewer(self.result,actor) or {id=record.id,state="Waiting",scores={}}}}
+  remoteMatch=true,publicMatch=record.origin.public==true,format=record.origin.format,match=match and match:view(actor) or Match.forViewer(result,actor) or {id=record.id,state="Waiting",scores={}}}}
 end
 
 function Coordinator:complete(result,reason)
@@ -184,6 +212,7 @@ end
 
 function Coordinator:poll()
  if self.result then return end
+ if self.match and self.match.terminal and self.options.settlement and not self.options.settlement:ensure(self.match) then return end
  local seed=self.record
  local record=self.transport:read("m:"..seed.id)
  if not record or record.phase=="Closed" then
@@ -221,7 +250,15 @@ function Coordinator:poll()
   local runtime=assert(self.registry:runtime(mode.implementation,mode.implementationVersion),"Pinned runtime unavailable")
   assert(configuration.id==record.id,"Invalid pinned match")
   self.record.host=configuration.hostUserId
+  if not configuration.rewardPolicy then
+   configuration=table.clone(configuration)
+   local _,version=RewardPolicy.active()
+   configuration.rewardPolicy={version=version,reason="This match was created before rewards were configured."}
+  end
   self.match=Match.new(configuration,runtime,self.options.host:create(configuration))
+  if self.options.settlement then
+   self.match.onRewardPlan=function(plan) self.options.settlement:offer(plan) end
+  end
   self.options.register(self.match)
   local started=self.match:start()
   if not started and not self.match.terminal then self.transport:close(record.id,record.token,"Match initialization failed") end
@@ -252,7 +289,10 @@ end
 function Coordinator:shutdown()
  if self.record then
   if self.match and not self.match.terminal then self.match:cancel("Match server shutting down") end
-  self.transport:close(self.record.id,self.record.token,"Match server shutting down")
+  if self.match and self.options.settlement and not self.options.settlement:ensure(self.match) then
+   warn("BattleWorks could not journal the match before shutdown");return
+  end
+  self.transport:close(self.record.id,self.record.token,"Match server shutting down",self.match and relayResult(self.match:view()))
  end
 end
 

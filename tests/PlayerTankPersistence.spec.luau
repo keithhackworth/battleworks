@@ -88,11 +88,11 @@ local legacy = Persistence.memory({
 })
 local migration = Persistence.new(legacy, transact)
 local old = assert(migration:load(103))
-assert(old.record.schemaVersion == 1 and old.record.appearanceDefaults.primary == "344E60")
+assert(old.record.schemaVersion == 2 and old.record.appearanceDefaults.primary == "344E60")
 assert(legacy:read("player:103").schemaVersion == 0)
 assert(migration:saveAppearance(old, second))
 local migrated = legacy:read("player:103")
-assert(migrated.schemaVersion == 1 and migrated.revision == 5 and not migrated.paint and migrated.futureFields.sentinel == 7)
+assert(migrated.schemaVersion == 2 and migrated.revision == 5 and not migrated.paint and migrated.futureFields.sentinel == 7)
 assert(select(2, migration:load(104)) == "load_failed" and legacy:read("player:104").schemaVersion == 100)
 
 local starter = {allocations = {drivetrain = 25, turret = 25, weapon = 25, scanners = 25}, tuning = {weapon = .5, scanners = .5}}

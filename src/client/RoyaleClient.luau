@@ -226,6 +226,11 @@ end
     local details=if progress.phase=="Moving Target Range" then string.format("  •  Hits %d/%d",progress.hits,progress.required)
      elseif progress.phase=="Ravine Crossing" and progress.bridgeTotal then string.format("  •  Gates %d/%d",progress.bridgePassed,progress.bridgeTotal) else ""
     courseLabel.Text=string.format("%s  •  %.1fs%s%s",progress.phase,progress.elapsed,details,if progress.destination then "\n"..progress.destination else "")
+    if progress.reward then
+     local reward=progress.reward
+     courseLabel.Text..="\n"..(reward.reason or (if reward.status=="Settled"
+      then string.format("+%d credits  •  +%d XP",reward.credits,reward.xp) else "Rewards pending"))
+    end
     courseRestart.Text=if progress.phase=="Complete" then "Replay" else "Restart Course"
     courseReturn.Text=if progress.phase=="Complete" then "Return to Playground" else "Leave Course"
    end

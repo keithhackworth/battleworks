@@ -108,6 +108,10 @@ end
 network:SetAttribute("BuildRevision",RoyaleConfig.Revision)
 local sessions = {}
 local tankProfiles=if isRoyale and not isLab then require(script.PlayerTankPersistence).roblox(studio) else nil
+local Progression=require(script.PlayerProgression)
+local RewardPolicy=require(script.RewardPolicy)
+local settlement=if tankProfiles then require(script.MatchSettlement).roblox(tankProfiles,studio) else nil
+
 local function canClaimTank(session,tank)
  local profile=session.appearance
  local chassis=tank.assembly and tank.assembly.Chassis
@@ -117,6 +121,12 @@ local function publishAssignedTank(player,profile)
  local assignment=profile.record.starterAssignment
  local tank=assignment and profile.record.tanks and profile.record.tanks[assignment.tankId]
  player:SetAttribute("BattleWorksAssignedTank",tank and tank.name)
+ local progress=profile.record.progression
+ if progress then
+  player:SetAttribute("BattleWorksRank",progress.rank)
+  player:SetAttribute("BattleWorksHighestClass",progress.highestClass)
+  player:SetAttribute("BattleWorksCredits",progress.credits)
+ end
 end
 local function filterTankName(player,value)
  if type(value)~="string" or #value>128 then return nil end
@@ -997,6 +1007,30 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
  if isLab then return {ok=false,message="Lab equipment is set by the experiment."} end
  local session=sessions[player.UserId]
  if not session or session.departing then return {ok=false,message="Your player session is closing."} end
+ if action=="ReadProgression" and tankProfiles then
+  local now=os.clock()
+  local cached=session.progressionRead
+  if session.progressionLoading or (cached and now-cached.time<3) then
+   local current=session.appearance or (cached and cached.profile)
+   if not current then return {ok=false,message="Progression is loading."} end
+   return {ok=true,progression=Progression.describe(current.record.progression,RewardPolicy.active())}
+  end
+  session.progressionLoading=true
+  local current=tankProfiles:load(player.UserId)
+  session.progressionLoading=false
+  if sessions[player.UserId]~=session or session.departing or not current then
+   return {ok=false,message="Progression could not be loaded."}
+  end
+  session.progressionRead={time=now,profile=current}
+  local previous=session.appearance
+  if not session.appearanceLoading and not session.configuring and (not previous or
+   (not previous.saving and not previous.pending and (previous.stale or current.record.revision>previous.record.revision))) then
+   session.appearance=current
+   session.paint=current.record.appearanceDefaults
+  end
+  publishAssignedTank(player,current)
+  return {ok=true,progression=Progression.describe(current.record.progression,RewardPolicy.active())}
+ end
  if action=="TankPackages" and session and tankProfiles then
   if battles[player.UserId] or (royale and royale.members[player.UserId] and royale.members[player.UserId].inBattle) then
    return {ok=false,message="Return to Motor Pool to manage tank packages."}
@@ -1942,9 +1976,14 @@ if isRoyale then
     end
    end
   end,
-  enterBlocked=function(tank)
+  enterBlocked=function(tank,member)
    local owner=tank.ownedTankId and sessions[tank.owner]
-   return owner and owner.configuring
+   if owner and owner.configuring then return "The owner is saving this tank. Try again shortly." end
+   local class=Components.get(tank.state).Chassis.VisualClass
+   if studio and trainingLoadout and not tank.ownedTankId then return end
+   local session=sessions[member.player.UserId]
+   local record=session and session.appearance and session.appearance.record or {}
+   if not Progression.allowed(record,class) then return "Unlock "..class.." through gameplay before entering this tank." end
   end,
   restoreOperatorLoadout=function(member,tank)
    local saved=member.trainingLoadouts and member.trainingLoadouts[tank]
@@ -1974,7 +2013,7 @@ if isRoyale then
  })
  if playerWorlds and not isLab then
   require(script.ArenaEditorTestIntegration).install({
-   worlds=playerWorlds,players=Players,royale=royale,sessions=sessions,tanks=tanks,
+   worlds=playerWorlds,players=Players,royale=royale,sessions=sessions,tanks=tanks,settlement=settlement,
    battlefieldAvailable=function() return not normalArena and next(battles)==nil end,
    installWorld=installPlayerWorld,restoreWorld=restoreTrainingGrounds,resolveOwned=resolveOwnedConfiguration,
    spawnTank=createTank,removeTank=removeTank,
@@ -2097,6 +2136,7 @@ local function regenerationBlocked(record)
 end
 local accumulator, snapshotClock = 0, 0
 RunService.Heartbeat:Connect(function(dt)
+ if settlement then settlement:tick(os.time()) end
  if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1)) end
  if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:step() end
  if playerWorlds and playerWorlds.arenaPublic then playerWorlds.arenaPublic:step() end
@@ -2346,7 +2386,34 @@ RunService.Heartbeat:Connect(function(dt)
        and (environment.playground.authored or Playground.safe(environment.playground,state.position,1,true)) then
        tank.course=nil;state.course=nil
       else
+       local run=tank.course
+       if settlement and not run.rewardPolicy then
+        run.rewardPolicy=RewardPolicy.pin("Training","ProvingGrounds",true)
+        run.rewardUser=tank.occupant;run.rewardEpoch=state.controlEpoch
+        if run.rewardPolicy.enabled then run.settlementId="t_"..game:GetService("HttpService"):GenerateGUID(false) end
+       end
+       local completed=run.finished
        course:advance(tank,simulationTime);course:publish(tank,simulationTime)
+       if run.rewardPolicy and not completed and run.finished then
+        local eligible=run.rewardUser==tank.occupant and run.rewardEpoch==state.controlEpoch
+        local plan=RewardPolicy.plan({id=run.settlementId,rewardPolicy=run.rewardPolicy,participants={{id="driver",userId=tank.occupant}}},
+         {success=true,cancelled=not eligible,authoritativeDuration=run.finished,scores={},goals={{status="Complete",kind="Everyone"}}},
+         {driver={connected=true,active=run.finished,actions=run.hits+run.nextGate-1,opponents=0,destructions=0,defeats=0}},os.time())
+        state.course.reward=plan.views[tostring(tank.occupant)]
+        if run.settlementId then settlement:offer(plan) end
+       end
+       local reward=state.course.reward
+       if run.settlementId and reward and reward.status=="Pending" and not run.rewardReading
+        and simulationTime>=(run.nextRewardRead or 0) then
+        run.rewardReading=true;run.nextRewardRead=simulationTime+5
+        task.spawn(function()
+         local ok,views=pcall(settlement.result,settlement,run.settlementId)
+         if ok and views and tank.course==run and tank.state==state and state.course then
+          state.course.reward=views[tostring(run.rewardUser)] or state.course.reward
+         end
+         run.rewardReading=false
+        end)
+       end
        gauntlet=gauntlet or tank.course.phase=="Bullet Gauntlet"
        rangeActive=rangeActive or tank.course.phase=="Moving Target Range"
       end

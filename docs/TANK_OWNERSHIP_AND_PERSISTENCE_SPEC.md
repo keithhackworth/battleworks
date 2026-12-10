@@ -238,7 +238,7 @@ Design all four phases together. Implement incrementally with tests and approval
 
 The following are proposed details, not silently finalized requirements: exact starter exchange eligibility/frequency and recovery UI; borrowed-tank temporary programming/bus behavior and restoration; owner disconnect while a borrower is seated; unoccupied Auto behavior; exact save/default and draft recovery semantics; player color inheritance and appearance presets; starter hardware instance representation; compiler requirement inference for dynamic/optional dependencies; reservation/session recovery strategy and competition-specific round rules. Identify any additional source conflicts before implementation.
 
-Out of scope: economy, acquisition UI, trading, selling, scrapping, rank progression, new cosmetic effects, and new campaign/competition content. Preserve extensibility without implementing speculative features.
+Out of scope: acquisition UI, trading, selling, scrapping, new cosmetic effects, and new campaign/competition content. The [reward and progression contract](arena/REWARDS_AND_PROGRESSION.md) now defines the credit and class-eligibility infrastructure. Preserve extensibility without implementing speculative features.
 
 
 ## Approved persistence increment

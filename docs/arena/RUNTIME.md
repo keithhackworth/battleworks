@@ -9,3 +9,5 @@ Reusable primitives include team rosters and capacities, numbered/group/team/ind
 Primary modules are `ArenaService`, `ArenaRegistry`, `ArenaRules`, `ArenaMatch`, `ArenaMatchSetup`, `ArenaSpawnSafety`, `ArenaDamagePolicy`, `ArenaObjectives`, `ArenaScoringZones`, `ArenaQueue`, and `ArenaVoting`. Verify with the Arena phase, battle, combat, transport, and ownership test groups.
 
 Known release boundary: native multiplayer, cross-server handoff, live performance, and publication UI acceptance must remain explicitly tested before enabling competitive progression. See [roadmap](../roadmap/ROADMAP.md).
+
+Hosted terminal results stage eligible rewards before closing transport. The existing viewer filter exposes only the participant's own payout. Reward plans use the pinned policy version and an authoritative terminal result. Public, private and Training Grounds payouts remain disabled by default. See [rewards and progression](REWARDS_AND_PROGRESSION.md).
