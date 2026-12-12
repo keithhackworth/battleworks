@@ -296,7 +296,10 @@ function Persistence:saveOwnedConfiguration(session, tankId, bus, paint)
 		tank.configuration = table.clone(tank.configuration)
 		tank.configuration.bus = value.bus
 		tank.appearance = table.clone(tank.appearance or {})
-		tank.appearance.colorOverrides = value.paint
+		if value.paint then
+			tank.appearance.colorOverrides = value.paint
+			tank.appearance.inheritFleet = false
+		end
 		tank.revision += 1
 		tanks[value.tankId] = tank
 		record.tanks = tanks

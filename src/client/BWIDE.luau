@@ -1,3 +1,7 @@
+local Style=require(script.Parent.UI.InteractionStyle)
+local Controls=require(script.Parent.UI.Components.Controls)
+local Palette=require(script.Parent.UI.Theme).palettes.Engineering
+local Confirm=require(script.Parent.UI.ConfirmActions)
 -- Compact in-game editor. Only source text/Stop intent go to the server.
 local Config=require(game.ReplicatedStorage.Shared.BWConfig)
 local EditorController=require(script.Parent.BWEditorController)
@@ -11,9 +15,9 @@ local IDE={}
 IDE.__index=IDE
 local statusKeys={"generation","controlEpoch","bwProgramSerial","bwRunRequestId","bwRequestId","bwRunning","bwProgramKind","tankType","bwStatus","bwLine","bwIndex","bwCount","bwInstruction","bwMessage","bwWarning","bwSkipped"}
 local function text(parent,class,name)
-	local item=Instance.new(class); item.Name=name; item.Font=Enum.Font.Code; item.TextSize=14
-	item.TextColor3=Color3.fromRGB(238,239,220); item.BackgroundColor3=Color3.fromRGB(31,39,45)
-	item.BorderSizePixel=0; item.Parent=parent
+	local item=Instance.new(class); item.Name=name; item.Parent=parent
+	if class=="TextButton" then Style.paintAction(item,"Secondary",Palette)
+	else Style.fill(item,Palette.Input);Style.text(item,if class=="TextBox" then "Code" else "Body",Palette.TextPrimary) end
 	return item
 end
 -- Keep each native TextBox page small, even while retained scan dictionaries
@@ -54,10 +58,10 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 	toggle.TextScaled=true
 	local toggleBounds=Instance.new("UISizeConstraint");toggleBounds.MaxSize=Vector2.new(194,26);toggleBounds.Parent=toggle
 	local toggleText=Instance.new("UITextSizeConstraint");toggleText.MaxTextSize=14;toggleText.Parent=toggle
-	toggle.Text="BW Editor • E3.3"; toggle.Selectable=true; self.toggle=toggle
+	toggle.Text="Configure Tank"; toggle.Selectable=true; self.toggle=toggle
 	local frame=Instance.new("Frame"); frame.Name="EditorPanel"; frame.AnchorPoint=Vector2.new(0.5,0.5)
 	frame.Position=UDim2.fromScale(0.5,0.5); frame.Size=UDim2.fromScale(0.94,0.88)
-	frame.BackgroundColor3=Color3.fromRGB(21,28,33); frame.Active=true; frame.Visible=false; frame.Parent=gui; self.frame=frame
+	frame.BackgroundColor3=Palette.Window; frame.Active=true; frame.Visible=false; frame.Parent=gui; self.frame=frame
 	local size=Instance.new("UISizeConstraint"); size.MaxSize=Vector2.new(780,620); size.MinSize=Vector2.new(240,260); size.Parent=frame
 	local current=text(frame,"TextLabel","CurrentInstruction")
 	current.Position=UDim2.fromOffset(12,32); current.Size=UDim2.new(1,-206,0,14)
@@ -68,12 +72,12 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
  execution.BackgroundTransparency=1;execution.TextXAlignment=Enum.TextXAlignment.Left;execution.TextSize=11
  execution.Text="Execution: stopped";self.execution=execution
 	local run=text(frame,"TextButton","Run"); run.Position=UDim2.new(1,-184,0,32); run.Size=UDim2.fromOffset(78,28)
-	run.Text="Run"; run.BackgroundColor3=Color3.fromRGB(43,120,64); run.Selectable=true; self.run=run
+	run.Text="Run"; Style.paintAction(run,"Positive",Palette); run.Selectable=true; self.run=run
 	local stop=text(frame,"TextButton","Stop"); stop.Position=UDim2.new(1,-96,0,32); stop.Size=UDim2.fromOffset(84,28)
-	stop.Text="Stop"; stop.BackgroundColor3=Color3.fromRGB(153,62,39); stop.Selectable=true; self.stop=stop
+	stop.Text="Stop"; Style.paintAction(stop,"Stop",Palette); stop.Selectable=true; self.stop=stop
 	local scroll=Instance.new("ScrollingFrame"); scroll.Name="SourceScroll"
 	scroll.Position=UDim2.fromOffset(12,44); scroll.Size=UDim2.new(1,-24,0.75,-64)
-	scroll.ScrollBarThickness=6; scroll.BackgroundColor3=Color3.fromRGB(31,39,45); scroll.BorderSizePixel=0
+	scroll.ScrollBarThickness=6; scroll.BackgroundColor3=Palette.Input; scroll.BorderSizePixel=0
 	scroll.ClipsDescendants=true; scroll.Parent=frame; self.scroll=scroll
 	local gutter=text(scroll,"TextLabel","LineNumbers"); gutter.Size=UDim2.fromOffset(34,200)
 	gutter.TextXAlignment=Enum.TextXAlignment.Right; gutter.TextYAlignment=Enum.TextYAlignment.Top; gutter.BackgroundTransparency=1
@@ -94,7 +98,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 	outputScroll.Position=UDim2.new(0,12,0.75,-12); outputScroll.Size=UDim2.new(1,-24,0.25,0)
 	outputScroll.ScrollBarThickness=6; outputScroll.BorderSizePixel=0
 	outputScroll.Active=true; outputScroll.ScrollingDirection=Enum.ScrollingDirection.XY
-	outputScroll.BackgroundColor3=Color3.fromRGB(31,39,45); outputScroll.ClipsDescendants=true
+	outputScroll.BackgroundColor3=Palette.Input; outputScroll.ClipsDescendants=true
 	outputScroll.CanvasPosition=Vector2.zero; outputScroll.Parent=frame; self.outputScroll=outputScroll
 	local output=text(outputScroll,"TextBox","Output"); output.Position=UDim2.fromOffset(4,4)
 	output.TextXAlignment=Enum.TextXAlignment.Left; output.TextYAlignment=Enum.TextYAlignment.Top
@@ -112,7 +116,7 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
     local hardwareText=Instance.new("UITextSizeConstraint"); hardwareText.MaxTextSize=14; hardwareText.Parent=hardware
     scroll.Position=UDim2.fromOffset(12,118); scroll.Size=UDim2.new(1,-24,0.75,-172)
     local panel=Instance.new("Frame"); panel.Name="HardwarePanel"; panel.Position=UDim2.fromOffset(12,90); panel.Size=UDim2.new(1,-24,0.75,-144)
-    panel.BackgroundColor3=Color3.fromRGB(21,28,33); panel.Visible=false; panel.Parent=frame; self.hardwarePanel=panel
+    panel.BackgroundColor3=Palette.Window; panel.Visible=false; panel.Parent=frame; self.hardwarePanel=panel
     local configEditor=text(panel,"TextBox","HardwareConfiguration"); configEditor.Position=UDim2.fromOffset(0,0); configEditor.Size=UDim2.new(.5,-4,1,-32)
     configEditor.MultiLine=true; configEditor.ClearTextOnFocus=false; configEditor.TextXAlignment=Enum.TextXAlignment.Left; configEditor.TextYAlignment=Enum.TextYAlignment.Top; configEditor.TextSize=12; self.configEditor=configEditor
     local diagnosticScroll=Instance.new("ScrollingFrame"); diagnosticScroll.Name="RuntimeScroll"; diagnosticScroll.Position=UDim2.new(.5,4,0,0); diagnosticScroll.Size=UDim2.new(.5,-4,1,0); diagnosticScroll.ScrollBarThickness=5; diagnosticScroll.Parent=panel; self.diagnosticScroll=diagnosticScroll
@@ -162,9 +166,14 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
     end)
  local title=text(frame,"TextLabel","EditorTitleBar");title.Position=UDim2.fromOffset(0,0);title.Size=UDim2.new(1,-148,0,24);title.Text="BW Editor • drag to move";title.Active=true;self.titleBar=title
  local close=text(frame,"TextButton","CloseEditor");close.Position=UDim2.new(1,-32,0,0);close.Size=UDim2.fromOffset(32,24);close.Text="×";self.closeButton=close
- connect(close.Activated,function()self:close()end)
+ connect(close.Activated,function()self:requestClose()end)
  local tankCode=text(frame,"TextButton","LoadTankCode");tankCode.Position=UDim2.new(1,-148,0,0);tankCode.Size=UDim2.fromOffset(116,24);tankCode.Text="Tank code";tankCode.Visible=false;self.tankCode=tankCode
- connect(tankCode.Activated,function()local reading=self.serverSources[self.tankId];if reading then self:loadTankSource(reading)end end)
+ connect(tankCode.Activated,function()
+  local reading=self.serverSources[self.tankId]
+  if not reading then return end
+  if self.programLibrary and self.programLibrary.fileMenu then self.programLibrary:replace(false,true,reading)
+  else self:loadTankSource(reading) end
+ end)
  self.window=require(script.Parent.BWEditorWindow).attach(gui,frame,title,connect)
 	connect(older.Activated,function()
         self.output:ReleaseFocus(); self.output.SelectionStart=-1
@@ -197,9 +206,10 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
         if onConfigure then onConfigure(configuration) end
     end)
     connect(toggle.Activated,function()
-		if frame.Visible then self:close()
+		if frame.Visible then self:requestClose()
 		else
 			frame.Visible=true
+   if self.onWorkspaceVisibility then self.onWorkspaceVisibility() end
 			if self.onSource then self.onSource()end
    if self.programLibrary then self.programLibrary:inspect() end
 		end
@@ -293,6 +303,176 @@ end
 function IDE:enableProgramLibrary(request,context)
  self.programLibrary=require(script.Parent.BWLibraryView).new(self,request,context)
 end
+function IDE:configureWorkspace(selectBay,closeBay)
+ Style.setTheme(self.frame,"Engineering")
+ local navy,panel=Palette.Window,Palette.Panel
+ local function surface(parent,name,position,size,color)
+  local frame=Instance.new("Frame")
+  frame.Name=name;frame.Position=position;frame.Size=size
+  Style.surface(frame,color);frame.Parent=parent
+  return frame
+ end
+ self.frame.BackgroundColor3=navy
+ self.titleBar.BackgroundColor3=panel
+ self.isConfigureTank=true
+ self:refreshSourceTitle()
+ local file=self.programLibrary
+ local existing=self.frame:GetChildren()
+ local touch=game:GetService("UserInputService").TouchEnabled
+ local tabsHeight=(if touch then Style.metrics.touch else Style.metrics.compact)+Style.metrics.scrollbar
+ local tabsTop=31
+ local bodyTop=tabsTop+tabsHeight+Style.spacing.xs
+ local content=surface(self.frame,"ConfigurationContentArea",UDim2.fromOffset(8,bodyTop),UDim2.new(1,-16,1,-bodyTop-49),navy)
+ local body=surface(content,"TankConfigurationBody",UDim2.fromOffset(0,0),UDim2.fromScale(1,1),navy)
+ local footer=surface(self.frame,"TankConfigurationFooter",UDim2.new(0,8,1,-41),UDim2.new(1,-16,0,33),panel)
+ for _,item in existing do
+  if item:IsA("GuiObject") and item~=self.titleBar and item~=self.closeButton and item~=self.tankCode
+   and (not file or (item~=file.bar and item~=file.panel)) then item.Parent=body end
+ end
+ self.handbookButton.Visible=false
+ self.hardwareButton.Visible=false
+ local menuBar=Controls.toolbar(body)
+ menuBar.Name="BWCodeMenuBar"
+ menuBar.Position=UDim2.fromOffset(8,0);menuBar.Size=UDim2.new(1,-16,0,28)
+ self.sourceTools.Visible=false
+ self.current.Position=UDim2.fromOffset(8,30)
+ self.current.Size=UDim2.new(.48,-8,0,20)
+ self.execution.Position=UDim2.new(.48,4,0,30)
+ self.execution.Size=UDim2.new(.52,-12,0,20)
+ self.scroll.Position=UDim2.fromOffset(8,52)
+ self.scroll.Size=UDim2.new(1,-16,.75,-106)
+ self.hardwarePanel.Position=UDim2.fromOffset(8,42)
+ self.hardwarePanel.Size=UDim2.new(1,-16,.75,-82)
+ self.run.Parent=footer;self.stop.Parent=footer
+ self.run.Position=UDim2.new(1,-173,0,3);self.stop.Position=UDim2.new(1,-88,0,3)
+ Style.paintAction(self.run,"Positive",Palette)
+ Style.paintAction(self.stop,"Stop",Palette)
+ local host=surface(content,"TankHardwareWorkspace",UDim2.fromOffset(0,0),UDim2.fromScale(1,1),navy)
+ host.Visible=false
+ self.handbook:embed(content)
+ local buttons,paintTabs,enableTabs
+ local selected="BW Code"
+ local function layoutFooter(visible)
+  footer.Visible=visible
+  content.Size=UDim2.new(1,-16,1,-bodyTop-(if visible then 49 else 8))
+ end
+ self.setBayFooterVisible=function(visible)
+  self.bayHasFooter=visible
+  if host.Visible then layoutFooter(visible) end
+ end
+ local footerNote=text(footer,"TextLabel","ConfigurationAvailability")
+ footerNote.Text="Drive onto a blue pad to edit hardware, bus or appearance."
+ footerNote.TextWrapped=true;footerNote.TextSize=11
+ footerNote.Position=UDim2.fromOffset(8,0);footerNote.Size=UDim2.new(1,-16,1,0)
+ footerNote.BackgroundTransparency=1;footerNote.Visible=false
+ local editMenu=Controls.card(body)
+ editMenu.Name="BWEditMenu";editMenu.Visible=false;editMenu.ZIndex=18
+ editMenu.Position=UDim2.fromOffset(60,32);editMenu.Size=UDim2.fromOffset(165,0)
+ for index,action in {self.undo,self.redo,self.pasteMode} do
+  action.Parent=editMenu;action.LayoutOrder=index;action.Size=UDim2.new(1,0,0,28);action.ZIndex=19
+  table.insert(self.connections,action.Activated:Connect(function() editMenu.Visible=false end))
+ end
+ local compact,showConsole=false,false
+ local console=text(footer,"TextButton","ToggleBWConsole")
+ console.Text="Console";console.Position=UDim2.fromOffset(2,3);console.Size=UDim2.fromOffset(77,27)
+ Style.paintAction(console,"Secondary",Palette)
+ local function layoutContent()
+  compact=self.frame.AbsoluteSize.Y<395
+  local code=selected=="BW Code"
+  console.Visible=compact and code
+  console.Text=if showConsole then "Source" else "Console"
+  local outputVisible=code and (not compact or showConsole)
+  self.outputScroll.Visible=outputVisible
+  self.olderLogs.Visible=outputVisible;self.newerLogs.Visible=outputVisible;self.logStatus.Visible=outputVisible
+  self.scroll.Visible=code and (not compact or not showConsole)
+  menuBar.Visible=code
+  self.current.Visible=self.scroll.Visible;self.execution.Visible=self.scroll.Visible
+  -- The source ends before the console header. Keep the horizontal scrollbar
+  -- inside the source viewport and a full gap ahead of the log controls.
+  local headerOffset=-46
+  local sourceTop=self.scroll.Position.Y.Offset
+  self.scroll.Size=if compact then UDim2.new(1,-16,1,-70)
+   else UDim2.new(1,-16,.75,headerOffset-sourceTop-Style.spacing.sm)
+  self.outputScroll.Position=if compact then UDim2.fromOffset(8,66) else UDim2.new(0,12,.75,-12)
+  self.outputScroll.Size=if compact then UDim2.new(1,-16,1,-72) else UDim2.new(1,-24,.25,0)
+  for _,label in {self.olderLogs,self.newerLogs,self.logStatus} do
+   local x=label.Position.X.Offset
+   label.Position=if compact then UDim2.fromOffset(x,37) else UDim2.new(0,x,.75,headerOffset)
+  end
+  self.hardwarePanel.Size=if compact then UDim2.new(1,-16,1,-49) else UDim2.new(1,-16,.75,-82)
+  if file then file:layoutEmbedded(compact) end
+ end
+ table.insert(self.connections,self.frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutContent))
+ table.insert(self.connections,console.Activated:Connect(function()
+  self:releaseTextFocus();showConsole=not showConsole;layoutContent()
+ end))
+ local function select(tab)
+  selected=tab
+  editMenu.Visible=false
+  layoutFooter(tab=="BW Code")
+  if file and tab~="Programs" then file:close() end
+  self:releaseTextFocus();self.handbook:close()
+  host.Visible=false;body.Visible=false;footerNote.Visible=false
+  for _,child in footer:GetChildren() do if child.Name=="ConfigurationActions" then child.Visible=false end end
+  self.run.Visible=tab=="BW Code";self.stop.Visible=tab=="BW Code"
+  paintTabs(tab)
+  layoutContent()
+  local hardware=tab=="Hardware" or tab=="Bus"
+  if hardware or tab=="Appearance" then
+   if selectBay(host,tab,footer) then
+    for _,child in footer:GetChildren() do if child.Name=="ConfigurationActions" then child.Visible=true end end
+    host.Visible=true;layoutFooter(self.bayHasFooter~=false)
+    return
+   end
+  end
+  if tab=="Programs" then if file then file:open() end;return end
+  if tab=="BW Guide" then self.handbook:open();return end
+  body.Visible=true
+  footerNote.Visible=hardware
+  if hardware then layoutFooter(true) end
+  self.hardwarePanel.Visible=hardware
+  self:updateHardwarePresentation()
+  layoutContent()
+ end
+ local tabRail=Controls.scroll(self.frame,true)
+ tabRail.Name="ConfigurationTabs"
+ tabRail.Position=UDim2.fromOffset(8,tabsTop)
+ tabRail.Size=UDim2.new(1,-16,0,tabsHeight)
+ Controls.stack(tabRail,Style.metrics.buttonGap,true)
+ buttons,paintTabs,enableTabs=Controls.tabs(tabRail,{"Programs","Hardware","Bus","Appearance","BW Code","BW Guide"},selected,select,touch)
+ for tab,button in buttons do button.Name=if tab=="Programs" then "ProgramLibrary" else "Configure"..tab end
+ if file then
+  file:embed(content,function()select("Programs")end,function()select("BW Code")end,menuBar,body,function()
+   editMenu.Visible=false
+  end)
+ else enableTabs.Programs(false) end
+ local edit=Controls.toolbarButton(menuBar,"Edit","Secondary",function()
+  if file then file:closeMenu() end
+  editMenu.Visible=not editMenu.Visible
+ end)
+ edit.Name="BWEdit"
+ if file then
+  file.title.Parent=menuBar;file.title.Size=UDim2.new(1,-185,0,28)
+  file.title.TextWrapped=false;file.title.TextTruncate=Enum.TextTruncate.AtEnd
+  file.title.TextXAlignment=Enum.TextXAlignment.Left;file.title.BackgroundTransparency=1
+  file.title.ZIndex=2
+  file.dirtyIndicator=Controls.text(menuBar,"Unsaved","Caption","TextSecondary")
+  file.dirtyIndicator.Name="WorkingProgramDirty"
+  file.dirtyIndicator.Size=UDim2.fromOffset(64,0);file.dirtyIndicator.ZIndex=2
+  file:update()
+ end
+ self.selectConfigurationTab=select
+ self.updateBayAvailability=function(available)
+  enableTabs.Appearance(available)
+  if not available and host.Visible then select("BW Code") end
+ end
+ self.updateBayAvailability(false)
+ self.closeBayWorkspace=function()
+  closeBay()
+  if selected~="BW Code" then select("BW Code") end
+ end
+ select("BW Code")
+end
 function IDE:loadWorkingProgram(source,name)
  if self.libraryName then self.libraryName.Text=name or "" end
  self.loadingTankSource=true
@@ -303,7 +483,25 @@ function IDE:loadWorkingProgram(source,name)
  self.editedDrafts[self.tankId]=true
  self:refreshSourceTitle()
 end
+function IDE:requestClose()
+ if self.closePrompt then return end
+ if self.bayCloseState then
+  local pending,save=self.bayCloseState()
+  if pending then
+   self:releaseTextFocus()
+   self.closePrompt=Confirm.show(self.frame,"UnsavedBayChanges","Apply your tank changes before closing?",{
+    {label="Apply and close",role="primary",run=function()if save() then self:close() end end},
+    {label="Discard bay changes",role="destructive",run=function()self:close()end},
+    {label="Cancel"},
+   },function()self.closePrompt=nil end)
+   return
+  end
+ end
+ self:close()
+end
 function IDE:close()
+ if self.closePrompt then self.closePrompt:Destroy();self.closePrompt=nil end
+ if self.closeBayWorkspace then self.closeBayWorkspace() end
  if self.programLibrary then self.programLibrary:close() end
  self.workbench:cancelDrag()
  self.workbench:closeBusPicker()
@@ -312,6 +510,7 @@ function IDE:close()
 	self.handbook:close()
 	self:releaseTextFocus()
 	self.frame.Visible=false
+ if self.onWorkspaceVisibility then self.onWorkspaceVisibility() end
 end
 -- Editing and pending acknowledgments belong to the selected persistent tank.
 function IDE:bind(id)
@@ -355,19 +554,24 @@ function IDE:receiveOutput(id,generation,requestId,reading)
  if output and generation==output.generation and requestId==output.requestId and serial<(output.programSerial or 0)then return end
  if output and (generation<output.generation or (generation==output.generation and requestId<output.requestId)) then return end
 	if not output or output.generation~=generation or output.requestId~=requestId or output.programSerial~=serial then
-		output={generation=generation,requestId=requestId,programSerial=serial,programKind=reading.programKind,programName=reading.programName,readings={},text=""}; self.scanOutputs[id]=output
+		output={generation=generation,requestId=requestId,programSerial=serial,programKind=reading.programKind,programName=reading.programName,readings={},lines={},text=""}; self.scanOutputs[id]=output
 	end
 	output.receivedCount=(output.receivedCount or 0)+1
  if reading.kind=="print" then output.receivedPrints=(output.receivedPrints or 0)+1 end
 	table.insert(output.readings,reading)
-	-- Bound mixed scanner diagnostics and explicit prints for one program.
-	if #output.readings>Config.MaxOutputEvents then table.remove(output.readings,1) end
-	local lines={}
-	for _,entry in output.readings do
-		local label=if entry.kind=="diagnostic" then "Log" elseif entry.kind=="print" then "print" elseif entry.angle~=nil then string.format("Scanner(%.6g) ->",entry.angle) elseif entry.kind=="scan" then "Scanner" else "Command"
-		table.insert(lines,string.format("%s • L%d • t=%.3f • %s",label,entry.line,entry.timestamp,"T"..tostring(entry.thread or 1).." • "..entry.text))
+	local label=if reading.kind=="diagnostic" then "Log" elseif reading.kind=="print" then "print"
+	 elseif reading.angle~=nil then string.format("Scanner(%.6g) ->",reading.angle)
+	 elseif reading.kind=="scan" then "Scanner" else "Command"
+	table.insert(output.lines,string.format("%s • L%d • t=%.3f • T%s • %s",label,reading.line,reading.timestamp,tostring(reading.thread or 1),reading.text))
+	if #output.readings>Config.MaxOutputEvents then
+		table.remove(output.readings,1)
+		table.remove(output.lines,1)
 	end
-	output.text="\n"..table.concat(lines,"\n")
+	if self.updateBayAvailability then
+		output.text=nil -- The integrated editor joins once when it renders the log.
+	else
+		output.text="\n"..table.concat(output.lines,"\n")
+	end
 end
 IDE.receiveScan=IDE.receiveOutput -- preserve existing callers while output now includes print
 function IDE:layoutOutput(follow)
@@ -497,6 +701,10 @@ end
 function IDE:refreshSourceTitle()
  local source=self.serverSources[self.tankId]
  self.tankCode.Visible=source~=nil
+ if self.isConfigureTank then
+  self.titleBar.Text=if self.configureTankName then "Configure Tank — "..self.configureTankName else "Configure Tank"
+  return
+ end
  self.titleBar.Text=if source then source.name..(if self.dirtyDrafts[self.tankId]then " • local draft"else " • drag to move")else "BW Editor • drag to move"
 end
 function IDE:loadTankSource(source)
@@ -525,8 +733,13 @@ function IDE:receiveRuntime(id,reading)
  if not reading.configurationResult and old then reading.configurationResult=old.configurationResult end
  self.runtimeReadings[id]=reading
  self:receiveTankSource(id,reading)
- if self.programLibrary and id==self.tankId and reading.configuration then
-  self.programLibrary:hardwareChanged(reading.configuration)
+ if id==self.tankId and reading.configuration then
+  local threads=Hardware.Tiers[reading.configuration.tier].threads
+  if self.hardwareThreads~=threads then
+   self.hardwareThreads=threads
+   self:refreshHardwareTitle()
+  end
+  if self.programLibrary then self.programLibrary:hardwareChanged(reading.configuration) end
  end
 end
 function IDE:updateHardwareWorkbench()
@@ -537,9 +750,13 @@ function IDE:updateHardwareWorkbench()
  self.workbench:update(config.devices,Hardware.Tiers[config.tier].threads,config,profile,self.configEditor.TextEditable)
 end
 
-function IDE:updateHardwarePresentation()
+function IDE:refreshHardwareTitle()
  self.hardwareButton.Text=if self.hardwarePanel.Visible then "Edit BW Code"
   elseif self.hardwareThreads then string.format("Hardware Configuration / %d threads",self.hardwareThreads) else "Hardware Configuration"
+end
+
+function IDE:updateHardwarePresentation()
+ self:refreshHardwareTitle()
  local graphical=self.hardwareDraft~=nil
   and self.lastObservedState~=nil and self.lastObservedState.tankType~=nil
  local showGraphical=graphical and not self.hardwareAdvanced
@@ -631,16 +848,27 @@ function IDE:renderRuntime()
 end
 function IDE:update(state)
  self.lastObservedState=state
- self:renderRuntime()
-	if not state then self.running=false;self.personalityRunning=false; self:renderEditorStatus(); return end
+ if self.isConfigureTank and self.configureTankName~=(state and (state.tankName or state.tankType)) then
+  self.configureTankName=state and (state.tankName or state.tankType)
+  self:refreshSourceTitle()
+ end
+ local hiddenWorkspace=self.updateBayAvailability and not self.frame.Visible
+ if not hiddenWorkspace then self:renderRuntime() end
+	if not state then
+	 self.running=false;self.personalityRunning=false
+	 if not hiddenWorkspace then self:renderEditorStatus() end
+	 return
+	end
 	self.running=state.bwRunning==true
  self.personalityRunning=self.running and state.bwProgramKind=="Personality"
-	self.toggle.Text=(state.tankType or "Tank")..(if self.running then " • BW running" else " • BW Editor")
+ if self.pendingRequest and (state.bwRequestId or 0)<self.pendingRequest then return end
+ self.pendingRequest=nil
+ if hiddenWorkspace then return end
+	self.toggle.Text="Configure Tank"
 	self.editor.TextEditable=not self.running or self.personalityRunning
-	self.run.AutoButtonColor=(not self.running or self.personalityRunning)and not self.pendingRequest
-	if self.pendingRequest and (state.bwRequestId or 0)<self.pendingRequest then return end
-	self.pendingRequest=nil
- local history=self.scanOutputs[self.tankId];local logText=history and history.text
+ local history=self.scanOutputs[self.tankId]
+ if history and history.text==nil then history.text="\n"..table.concat(history.lines,"\n") end
+ local logText=history and history.text
  local memo=self.statusMemo or{};self.statusMemo=memo
  local same=self.statusMemoTank==self.tankId and self.statusMemoLog==logText and self.statusMemoVisible==self.frame.Visible
  for _,key in statusKeys do if memo[key]~=state[key]then same=false;break end end

@@ -176,3 +176,36 @@ do
  assert(not invoke(owner,"Read",{id=duplicate.id}).ok and invoke(owner,"Read",{id=renamed.id}).ok)
  print("Independent BW program library, ownership, revisions, compatibility, and reconnect passed")
 end
+
+do
+ local packages=require("TankPackages")
+ local loadout=require("OwnedLoadout")
+ local paint=require("TankPaint")
+ local profile=assert(service:load(106))
+ local slots=profile.record.tanks[tankId].hardware.equipmentBySlot
+ local equipment=slots.Weapon
+ local nameFilter=function(name)return name end
+ local function collection(name)
+  return packages.collections(service,profile,"Save",{name=name,members={tanks={tankId},equipment={equipment},programs={}}},nameFilter)
+ end
+ local one,two=collection("First collection"),collection("Second collection")
+ assert(one.ok and two.ok and one.id~=two.id)
+ assert(not packages.collections(service,profile,"Save",{name="Foreign reference",
+  members={tanks={"foreign"},equipment={},programs={}}},nameFilter).ok)
+ local reconnected=assert(service:load(106))
+ local listed=packages.collections(service,reconnected,"List")
+ assert(#listed.collections==2 and listed.collections[2].members.equipment[1]==equipment)
+ assert(packages.collections(service,reconnected,"Delete",{id=one.id,revision=1,confirm=true}).ok)
+ assert(reconnected.record.tanks[tankId] and reconnected.record.equipmentInventory[equipment] and reconnected.record.tankPackages[two.id])
+ local oldPaint=reconnected.record.tanks[tankId].appearance.colorOverrides
+ assert(service:saveAppearance(reconnected,second))
+ assert(loadout.resolve(reconnected.record,tankId,nil,true).paint.trim==oldPaint.trim)
+ local saved=reconnected.record.tanks[tankId]
+ local plan=loadout.plan(reconnected.record,tankId,{revision=saved.revision,profileRevision=reconnected.record.revision,
+  bus=saved.configuration.bus,equipment=saved.hardware.equipmentBySlot,inheritFleet=true})
+ assert(service:saveLoadout(reconnected,plan))
+ local reopened=assert(service:load(106))
+ local stored=reopened.record.tanks[tankId].appearance
+ assert(stored.colorOverrides.trim==oldPaint.trim and paint.effective(stored,reopened.record.appearanceDefaults).trim==second.trim)
+ print("Asset collections share references and delete safely. Fleet inheritance preserves individual paint across reload.")
+end

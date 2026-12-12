@@ -40,6 +40,7 @@ local function typeof(value) return if type(value) == "table" and value.kind the
 local Enum = setmetatable({}, { __index = function(self, key)
 	local values = setmetatable({}, { __index = function(_, name) return name end }); rawset(self, key, values); return values
 end })
+local Font = {fromName=function(name,weight) return {Family=name,Weight=weight} end}
 local UDim = { new = function(scale, offset) return { Scale = scale, Offset = offset } end }
 local UDim2 = { new = function(xs, xo, ys, yo) return { X = UDim.new(xs, xo), Y = UDim.new(ys, yo) } end }
 UDim2.fromScale = function(x, y) return UDim2.new(x, 0, y, 0) end
@@ -62,8 +63,13 @@ function colorMethods:ToHSV()
  return (h/6)%1,if high==0 then 0 else delta/high,high
 end
 local colorMeta={__index=colorMethods}
+function colorMethods:Lerp(other,alpha)
+ local result={}
+ for index=1,3 do result[index]=self[index]+(other[index]-self[index])*alpha end
+ return setmetatable(result,colorMeta)
+end
 local Color3 = {
- new=function(r,g,b) return setmetatable({r or 0,g or 0,b or 0},colorMeta) end,
+ new=function(r,g,b) return setmetatable({(r or 0)*255,(g or 0)*255,(b or 0)*255},colorMeta) end,
  fromRGB=function(r,g,b) return setmetatable({r,g,b},colorMeta) end,
 }
 function Color3.fromHSV(h,s,v)
@@ -85,6 +91,7 @@ function Instance.new(class)
  if class=="TextBox" then object.FocusLost=signal();object.Focused=signal() end
  if class=="TextButton" then
   object.MouseEnter=signal(); object.MouseLeave=signal(); object.SelectionGained=signal(); object.SelectionLost=signal()
+  object.MouseButton1Down=signal();object.MouseButton1Up=signal()
  end
 	function object:GetAttribute(key) return (self.attributes or {})[key] end
 	function object:SetAttribute(key, value) self.attributes = self.attributes or {}; self.attributes[key] = value end
@@ -118,7 +125,10 @@ UIS.preferredSignal = signal()
 function UIS:GetPropertyChangedSignal() return self.preferredSignal end
 function UIS:GetFocusedTextBox() return self.focusedTextBox end
 function UIS:IsKeyDown(key) return self.heldKeys and self.heldKeys[key]==true or false end
-local GuiService = { MenuOpened = signal(), MenuClosed = signal() }
+local GuiService = Instance.new("GuiService")
+Enum.ContextActionPriority.High={Value=3000}
+local MockActions={BindActionAtPriority=function()end,UnbindAction=function()end}
+GuiService.MenuOpened=signal();GuiService.MenuClosed=signal()
 GuiService.fullRect = { Min = Vector2.zero, Max = Vector2.new(1920, 1080) }
 GuiService.safeRect = GuiService.fullRect
 function GuiService:GetInsetArea(kind)
@@ -151,6 +161,6 @@ local TextService={GetTextSize=function(_,source,size,font,bounds)
  return Vector2.new(widest,lines*size*1.2)
 end}
 local game = { ReplicatedStorage = { Shared = Shared } }
-function game:GetService(name) return ({ TextService=TextService, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end, RenderStepped=signal() } })[name] end
+function game:GetService(name) return ({ TextService=TextService, ContextActionService=MockActions, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end, RenderStepped=signal() } })[name] end
 local task = { spawn = function(callback) callback() end, defer = function(callback) callback() end, delay = function(_,callback) callback() end }
 local function warn(...) print(...) end

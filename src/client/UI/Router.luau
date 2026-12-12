@@ -1,3 +1,5 @@
+local Style = require(script.Parent.InteractionStyle)
+local Controls = require(script.Parent.Components.Controls)
 local PageScope = require(script.Parent.PageScope)
 local Router = {}
 Router.__index = Router
@@ -54,12 +56,14 @@ function Router:navigate(route, params)
 		assert(type(page) == "table" and type(page.mount) == "function" and type(page.unmount) == "function",
 			"Page must export mount and unmount")
 		assert(not self.closed, "Router is closed")
-		local layout = self.getLayout(page.layout or "standard")
+		local layout = self.getLayout(page.layout or "standard",page)
 		local content = Instance.new("Frame")
 		content.Name = route
 		content.BackgroundTransparency = 1
 		content.Size = UDim2.fromScale(1, 1)
 		content.Visible = false
+		content:SetAttribute("UsesPersistentCase",page.editor~=true)
+		Style.setTheme(content,page.uiTheme or (if route=="engineering" or route=="program" then "Engineering" else "Military"))
 
 		local context = table.clone(self.context)
 		context.router = self
@@ -72,6 +76,12 @@ function Router:navigate(route, params)
 		self.pending = candidate
 		content.Parent = layout.content
 		page.mount(context)
+		if page.unavailable then
+			local surface=Controls.panel(content,page.title or (self.menuByRoute[route] or {}).text or route)
+			surface.Position=UDim2.fromOffset(Style.metrics.windowPadding,Style.metrics.windowPadding)
+			surface.Size=UDim2.new(1,-2*Style.metrics.windowPadding,0,0)
+			Controls.status(surface,"Information",page.unavailable)
+		end
 		assert(not self.closed, "Router is closed")
 
 		local menu = self.menuByRoute[route]
@@ -82,7 +92,7 @@ function Router:navigate(route, params)
 		assert(not self.closed, "Router is closed")
 		self.active = candidate
 		content.Visible = true
-		self.showLayout(layout, page)
+		self.showLayout(layout, page, context)
 	end)
 	self.pending = nil
 	if not ok then dispose(candidate) end

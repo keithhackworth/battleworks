@@ -25,4 +25,10 @@ function Paint.color(hex)
  return Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16))
 end
 
+function Paint.effective(appearance, fleet)
+ if appearance and appearance.inheritFleet==false then return appearance.colorOverrides or Paint.Default end
+ if appearance and appearance.colorOverrides and appearance.inheritFleet~=true then return appearance.colorOverrides end
+ return fleet
+end
+
 return Paint

@@ -1,23 +1,24 @@
+local InteractionStyle=require(script.Parent.Parent.UI.InteractionStyle)
 -- Shared responsive card, typography, buttons and focus lifecycle.
 local View={}; View.__index=View
-local ink=Color3.fromRGB(237,239,224)
-local muted=Color3.fromRGB(160,176,179)
-local orange=Color3.fromRGB(240,158,69)
+local Theme=require(script.Parent.Parent.UI.Theme)
+local Palette=Theme.palettes.Military
+local ink,muted,orange=Palette.TextPrimary,Palette.TextSecondary,Palette.PrimaryAction
 local function label(parent,name,text,size,color)
  local item=Instance.new("TextLabel"); item.Name=name; item.Text=text; item.Font=Enum.Font.GothamMedium
  item.TextSize=size; item.TextColor3=color or ink; item.TextXAlignment=Enum.TextXAlignment.Left
  item.BackgroundTransparency=1; item.TextWrapped=true; item.Parent=parent
+ InteractionStyle.text(item,InteractionStyle.textRole(size),color or ink)
  return item
 end
 function View.new(context,title,subtitle)
  local self=setmetatable({context=context,buttons={},actions={},outlines={},buttonPadding={},connections={},order=0},View)
  local frame=Instance.new("Frame"); frame.Name=title; frame.AnchorPoint=Vector2.new(0,.5)
  frame.Position=UDim2.fromScale(.045,.5); frame.Size=UDim2.fromScale(.91,.9)
- frame.BackgroundColor3=Color3.fromRGB(15,25,29); frame.BackgroundTransparency=.08; frame.BorderSizePixel=0
- frame.Visible=false; frame.Parent=context.parent; self.frame=frame
+ local palette=context.inWorld and Theme.palettes.Engineering or Palette
+ InteractionStyle.surface(frame,palette.Window,palette.Border,InteractionStyle.metrics.windowRadius)
+ frame.Visible=false; frame.Parent=context.parent; self.frame=frame;self.palette=palette
  local limit=Instance.new("UISizeConstraint"); limit.MaxSize=Vector2.new(490,780); limit.Parent=frame
- local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,14); corner.Parent=frame
- local stroke=Instance.new("UIStroke"); stroke.Color=Color3.fromRGB(71,91,94); stroke.Transparency=.3; stroke.Parent=frame
  local accent=Instance.new("Frame"); accent.Name="Accent"; accent.BackgroundColor3=orange; accent.BorderSizePixel=0
  accent.Position=UDim2.fromOffset(24,22); accent.Size=UDim2.fromOffset(34,3); accent.Parent=frame
  local eyebrow=label(frame,"Eyebrow","BATTLEWORKS  /  COMMAND CENTER",10,muted)
@@ -41,7 +42,7 @@ function View:button(name,text,action,primary)
  button.Size=UDim2.new(1,-4,0,48); button.Font=Enum.Font.GothamMedium; button.TextSize=16
  button.TextXAlignment=Enum.TextXAlignment.Left; button.BorderSizePixel=0; button.AutoButtonColor=false
  button.TextColor3=if primary then Color3.fromRGB(28,34,31) else ink
- button.BackgroundColor3=if primary then orange else Color3.fromRGB(32,47,52)
+ InteractionStyle.paintAction(button,if primary then "Primary" else "Secondary",self.palette)
  button.Selectable=false; button.Parent=self.content
  local pad=Instance.new("UIPadding"); pad.PaddingLeft=UDim.new(0,16); pad.Parent=button
  self.buttonPadding[button]=pad
@@ -67,7 +68,16 @@ function View:paragraph(name,text)
  item.Size=UDim2.new(1,-8,0,0); item.AutomaticSize=Enum.AutomaticSize.Y
  return item
 end
-function View:back() return self:button("MainMenu","Back to Main Menu",self.context.home) end
+function View:back(action,caption,name)
+ local button=self:button(name or "MainMenu",caption or "Main Menu",action or self.context.home)
+ button.Parent=self.frame
+ button.AnchorPoint=Vector2.new(1,0)
+ button.Position=UDim2.new(1,-24,0,16)
+ button.Size=UDim2.fromOffset(124,34)
+ button.TextSize=13
+ self.chrome.eyebrow.Size=UDim2.new(1,-176,0,22)
+ return button
+end
 -- Do not write GuiService.SelectedObject or construct native NextSelection
 -- cycles. The Windows Studio trace stops inside that engine selection path.
 -- Menu navigation owns its index, outline and scroll position instead.
@@ -91,6 +101,7 @@ function View:moveFocus(delta)
  else self.focusIndex=(self.focusIndex-1+delta)%#self.buttons+1 end
  self:paintFocus()
  local button=self.buttons[self.focusIndex]
+ if button.Parent~=self.content then return end
  local top=button.AbsolutePosition.Y-self.content.AbsolutePosition.Y
  local bottom=top+button.AbsoluteSize.Y
  local viewport=self.content.AbsoluteSize.Y

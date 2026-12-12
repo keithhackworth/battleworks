@@ -251,7 +251,7 @@ function C.fromCategories(draft,vehicle,tier)
    if angle==UnplacedScanner then continue end
    local name="sensor"..angle
    local lensAllocation=if requested then (if requested[name] then requested[name].allocation else 0) else allocation
-   local range,coneWidth=C.scannerGeometry(sensor,if multi then lensAllocation else allocations.scanners,tuning.scanners)
+   local range,coneWidth=C.scannerGeometry(sensor,lensAllocation,tuning.scanners)
    config.devices[name]={bus=bus(name),allocation=lensAllocation,acquisition=sensor.Acquisition,
     range=range,distancePercent=sensor.DistancePercent,coneWidth=coneWidth,
     cooldown=sensor.Cooldown,originHeight=sensor.OriginHeight}

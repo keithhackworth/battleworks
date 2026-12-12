@@ -79,7 +79,7 @@ function Scene:read()
  table.clear(self.records)
  for id,tank in self.tanks do
   local hitbox=tank.hitbox
-  self.records[hitbox]={state=tank.state,id=id,playerName=tank.playerName,tankName=tank.tankName or tank.kind,teamId=tank.teamId,arenaMatchId=tank.arenaMatchId,arenaTeam=tank.arenaTeam}
+  self.records[hitbox]={state=tank.state,id=id,playerName=tank.playerName,tankName=tank.tankName or tank.kind,teamId=tank.teamId,specificStart=tank.specificStart~=nil,arenaMatchId=tank.arenaMatchId,arenaTeam=tank.arenaTeam}
   collect(self,hitbox)
  end
  for target in self.targets do collect(self,target) end

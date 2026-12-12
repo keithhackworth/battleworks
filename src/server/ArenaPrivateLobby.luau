@@ -5,6 +5,8 @@ local Metadata=require(Shared.ArenaWorldMetadata)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Setup=require(script.Parent.ArenaMatchSetup)
 local Match=require(script.Parent.ArenaMatch)
+local Specific=require(script.Parent.SpecificTankDeployment)
+local Rewards=require(script.Parent.RewardPolicy)
 local Lobby={}
 Lobby.__index=Lobby
 
@@ -203,11 +205,23 @@ function Lobby:readiness(actor,tank,assets,selection)
   profileRevision=self.options.profileRevision and self.options.profileRevision(actor)}
 end
 
+local function authoredRoster(configuration,lobby)
+ local starts=Specific.compile(configuration.world.document,configuration.mode.id,Specific.geometry(configuration.world.bodies))
+ local seats={}
+ for user,member in lobby.members do table.insert(seats,{userId=user,team=member.team}) end
+ table.sort(seats,function(a,b)return a.userId<b.userId end)
+ return Specific.slots(starts,seats,configuration.format.teams,configuration.checked.rules)
+end
+
 function Lobby:start(service,lobby)
  assert(not lobby.match or lobby.match.state=="Results","A match is already running")
  local configuration=self:selection(service,lobby,lobby.rules)
  local rules=configuration.checked.rules
- local slots,keys={},{}
+ local format=configuration.format
+ local authored,claimed=authoredRoster(configuration,lobby)
+ local authoredPlayers={}
+ for _,slot in authored or {} do if slot.userId then authoredPlayers[slot.userId]=slot.tank end end
+ local slots,keys=authored or {},{}
  local function add(user,kind,tankId,team,id,ready)
   local mode=configuration.mode
   local tank,reason,assets=self.options.setup.resolveTank(user or lobby.host,{kind=kind,tankId=tankId},mode,rules)
@@ -236,15 +250,25 @@ function Lobby:start(service,lobby)
  end
  for user,member in lobby.members do
   assert(self.options.present(user),"A participant disconnected")
-  add(user,"Player",member.tankId,member.team,"player_"..user,member.ready)
+  if claimed and claimed[user] then
+   assert(member.ready and same(member.ready,self:readiness(user,authoredPlayers[user],nil,configuration)),
+    "Confirm readiness for the authored tank")
+  else add(user,"Player",member.tankId,member.team,"player_"..user,member.ready) end
  end
  for index,bot in lobby.bots do add(nil,bot.kind,bot.tankId,bot.team,"bot_"..index) end
+ if authored and configuration.runtime.validateTank then
+  for _,slot in slots do
+   if slot.authoredStart then
+    local ok,reason=configuration.runtime.validateTank(slot.tank,configuration.mode,rules,slot)
+    assert(ok,slot.id..": "..(reason or "Tank is incompatible"))
+   end
+  end
+ end
  table.sort(slots,function(a,b)return a.id<b.id end)
  if configuration.runtime.validateParticipants then
   local ok,reason=configuration.runtime.validateParticipants(slots,rules)
   assert(ok,reason)
  end
- local format=configuration.format
  if next(format.teams) then
   local counts={}
   for _,slot in slots do
@@ -271,6 +295,7 @@ function Lobby:start(service,lobby)
  end
  local config=Match.configuration({id=id,classification="Private",hostUserId=lobby.host,format=lobby.format,
   publicationId=if lobby.world.kind=="Game" then lobby.world.id else nil,
+  rewardPolicy=if authored then Rewards.pin(nil,configuration.mode.id,false) else nil,
   world={version=worldVersion,document=configuration.world.document,metadata=configuration.world.metadata},
   mode=configuration.mode,modeVersion=lobby.mode.version,rules=configuration.checked.rules,objectives=configuration.checked.objectives,
   teams=format.teams,minPlayers=format.minPlayers,maxPlayers=format.maxPlayers,participants=slots,teamNames=configuration.world.teamNames})
@@ -394,7 +419,9 @@ function Lobby:request(service,actor,action,args)
    member.tankId=args.id;member.ready=nil
   elseif action=="Ready" then
    local selected=self:selection(service,lobby,lobby.rules)
-   local tank,reason,assets=self.options.setup.resolveTank(actor,{kind="Player",tankId=member.tankId},selected.mode,selected.checked.rules)
+   local tank,reason,assets
+   for _,slot in authoredRoster(selected,lobby) or {} do if slot.userId==actor then tank=slot.tank;break end end
+   if not tank then tank,reason,assets=self.options.setup.resolveTank(actor,{kind="Player",tankId=member.tankId},selected.mode,selected.checked.rules) end
    assert(tank,reason)
    if selected.runtime.validateTank then
     local valid,issue=selected.runtime.validateTank(tank,selected.mode,selected.checked.rules,{kind="Player",userId=actor})

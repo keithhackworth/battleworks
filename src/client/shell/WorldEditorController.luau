@@ -392,6 +392,15 @@ function Controller.new(context)
    self:refresh()
   end)
  end)
+ action(view.configureSpecificTank.Activated,function()
+  local marker=self:selected()
+  if not marker or marker.kind~="SpecificTankStart" or self.closeSpecificTank then return end
+  local document=self.state.document
+  self.closeSpecificTank=require(script.Parent.SpecificTankEditor).open(self.frame,Markers.get(marker,"tank"),function(draft)
+   if self.state.document~=document or self:selected()~=marker then return false end
+   return self:perform(function()Markers.set(marker,"tank",draft)end,"Specific Tank Start updated.")
+  end,function()self.closeSpecificTank=nil end)
+ end)
  for key,record in view.markerFields do
   action(record.field.FocusLost,function()
    local entry=self:selected()
@@ -2507,11 +2516,13 @@ function Controller:enter(playtest)
   self:begin(input,processed and not mouse,if mouse then self:inputPoint(input) else nil)
  end
  connect(self.view.viewport.InputBegan,function(input)
+  if self.closeSpecificTank then return end
   if demoOwnsCursor() then return end
   if input.UserInputType==Enum.UserInputType.MouseButton1 then beginPointer(input,false,true)
   else self:beginCamera(input,self:inputPoint(input)) end
  end)
  connect(UIS.InputBegan,function(input,processed)
+  if self.closeSpecificTank then return end
   if demoOwnsCursor() then return end
   if input.UserInputType==Enum.UserInputType.Keyboard then self:key(input,processed) else beginPointer(input,processed) end
  end)
@@ -2619,6 +2630,7 @@ function Controller:confirmLeave(proceed)
  else proceed() end
 end
 function Controller:exit()
+ if self.closeSpecificTank then self.closeSpecificTank() end
  self.arenaPermissionCheck=nil
  if not self.view.arenaDialog.testing then self.view.arenaDialog:hide(true) end
  self.view:resetPresentation()

@@ -181,7 +181,9 @@ end
 local reentryDraft='print("unsaved re-entry draft")'
 named("Source").Text=reentryDraft
 named("Source"):GetPropertyChangedSignal("Text"):Fire()
+GuiService.SelectedObject=named("ToggleBW")
 exitAndEnter(3,4)
+check(GuiService.SelectedObject==nil,"exit clears tank-owned GUI selection without a click")
 remotes.BWRuntimeState.OnClientEvent:Fire("public:1",{controlEpoch=4,generation=state.generation,requestId=0,
  source={text='print("stock")',kind="Personality",name="Stock"}})
 check(named("Source").Text==reentryDraft,"re-entering the same seat preserves an unsaved draft when source arrives")
@@ -373,17 +375,20 @@ state.controlEpoch=30;state.controlMode="Manual";state.bwRunning=false
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 remotes.RoyaleControl.OnClientEvent:Fire({revision=119,mode="Tank",selected="public:1",epoch=30,controlMode="Manual",personality="Marauder"})
 check(client.modeSwitch.Visible and client.modeSwitch.Text:find("MANUAL",1,true),"large bottom switch reflects automatic Manual entry")
-local gear=named("ZoneConfigurationGear")
-check(not gear.Visible,"gear is hidden while manually driving outside a zone")
+local appearanceTab=named("ConfigureAppearance")
+check(not appearanceTab.Active and editorToggle.Text=="Configure Tank","the permanent Configure Tank entry replaces the gear")
 state.configurationZone="config:west"
 client.battle.inputController:setMouseMode("Mouse Direct")
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
-check(gear.Visible and UIS.MouseIconEnabled,"server zone snapshot displays the gear and releases Mouse Direct cursor")
-gear.Activated:Fire()
-local zoneGui=named("ZoneGarage")
-check(zoneGui.DisplayOrder>101,"the configuration popup draws above the BattleWorks menu")
+check(appearanceTab.Active and UIS.MouseIconEnabled,"server zone snapshot enables appearance and releases Mouse Direct cursor")
+local function openBay()
+ if not named("EditorPanel").Visible then editorToggle.Activated:Fire() end
+ named("ConfigureHardware").Activated:Fire()
+end
+openBay()
+local zoneGui=named("TankHardwareWorkspace")
 local zoneRequest=requests[#requests]
-check(zoneGui.Enabled and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"gear opens the existing Garage for the current lease")
+check(zoneGui.Visible and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"the Hardware tab opens Garage inside the editor using the current lease")
 local bayFrame=named("Tank Configuration")
 local bayContent=named("ConfigurationContent")
 local bayTabs=named("ConfigurationTabs")
@@ -397,14 +402,18 @@ check(named("HardwareContents").Visible and not named("BusContents").Visible and
 for _,size in {Vector2.new(1180,820),Vector2.new(640,310),Vector2.new(342,650)} do
  bayFrame.AbsoluteSize=size
  bayFrame:GetPropertyChangedSignal("AbsoluteSize"):Fire()
- check(bayContent.Position.X.Offset>bayTabs.Size.X.Offset and size.Y+bayContent.Size.Y.Offset>100
+ check(not bayTabs.Visible and bayContent.Position.X.Offset<20 and size.Y+bayContent.Size.Y.Offset>100
   and bayContent.Position.Y.Offset+bayContent.Size.Y.Offset<actionBar.Position.Y.Offset,
-  "the right content fits between the fixed tabs and action bar")
+  "the embedded content uses the full width between the top tabs and action bar")
 end
 local beforeTabs=#requests
+check(not baySave.Active,"a clean bay leaves Apply disabled")
+check(named("ZoneDrivetrain").Parent.Name=="MobilityEquipmentRow" and named("ZoneWeapon").Parent.Name=="WeaponEquipmentRow",
+ "equipment actions are embedded in their matching rows")
 named("ZoneDrivetrain").Activated:Fire()
+check(baySave.Active,"changing eligible equipment enables Apply")
 named("ZoneWeapon").Activated:Fire()
-named("TabBus").Activated:Fire()
+named("ConfigureBus").Activated:Fire()
 check(named("BusContents").Visible and not named("HardwareContents").Visible
  and baySave.Parent==actionBar and named("CloseConfiguration").Parent==actionBar
  and named("AcceptTankAssignment").Parent==actionBar,"tab changes keep all actions in the fixed action bar")
@@ -433,7 +442,7 @@ local tuneTouch={UserInputType=Enum.UserInputType.Touch,KeyCode=Enum.KeyCode.Unk
 tuningSlider.InputBegan:Fire(tuneTouch)
 UIS.InputEnded:Fire(tuneTouch)
 check(#requests==beforeSliders and beforeSliders==beforeTabs,"tab and slider changes send no server requests")
-named("TabAppearance").Activated:Fire()
+named("ConfigureAppearance").Activated:Fire()
 check(named("AppearanceContents").Visible and not named("BusContents").Visible,"Appearance is the only visible content tab")
 for _,widget in created do
  if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#AA5032" end
@@ -456,7 +465,7 @@ for _,widget in created do
  if widget.Name=="Done" and widget.Parent==pickerPanel then widget.Activated:Fire() end
 end
 check(not pickerPanel.Visible,"Done collapses the picker before applying the configuration")
-named("TabHardware").Activated:Fire()
+named("ConfigureHardware").Activated:Fire()
 check(#requests==beforeTabs and named("HardwareContents").Visible,"returning to Hardware retains the pending draft")
 baySave.Activated:Fire()
 check(requests[#requests].name=="SaveZone" and requests[#requests].args[2]==30,"Apply sends the draft through the live lease route")
@@ -467,11 +476,11 @@ check(payload.allocations.weapon==40 and payload.allocations.drivetrain==20 and 
 local customPaint=payload.paint
 check(customPaint and customPaint.primary=="AA5032" and customPaint.secondary=="008080" and customPaint.trim=="FFBD59",
  "Apply sends all three validated cosmetic colors through the bay")
-named("TabAppearance").Activated:Fire()
+named("ConfigureAppearance").Activated:Fire()
 for _,widget in created do
  if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#112233" end
 end
-named("TabBus").Activated:Fire()
+named("ConfigureBus").Activated:Fire()
 local beforeConfirm=#requests
 named("AcceptTankAssignment").Activated:Fire()
 check(named("AssignmentConfirmation").Visible and named("AssignmentConfirmation").Text:find("one%-time"),"starter selection opens a permanent assignment confirmation")
@@ -485,27 +494,43 @@ check(requests[#requests].name=="AcceptAssignmentZone" and requests[#requests].a
  and requests[#requests].args[3].paint.primary=="112233" and requests[#requests].args[3].kind=="Rattler"
  and requests[#requests].args[3].allocations.weapon==40 and not named("AcceptTankAssignment").Visible,
  "confirmation sends all pending sections and hides the consumed assignment action")
-named("CloseConfiguration").Activated:Fire()
+named("CloseEditor").Activated:Fire()
 access="Borrower"
-gear.Activated:Fire()
+openBay()
 check(not named("TabAppearance").Visible and not named("ZoneDrivetrain").Visible and not named("ZoneWeapon").Visible
  and not baySave.Visible and not named("AcceptTankAssignment").Visible,
  "borrowers see installed hardware and bus information without edit or assignment controls")
-named("CloseConfiguration").Activated:Fire()
+named("CloseEditor").Activated:Fire()
 access="Owner"
-gear.Activated:Fire()
+openBay()
 check(named("TabAppearance").Visible and named("TabBus").Visible and not named("ZoneDrivetrain").Visible
  and baySave.Visible and not named("AcceptTankAssignment").Visible,
  "owners can apply bus and appearance changes while equipment and assignment stay locked")
-named("TabAppearance").Activated:Fire()
+named("ConfigureAppearance").Activated:Fire()
 check(named("OwnedTankName").Text=="Merlin" and named("OwnedTankName").Visible,"the existing rename control is in Appearance")
+for _,widget in created do
+ if widget.Name=="primary" and widget.Parent.Name=="TankPaint" then widget.Text="#112233" end
+end
+named("CloseEditor").Activated:Fire()
+check(named("UnsavedBayChanges").Parent~=nil,"closing dirty appearance prompts before discarding")
+for _,widget in created do
+ if widget.Name=="Cancel" then
+  local ancestor=widget.Parent
+  while ancestor and ancestor~=named("UnsavedBayChanges") do ancestor=ancestor.Parent end
+  if ancestor then widget.Activated:Fire();break end
+ end
+end
+check(zoneGui.Visible,"cancel preserves the open bay draft")
+
 access="Recruit"
 local beforeAuto=#requests
 client.modeSwitch.Activated:Fire()
 check(#requests==beforeAuto,"Auto button is inhibited in the protected zone")
 state.configurationZone=nil
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
-check(not gear.Visible and not zoneGui.Enabled and not client.battle.inputController.externalControl and not UIS.MouseIconEnabled,"leaving closes Garage, resumes manual input, and restores Mouse Direct capture")
+check(not appearanceTab.Active and not zoneGui.Visible and client.battle.inputController.externalControl,"leaving closes the bay and keeps controls suspended while Configure Tank is open")
+named("CloseEditor").Activated:Fire()
+check(not client.battle.inputController.externalControl and not UIS.MouseIconEnabled,"closing Configure Tank restores manual controls and mouse capture")
 client.modeSwitch.Activated:Fire()
 check(requests[#requests].name=="RoyaleControl"and requests[#requests].args[1]=="Auto"and requests[#requests].args[4]==30,"switch requests Auto using current authoritative lease")
 local sourceRequested=false
@@ -595,9 +620,16 @@ named("ApplyProgram").Activated:Fire()
 check(named("ProgramConfirmation").Visible,"replacing a dirty draft asks first")
 named("Discard").Activated:Fire()
 check(named("Source").Text==libraryProgram.source and requests[#requests].name~="BWRun","applying incompatible source does not execute it")
-named("ProgramLibrary").Activated:Fire()
+check(named("ProgramLibraryPanel").Visible,"Use Program keeps the library open")
+local beforeEditing=#requests
+named("EditSelectedProgram").Activated:Fire()
+local ranWhileEditing=false
+for index=beforeEditing+1,#requests do if requests[index].name=="BWRun" then ranWhileEditing=true end end
+check(named("TankConfigurationBody").Visible and not named("ProgramLibraryPanel").Visible and not ranWhileEditing,
+ "Edit in BW Code opens the selected source without submitting Run")
+named("File").Activated:Fire()
+check(named("BWFileMenu").Visible and named("AutosaveProgram").Parent==named("BWFileMenu"),"code File menu owns autosave")
 named("AutosaveProgram").Activated:Fire()
-named("ClosePrograms").Activated:Fire()
 named("Source").Text="with thread("
 named("Source"):GetPropertyChangedSignal("Text"):Fire()
 named("Run").Activated:Fire()
@@ -613,12 +645,13 @@ local function acceptLastRun()
  frame(1/30)
 end
 acceptLastRun()
-named("ProgramLibrary").Activated:Fire()
+named("ConfigureBW Code").Activated:Fire()
+named("File").Activated:Fire()
 named("NewProgram").Activated:Fire()
 named("Source").Text="print(23)"
 named("Source"):GetPropertyChangedSignal("Text"):Fire()
 named("Run").Activated:Fire()
-check(#libraryWrites==1 and named("ProgramLibraryPanel").Visible and named("ProgramName").Text=="",
+check(#libraryWrites==1 and named("BWFileMenu").Visible and named("ProgramName").Visible and named("ProgramName").Text=="",
  "an unnamed program prompts for an autosave destination before submission")
 named("ProgramName").Text="Separate experiment"
 named("SaveProgram").Activated:Fire()
@@ -640,6 +673,52 @@ named("Save").Activated:Fire()
 duringLibrarySave=nil
 check(libraryWrites[4].source=="print(25)" and named("Source").Text=="print(26)",
  "a save-before-replace acknowledgement cannot discard a newer edit")
+
+do
+ ownedState.bwRunning=true
+ ownedState.controlMode="Auto"
+ remotes.Snapshot.OnClientEvent:Fire({["owned:101:merlin"]=ownedState},{})
+ frame(1/30)
+ local panel=named("EditorPanel")
+ local position,size=panel.Position,panel.Size
+ local before=#requests
+ named("ProgramLibrary").Activated:Fire()
+ check(named("ProgramLibraryPanel").Visible and not named("TankConfigurationBody").Visible,"Programs uses the shared panel without a code editor")
+ check(named("SaveProgram").Parent==named("BWFileMenu") and named("EditSelectedProgram").Visible~=false,"library offers editing without the working file controls")
+ check(named("ConfigurationTabs").Position.Y.Offset>=31 and named("EditorTitleBar").Text:find("Configure Tank",1,true),"Configure Tank title clears the tab strip")
+ panel.AbsoluteSize=Vector2.new(320,260);panel:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ local listSize=named("SavedPrograms").Size.Y
+ check(150*listSize.Scale+listSize.Offset>=65,"compact Programs retains a usable list")
+
+ named("CompatibilityFilter").Activated:Fire()
+ named("ConfigureHardware").Activated:Fire()
+ check(named("HardwarePanel").Visible,"Hardware can inspect while BW runs")
+ named("ConfigureBus").Activated:Fire()
+ check(named("HardwarePanel").Visible,"Bus retains the existing read-only hardware view in motion")
+ check(not named("ConfigureAppearance").Active,"Appearance still requires an authorized blue-zone lease")
+ named("ConfigureBW Guide").Activated:Fire()
+ check(named("BWGuideContent").Visible and not named("CloseHandbook").Visible,"the handbook renders as the guide tab")
+ named("ConfigureBW Code").Activated:Fire()
+ check(named("Source").Text=="print(26)" and named("Stop").Visible,"returning to BW Code preserves the draft and execution controls")
+ panel.AbsoluteSize=Vector2.new(550,395);panel:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ local sourceScroll=named("SourceScroll")
+ local function y(offset,bodyHeight) return offset.Scale*bodyHeight+offset.Offset end
+ local bodyHeight=395+named("ConfigurationContentArea").Size.Y.Offset
+ check(y(sourceScroll.Position.Y,bodyHeight)+y(sourceScroll.Size.Y,bodyHeight)<y(named("OlderLogs").Position.Y,bodyHeight),
+  "split source viewport and horizontal scrollbar end above log paging controls")
+ panel.AbsoluteSize=Vector2.new(320,260);panel:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ local sourceSize=named("SourceScroll").Size.Y
+ check(150*sourceSize.Scale+sourceSize.Offset>=78,"compact source editor retains a usable text area")
+ named("ToggleBWConsole").Activated:Fire()
+ check(named("OutputScroll").Visible and not named("SourceScroll").Visible,"compact console can be inspected separately")
+ named("ToggleBWConsole").Activated:Fire()
+
+ check(panel.Position==position and panel.Size==size,"none of the tabs changes the shared window dimensions or position")
+ for index=before+1,#requests do
+  check(requests[index].name~="BWRun" and requests[index].name~="BWStop","tabs never submit an execution command")
+ end
+end
+
 
 
 

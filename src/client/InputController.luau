@@ -11,7 +11,10 @@ function Controller.new(gui, onRelease)
 	local self = setmetatable({ preference = "Auto", mode = nil, suspended = false, focused = true,
 		menuOpen = false, onRelease = onRelease, hiddenTouchGuis = {}, controls = nil, restoreMovement = false, textEntryOwners = {} }, Controller)
 	self.providers = {
-		KeyboardMouse = require(script.Parent.KeyboardMouseInput).new(),
+		KeyboardMouse = require(script.Parent.KeyboardMouseInput).new(function()
+			self.focused=true
+			self:refreshSuspension()
+		end),
 		Touch = require(script.Parent.TouchInput).new(gui, { turretDeadZone = 0.15, driveDeadZone = 0.15 }),
 		Gamepad = require(script.Parent.GamepadInput).new(),
 	}
@@ -63,7 +66,12 @@ function Controller.new(gui, onRelease)
 	GuiService.MenuClosed:Connect(function() self.menuOpen = false; self:refreshSuspension() end)
 	local player = Players.LocalPlayer
 	local function updateStudioDemo()
-		self.studioDemoOpen = player:GetAttribute("BattleWorksUIDemoOpen") == true
+		self.studioDemoOpen = player:GetAttribute("BattleWorksUIDemoOpen") == true or player:GetAttribute("BattleWorksLegacyNavigationOpen")==true
+		if self.playerGui and self.characterControl then
+			if self.studioDemoOpen then self:disableDefaultMovement()
+			elseif not self.textEntryActive then self:restoreDefaultMovement() end
+		end
+		self:refreshProximityPrompts()
 		self:refreshSuspension()
 		if self.studioDemoOpen then
 			self.providers.KeyboardMouse:setExternalOrbit(false)
@@ -71,10 +79,11 @@ function Controller.new(gui, onRelease)
 		end
 	end
 	player:GetAttributeChangedSignal("BattleWorksUIDemoOpen"):Connect(updateStudioDemo)
+	player:GetAttributeChangedSignal("BattleWorksLegacyNavigationOpen"):Connect(updateStudioDemo)
 	updateStudioDemo()
 	self.playerGui = player:WaitForChild("PlayerGui")
 	self.playerGui.ChildAdded:Connect(function(child)
-  if self.textEntryActive or self.characterControl==false or (self.mode == "Touch" and not self.characterControl) then self:hideDefaultTouch(child) end
+  if self.studioDemoOpen or self.textEntryActive or self.characterControl==false or (self.mode == "Touch" and not self.characterControl) then self:hideDefaultTouch(child) end
 	end)
 	self:refreshMode()
 	-- PlayerModule may arrive after our LocalScript. Never block tank startup on it.
@@ -84,7 +93,7 @@ function Controller.new(gui, onRelease)
 		local ok, controls = pcall(function() return require(module):GetControls() end)
 		if ok then
 			self.controls = controls
-			if self.textEntryActive or self.characterControl==false or (self.mode == "Touch" and not self.characterControl) then self:disableDefaultMovement() end
+			if self.studioDemoOpen or self.textEntryActive or self.characterControl==false or (self.mode == "Touch" and not self.characterControl) then self:disableDefaultMovement() end
 		else
 			warn("BattleWorks: could not access default movement controls", controls)
 		end
@@ -135,7 +144,7 @@ function Controller:release()
 end
 function Controller:setCharacterControl(enabled)
  self.characterControl=enabled==true
- if self.characterControl and not self.textEntryActive then self:restoreDefaultMovement()else self:disableDefaultMovement()end
+ if self.characterControl and not self.textEntryActive and not self.studioDemoOpen then self:restoreDefaultMovement()else self:disableDefaultMovement()end
  self:setExternalControl(self.characterControl)
 end
 function Controller:setExternalControl(enabled)
@@ -169,7 +178,7 @@ function Controller:refreshMode()
 	self.button.Text = "Input: " .. self.preference .. (if self.preference == "Auto" then " / " .. self.mode else "") .. "  ›"
 end
 function Controller:refreshProximityPrompts()
- if self.tankPromptsSuppressed or self.textEntryActive then
+ if self.tankPromptsSuppressed or self.textEntryActive or self.studioDemoOpen then
   if not self.promptService then
    local service=game:GetService("ProximityPromptService")
    if service then
@@ -196,7 +205,7 @@ function Controller:setTextEntryFocus(owner,focused)
  self:release()
  if self.textEntryActive then
   self:disableDefaultMovement()
- elseif self.characterControl==true or (self.characterControl==nil and self.mode~="Touch")then self:restoreDefaultMovement()end
+ elseif not self.studioDemoOpen and (self.characterControl==true or (self.characterControl==nil and self.mode~="Touch")) then self:restoreDefaultMovement()end
  self:refreshProximityPrompts()
  self:refreshSuspension()
 end

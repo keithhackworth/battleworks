@@ -19,6 +19,8 @@ During native authoring acceptance, verify editor focus and cancellation, marker
 
 These gates still require native or hosted evidence. The existing automated suites support regression testing of these flows.
 
+The [UI consistency audit and phased plan](../ui/APPLICATION_SHELL.md#ui-consistency-audit-and-delivery-plan) records compact Configure Tank layout and draft-loss risks. Proposed MVP work pairs a thin UI foundation with those fixes and requires native Studio acceptance before visual sign-off.
+
 ## Player lifecycle hardening status
 
 Automated coverage exercises starter ownership, blue-bay changes, Motor Pool drafts, Training Grounds leases and BW, package validation and application, and simulated public and private Arena admission and results. Library recovery covers interrupted acknowledgements and a save committing during departure. Package regression coverage includes preserving drafts after rejection and preventing a borrower from taking a seat during a configuration commit.

@@ -116,7 +116,7 @@ local function fieldType(kind,entity,root,leaf)
   if root=="properties" and leaf then
    local field=definition and definition.fields[leaf]
    if field and not markerFields[leaf] then
-    return ({id="string",number="number",integer="number",text="string",boolean="boolean",choice="string",enum="string"})[field.kind]
+    return ({id="string",number="number",integer="number",text="string",boolean="boolean",tank="table",choice="string",enum="string"})[field.kind]
    end
   end
   if root=="name" or root=="position" or root=="heading" or definition.fields[root] then

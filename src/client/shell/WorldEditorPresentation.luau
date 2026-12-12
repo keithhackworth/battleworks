@@ -705,9 +705,12 @@ function Presentation.install(view, context, ui)
 	view.startPlacement.Text = "Place Next Start Zone"
 	view.startDetails = text(inspector, "StartZoneDetails", "", 38)
 	view.markerFields = {}
+	view.configureSpecificTank=button(groups.Placement,"ConfigureSpecificTank","Configure tank")
+	view.configureSpecificTank.LayoutOrder=150
+	view.configureSpecificTank.Visible=false
 	local properties = {}
 	for _, definition in Markers.types do
-		for key, field in definition.fields or {} do properties[key] = field end
+		for key, field in definition.fields or {} do if field.kind~="tank" then properties[key] = field end end
 	end
 	local keys = {}
 	for key in properties do table.insert(keys,key) end
@@ -923,6 +926,7 @@ function Presentation.install(view, context, ui)
 			if visible then record.label.Text=definition.fields[key].label end
 		end
 		self.brushPanel.Visible = current == "Terrain"
+		self.configureSpecificTank.Visible=start and selection~=nil and selection.kind=="SpecificTankStart"
 		self.startDetails.Visible = start
 		self.selected.Visible = not browsing and current ~= "Terrain" and (selected or not start)
 		self.objectActions.Visible = not browsing and selected and current ~= "Terrain"

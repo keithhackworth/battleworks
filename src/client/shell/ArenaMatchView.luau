@@ -1,4 +1,6 @@
 -- Presentation is shared by an editor overlay and a future standalone HUD.
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.Parent.UI.Theme).palettes.Engineering
 local View={}
 local function sorted(record)
  local keys={}
@@ -31,10 +33,8 @@ function View.createScoreBar(parent)
  bar.AnchorPoint=Vector2.new(.5,0)
  bar.Position=UDim2.new(.5,0,0,8)
  bar.Size=UDim2.new(.9,0,0,30)
- bar.BackgroundColor3=Color3.fromRGB(31,40,25)
- bar.TextColor3=Color3.fromRGB(255,224,140)
- bar.Font=Enum.Font.GothamBold
- bar.TextSize=14
+ Style.surface(bar,Palette.Panel,Palette.Border,Style.metrics.controlRadius)
+ Style.text(bar,"Telemetry",Palette.TextPrimary)
  bar.TextTruncate=Enum.TextTruncate.AtEnd
  bar.BorderSizePixel=0
  bar.ZIndex=30
@@ -198,8 +198,8 @@ function View.updateRaceMarker(marker,match,parent)
   gui.Name="ArenaNextCheckpoint";gui.Adornee=anchor;gui.AlwaysOnTop=true
   gui.Size=UDim2.fromOffset(160,25);gui.MaxDistance=350;gui.Parent=parent
   local label=Instance.new("TextLabel")
-  label.Size=UDim2.fromScale(1,1);label.BackgroundColor3=Color3.fromRGB(44,57,35);label.BackgroundTransparency=.25
-  label.TextColor3=Color3.fromRGB(255,224,140);label.TextSize=13;label.Parent=gui
+  label.Size=UDim2.fromScale(1,1);label.BackgroundColor3=Palette.Panel;label.BackgroundTransparency=.25
+  Style.text(label,"Caption",Palette.TextPrimary);label.Parent=gui
   marker={anchor=anchor,gui=gui,label=label}
  end
  local point=target.nextPosition

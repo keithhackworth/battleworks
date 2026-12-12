@@ -276,6 +276,34 @@ do
  session.OnServerEvent:Fire(first,"Leave",8);advance(4)
 end
 do
+ advance(60)
+ local world=require("WorldEditorDocument").editorFresh()
+ world.id="authored_tank_sandbox"
+ local markers=require("GameplayMarkers")
+ local start=require("SpecificTankStart")
+ local driver=markers.new("SpecificTankStart","driver",-36,0)
+ driver.heading=90
+ local enemy=markers.new("SpecificTankStart","enemy",36,0)
+ enemy.properties.tank=start.default("Raptor","mobility.wheels","weapon.gatling")
+ enemy.properties.tank.affiliation="Enemy"
+ enemy.properties.tank.controller="BW"
+ enemy.properties.tank.source="wait_for_clock(get_clock().time + 100)"
+ enemy.properties.tank.autoStart=true
+ world.gameplay.markers={driver,enemy}
+ local result=worlds.OnServerInvoke(first,"Save",{document=world,revision=0})
+ check(result.ok,"save authored tanks: "..tostring(result.message))
+ result=worlds.OnServerInvoke(first,"SandboxPlay",{id=world.id,revision=1})
+ check(result.ok,"launch authored tanks: "..tostring(result.message))
+ session.OnServerEvent:Fire(first,"Enter",9);advance(4)
+ local prefix="sandbox:"..first.UserId..":specific:"
+ local playerState,targetState=snapshots[prefix.."driver"],snapshots[prefix.."enemy"]
+ check(playerState and playerState.position.X==-36 and math.abs(playerState.yaw+math.pi/2)<.001,"player uses the authored position and heading")
+ check(targetState and targetState.position.X==36 and targetState.weaponId=="weapon.gatling" and targetState.bwRunning,
+  "the independent target uses its own equipment and auto-starts BW")
+ session.OnServerEvent:Fire(first,"Leave",10);advance(4)
+ check(not snapshots[prefix.."driver"] and not snapshots[prefix.."enemy"],"leaving removes both authored tanks")
+end
+do
  local geometry=require("WorldObjectGeometry")
  local contacts=require("VehicleContacts")
  local settings=require("WorldSettings")

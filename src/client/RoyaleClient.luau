@@ -1,6 +1,8 @@
+local MenuStyle=require(script.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.UI.Theme).palettes.Engineering
 -- One simulator client, with the existing shell for leaving/rejoining the arena.
 local Client={}
-function Client.start(inLab)
+function Client.start(inLab,legacyCase)
  local Players=game:GetService("Players")
  local UIS=game:GetService("UserInputService")
  local Actions=game:GetService("ContextActionService")
@@ -33,7 +35,7 @@ function Client.start(inLab)
  local battle=require(script.Parent.BattleClient).new(function()request("Exit")end,{royale=true})
  local playerGui=Players.LocalPlayer:WaitForChild("PlayerGui")
  local gui=Instance.new("ScreenGui");gui.Name="RoyaleOnFoot";gui.ResetOnSpawn=false;gui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets;gui.Parent=playerGui
- local hint=Instance.new("TextLabel");hint.Size=UDim2.new(1,-40,0,48);hint.Position=UDim2.new(0,20,0,8);hint.BackgroundColor3=Color3.fromRGB(24,31,35);hint.BackgroundTransparency=.2;hint.TextColor3=Color3.fromRGB(237,239,224);hint.TextSize=16;hint.TextWrapped=true;hint.Font=Enum.Font.GothamMedium;hint.Parent=gui
+ local hint=Instance.new("TextLabel");hint.Size=UDim2.new(1,-40,0,48);hint.Position=UDim2.new(0,20,0,8);hint.BackgroundColor3=Palette.Panel;hint.BackgroundTransparency=.2;hint.TextColor3=Color3.fromRGB(237,239,224);hint.TextSize=16;hint.TextWrapped=true;MenuStyle.text(hint,"Body",Palette.TextPrimary);hint.Parent=gui
  hint.Text=(if inLab then "INNOVATION LAB" else "THE PLAYGROUND").." • Hold Shift to run • E / controller X / touch prompt to enter a nearby tank"
  local chat=if not inLab then require(script.Parent.PlaygroundChat).new(playerGui,battle.inputController,"BattleRoyale") else nil
  local navigation=Instance.new("ScreenGui");navigation.Name="RoyaleNavigation";navigation.ResetOnSpawn=false;navigation.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets;navigation.Parent=playerGui
@@ -67,7 +69,7 @@ end
  local function ensureShell()
   if not shell then
    shell=require(script.Parent.shell.ApplicationShell).new(playerGui,arena,session,gameplay,nil,function()return game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets")end,worldRequest,{
-    royale=true,garageRequest=garageRequest,
+    royale=true,garageRequest=garageRequest,legacyCase=if startsAtHome then nil else legacyCase,
     onHome=if startsAtHome then grounds.openHome else nil,
     integratedEditor=startsAtHome,
     joinSandbox=if not inLab then function()
@@ -88,7 +90,17 @@ end
   end
   return shell
  end
- local menu=Instance.new("TextButton");menu.Name="RoyaleMainMenu";menu.Text=if inLab then "Tech Catalog" else "Main Menu";menu.Position=UDim2.fromOffset(12,60);menu.Size=UDim2.fromOffset(120,44);menu.BackgroundColor3=Color3.fromRGB(32,47,52);menu.TextColor3=Color3.fromRGB(237,239,224);menu.Font=Enum.Font.GothamMedium;menu.TextSize=15;menu.Parent=navigation
+ local menu=Instance.new("TextButton");menu.Name="RoyaleMainMenu";menu.Text=if inLab then "Tech Catalog" else "Main Menu";MenuStyle.gameplayMenu(menu);MenuStyle.paintAction(menu,"Secondary",Palette);menu.Parent=navigation
+ local function refreshMenu()
+  local hasCase=playerGui:GetAttribute("BattleWorksCaseActive")==true or playerGui:GetAttribute("BattleWorksLegacyCaseActive")==true
+  menu.Visible=not hasCase or menu.Text=="Motor Pool"
+  local left=if hasCase then 136 else 20
+  hint.Position=UDim2.fromOffset(left,8)
+  hint.Size=UDim2.new(1,-left-20,0,48)
+ end
+ playerGui:GetAttributeChangedSignal("BattleWorksCaseActive"):Connect(refreshMenu)
+ playerGui:GetAttributeChangedSignal("BattleWorksLegacyCaseActive"):Connect(refreshMenu)
+ refreshMenu()
  local execution=network:FindFirstChild("PlaygroundBWExecution")
  if execution then
   local toggle=Instance.new("TextButton")
@@ -109,7 +121,7 @@ end
  local scoreSize=Instance.new("UISizeConstraint");scoreSize.MaxSize=Vector2.new(246,146);scoreSize.Parent=scoreboard
  local function scoreLabel(parent,name)
   local label=Instance.new("TextLabel")
-  label.Name=name;label.BackgroundTransparency=1;label.Font=Enum.Font.Code;label.TextSize=12
+  label.Name=name;label.BackgroundTransparency=1;MenuStyle.text(label,"Telemetry",Palette.TextPrimary)
   label.TextColor3=menu.TextColor3;label.TextXAlignment=Enum.TextXAlignment.Left
   label.TextYAlignment=Enum.TextYAlignment.Top;label.Parent=parent
   return label
@@ -145,7 +157,7 @@ end
   scores.Size=UDim2.new(1,-16,0,height);scroll.CanvasSize=UDim2.fromOffset(0,height)
   scoreboard.Visible=#lines>0
  end
- local notice=Instance.new("TextLabel");notice.Name="RoyaleNotice";notice.Position=UDim2.fromOffset(144,60);notice.Size=UDim2.new(1,-164,0,60);notice.BackgroundColor3=Color3.fromRGB(32,47,52);notice.TextColor3=Color3.fromRGB(255,224,163);notice.Font=Enum.Font.GothamMedium;notice.TextSize=16;notice.TextWrapped=true;notice.Visible=false;notice.Parent=navigation
+ local notice=Instance.new("TextLabel");notice.Name="RoyaleNotice";notice.Position=UDim2.fromOffset(144,60);notice.Size=UDim2.new(1,-164,0,60);MenuStyle.surface(notice);notice.TextColor3=Color3.fromRGB(255,224,163);notice.Font=Enum.Font.GothamMedium;notice.TextSize=16;notice.TextWrapped=true;notice.Visible=false;notice.Parent=navigation
  if not inLab and arena:GetAttribute("PlaygroundLoadFailed") then
   notice.Text="The saved Playground could not be loaded. The default arena is open.";notice.Visible=true
  end
@@ -165,7 +177,7 @@ end
   end
   gameplay:setActive(false)
  end
- local modeSwitch=Instance.new("TextButton");modeSwitch.Name="PlaygroundControlMode";modeSwitch.AnchorPoint=Vector2.new(.5,1);modeSwitch.Position=UDim2.new(.5,0,1,-12);modeSwitch.Size=UDim2.new(.42,0,0,56);modeSwitch.BackgroundColor3=Color3.fromRGB(32,81,69);modeSwitch.TextColor3=Color3.fromRGB(245,246,229);modeSwitch.Font=Enum.Font.GothamBold;modeSwitch.TextSize=18;modeSwitch.TextWrapped=true;modeSwitch.Visible=false;modeSwitch.Parent=navigation
+ local modeSwitch=Instance.new("TextButton");modeSwitch.Name="PlaygroundControlMode";modeSwitch.AnchorPoint=Vector2.new(.5,1);modeSwitch.Position=UDim2.new(.5,0,1,-12);modeSwitch.Size=UDim2.new(.42,0,0,56);MenuStyle.paintAction(modeSwitch,"Selection",Palette);modeSwitch.TextWrapped=true;modeSwitch.Visible=false;modeSwitch.Parent=navigation
  local currentMode="Manual"
  local inConfigurationZone=false
  local modePending=false
@@ -238,7 +250,8 @@ end
  end)
  menu.Activated:Connect(home)
  gameplay:setActive(not inLab and not startsAtHome)
- if inLab then ensureShell() end
+ if inLab then ensureShell()
+ elseif legacyCase and not startsAtHome and session:canControl() then ensureShell().manager:show("Battle") end
  if labRemote then labRemote.OnClientEvent:Connect(function(message)
   if not shell then return end
   local screen=shell.manager:get(shell.manager.current)
@@ -259,7 +272,7 @@ end
   if not battle:setControl(control,sameLease) then return end
   notice.Text=nextReading.message or "";notice.Visible=notice.Text~=""
   reading=nextReading
-  if grounds then menu.Text=if grounds.returnDestination()=="motor_pool" then "Motor Pool" else "Main Menu" end
+  if grounds then menu.Text=if grounds.returnDestination()=="motor_pool" then "Motor Pool" else "Main Menu";refreshMenu() end
   if coursePanel then coursePanel.Visible=false end
   if reading.mode~="OnFoot"then stopSprint()end
   modePending=false
@@ -277,7 +290,7 @@ end
   end
   local controls=battle.inputController
   if state~=Enum.UserInputState.Begin or not gui.Enabled or not reading or reading.mode~="OnFoot"
-   or UIS:GetFocusedTextBox() or controls.textEntryActive or controls.menuOpen then return Enum.ContextActionResult.Pass end
+   or UIS:GetFocusedTextBox() or controls.textEntryActive or controls.menuOpen or controls.studioDemoOpen then return Enum.ContextActionResult.Pass end
   local wasSprinting=next(shifts)~=nil
   shifts[input.KeyCode]=true
   if not wasSprinting then sprintRemote:FireServer(true,reading.revision)end
@@ -290,14 +303,14 @@ end
  Actions:BindActionAtPriority("BattleWorksExitTank",function(_,state)
   local controls=battle.inputController
   if state~=Enum.UserInputState.Begin or session.mode~="Battle" or not reading or not reading.selected
-   or not controls.focused or controls.menuOpen or controls.studioDemoOpen
+   or not controls.focused or controls.menuOpen or controls.studioDemoOpen or battle:isBunnyEditorOpen()
    or UIS:GetFocusedTextBox() or controls.textEntryActive then return Enum.ContextActionResult.Pass end
   request("Exit")
   return Enum.ContextActionResult.Sink
  end,false,3000,Enum.KeyCode.F,Enum.KeyCode.ButtonB)
  UIS.InputBegan:Connect(function(event,processed)
   if processed or event.KeyCode~=Enum.KeyCode.N or not reading or not reading.sandbox
-   or session.mode~="Battle" or UIS:GetFocusedTextBox() or not gameplay:canCycleTestTank() then return end
+   or session.mode~="Battle" or UIS:GetFocusedTextBox() or battle:isBunnyEditorOpen() or not gameplay:canCycleTestTank() then return end
   local previous=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
   request(if previous then "SandboxPrevious" else "SandboxNext")
  end)

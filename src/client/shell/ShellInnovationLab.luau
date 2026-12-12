@@ -1,4 +1,6 @@
 local View=require(script.Parent.ShellView)
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.Parent.UI.Theme).palettes.Military
 local Catalog=require(game.ReplicatedStorage.Shared.InnovationLabCatalog)
 local Screen={}
 function Screen.new(context)
@@ -13,7 +15,7 @@ function Screen.new(context)
    local card=view:paragraph("Technology_"..technology.id,text)
    card.Size=UDim2.new(1,-4,0,60)
    card.AutomaticSize=Enum.AutomaticSize.None
-   card.BackgroundTransparency=0;card.BackgroundColor3=Color3.fromRGB(32,47,52)
+   card.BackgroundTransparency=0;Style.surface(card,Palette.Card,Palette.Border,Style.metrics.cardRadius)
   end
  end
  local status=view:paragraph("LabStatus","")

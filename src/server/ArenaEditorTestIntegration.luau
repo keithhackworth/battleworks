@@ -42,6 +42,7 @@ function Integration.install(options)
    tank.arenaTeam=slot.team
    tank.arenaLife=life
    tank.arenaAutoOnly=config.autoOnly
+   tank.authoredControl=if slot.authoredStart then (if config.autoOnly then "Auto" else "Manual") else nil
    tank.slot={id=id,index=index,epoch=0,generation=0,tank=tank}
    tank.state.generation=0
    tank.state.controlMode="Manual"

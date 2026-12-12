@@ -29,7 +29,7 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
  local content=Instance.new("Frame"); content.Name="Screens"; content.BackgroundTransparency=1
  content.Size=UDim2.fromScale(1,1); content.Parent=gui
  local self=setmetatable({gui=gui,background=background,session=session,gameplay=gameplay},Shell)
- local context={royale=options.royale==true,integratedEditor=options.integratedEditor==true,parent=content,session=session,gameplay=gameplay,trace=startup,worldRequest=worldRequest,garageRequest=options.garageRequest,
+ local context={usesPersistentCase=options.legacyCase~=nil,royale=options.royale==true,integratedEditor=options.integratedEditor==true,parent=content,session=session,gameplay=gameplay,trace=startup,worldRequest=worldRequest,garageRequest=options.garageRequest,
   labTravel=options.labTravel,selectExperiment=options.selectExperiment,
   editorAssets=if type(editorAssets)=="function" then nil else editorAssets,
   getEditorAssets=if type(editorAssets)=="function" then editorAssets else function() return editorAssets end}
@@ -70,12 +70,14 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
  end
  self.manager=Manager.new(context,screens,function(name)
   gui.Enabled=name~="Battle"
+  if self.case then self.case:show(name) end
   if name=="Battle" or name=="WorldEditor" then background:exit() else
    startup("showing menu background")
    background:enter()
    startup("menu background shown")
   end
  end)
+ if options.legacyCase then self.case=options.legacyCase.new(playerGui,content,self,homeScreen) end
  startup("creating main menu widgets")
  self.manager:get(homeScreen)
  startup("main menu widgets created")
@@ -104,7 +106,7 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
   self.manager:get("Lobby"):setStatus(mode=="Joining",message)
  end
  local function navigation(_,state,input)
-  if self.hidden or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+  if self.hidden or UIS:GetFocusedTextBox() or (self.case and self.case:ownsSelection(GuiService.SelectedObject)) then return Enum.ContextActionResult.Pass end
   if self.manager.current=="WorldEditor" then
    if input.KeyCode==Enum.KeyCode.ButtonB and state==Enum.UserInputState.Begin then
     self.manager:get("WorldEditor"):confirmLeave(context.home);return Enum.ContextActionResult.Sink
@@ -146,6 +148,7 @@ function Shell:openEditor(parent)
 end
 function Shell:hide()
  self.hidden=true
+ if self.case then self.case:show(nil) end
  self.manager:hide()
  if self.editorParent then
   self.manager:get("WorldEditor").frame.Parent=self.editorParent
@@ -157,6 +160,6 @@ end
 function Shell:destroy()
  self.session:leave(); self.session.onState=function() end
  Actions:UnbindAction("BattleWorksShellNavigation"); GuiService.SelectedObject=nil
- self.manager:destroy(); self.background:destroy(); self.gui:Destroy()
+ self.manager:destroy(); self.background:destroy(); if self.case then self.case:destroy() end; self.gui:Destroy()
 end
 return Shell

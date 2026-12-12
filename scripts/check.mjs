@@ -58,13 +58,14 @@ try {
     discover(tests);
     const selected = new Map([...sources].filter(([file]) => needed.has(moduleName(file))));
     let bundle = await readFile('tests/RobloxMock.luau', 'utf8');
-    bundle += '\nlocal loaders, cache = {}, {}\nlocal Shell = {}\nlocal require\n';
+    bundle += '\nlocal loaders, cache = {}, {}\nlocal Shell, Components = {}, {}\nlocal require\n';
+    const namespaceForFoundation = file => file.endsWith('/Controls.luau') || file.endsWith('/Windows.luau');
     for (const file of selected.keys()) {
       const name=file.split('/').pop().replace('.luau','');
-      const namespace=file.includes('/shell/')?'Shell':file.includes('/shared/')?'Shared':'Client';
+      const namespace=namespaceForFoundation(file)?'Components':file.includes('/shell/')?'Shell':file.includes('/shared/')?'Shared':'Client';
       bundle += `${namespace}[${JSON.stringify(name)}]=${JSON.stringify(name)}\n`;
     }
-    bundle += '\nClient.shell=Shell\nShell.Parent=Client\nClient.UI=Client\n';
+    bundle += '\nClient.shell=Shell\nShell.Parent=Client\nClient.UI=Client\nClient.Components=Components\nComponents.Parent=Client\n';
     for (const [file, originalSource] of selected) {
       // Preserve historical weapon baselines as explicit assembly data, without
       // changing production simulation modules. Group14 preserves an explicit swap
@@ -74,8 +75,8 @@ try {
         : file.endsWith('/VehicleAssemblies.luau') && groupIndex === 14
           ? await readFile('tests/fixtures/SwappedVehicleAssemblies.luau', 'utf8') : originalSource;
       const name = file.split('/').pop().replace('.luau', '');
-      const parent = file.includes('/shell/') ? 'Shell' : file.includes('/shared/') ? 'Shared' : 'Client';
-      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", AssetContactRuntime = "AssetContactRuntime", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", BWProgramLibrary = "BWProgramLibrary", TankPackages = "TankPackages", PlayerProgression = "PlayerProgression", RewardPolicy = "RewardPolicy", MatchSettlement = "MatchSettlement", PlayerTankPersistence = "PlayerTankPersistence", OwnedLoadout = "OwnedLoadout", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", ArenaEditorService = "ArenaEditorService", ArenaEditorTestIntegration = "ArenaEditorTestIntegration", ArenaSpawnSafety = "ArenaSpawnSafety", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
+      const parent = namespaceForFoundation(file) ? 'Components' : file.includes('/shell/') ? 'Shell' : file.includes('/shared/') ? 'Shared' : 'Client';
+      bundle += `\nloaders[${JSON.stringify(name)}] = function()\nlocal script = { Parent = ${parent}, PlaygroundAutonomy = "PlaygroundAutonomy", PlaygroundDiagnostics = "PlaygroundDiagnostics", PlaygroundBuilder = "PlaygroundBuilder", ProvingGrounds = "ProvingGrounds", RoyaleCharacters = "RoyaleCharacters", BattleRoyale = "BattleRoyale", InnovationLab = "InnovationLab", BWController = "BWController", LocalBattle = "LocalBattle", AssetContactRuntime = "AssetContactRuntime", SpecificTankDeployment = "SpecificTankDeployment", ArenaSpawnSafety = "ArenaSpawnSafety", WorldTestContext = "WorldTestContext", StudioWorldSelector = "StudioWorldSelector", StudioAssetPlacement = "StudioAssetPlacement", WorldObjects = "WorldObjects", DirectionalScanner = "DirectionalScanner", ScannerScene = "ScannerScene", ManualScanner = "ManualScanner", EnvironmentBuilder = "EnvironmentBuilder", BWProgramCompatibility = "BWProgramCompatibility", BWProgramLibrary = "BWProgramLibrary", TankPackages = "TankPackages", PlayerProgression = "PlayerProgression", RewardPolicy = "RewardPolicy", MatchSettlement = "MatchSettlement", PlayerTankPersistence = "PlayerTankPersistence", OwnedLoadout = "OwnedLoadout", PlayerWorldStorage = "PlayerWorldStorage", PlayerWorldService = "PlayerWorldService", ArenaEditorService = "ArenaEditorService", ArenaEditorTestIntegration = "ArenaEditorTestIntegration", ArenaSpawnSafety = "ArenaSpawnSafety", EditorAssetCatalog = "EditorAssetCatalog", PracticeTargets = "PracticeTargets", ProjectileSimulation = "ProjectileSimulation" }\n${source}\nend\n`;
     }
     if (needed.has('EditorState')) bundle += `\nloaders.EditorState=function()\n${editorState}\nend\n`;
     bundle += '\nrequire = function(name)\nif name == "PlayerModule" then return { GetControls = function() return defaultControls end } end\nif cache[name] == nil then cache[name] = assert(loaders[name], "Unknown module " .. tostring(name))() end\nreturn cache[name]\nend\n';
@@ -208,6 +209,8 @@ try {
     ['ArenaTestPossession'],
     ['TankClassGallery'],
     ['RewardSettlement'],
+    ['SpecificTankStart'],
+    ['UIDesignFoundation'],
   ];
   if (groupIndex === null) {
     state.destroy(); state = null;

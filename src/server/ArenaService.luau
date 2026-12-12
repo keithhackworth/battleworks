@@ -10,6 +10,7 @@ local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Catalog=require(script.Parent.ArenaCatalog)
 local Compatibility=require(script.Parent.ArenaCompatibility)
 
+local Specific=require(script.Parent.SpecificTankDeployment)
 local Service={}
 Service.__index=Service
 
@@ -119,6 +120,9 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
  if kind=="world" then
   local source=draft.value.source
   local document,bodies=self.loadWorld(source.owner,source.id,source.revision,source.identity)
+  for _,marker in (document.gameplay and document.gameplay.markers) or {} do
+   assert(marker.kind~="SpecificTankStart","Publish a named Game to use Specific Tank Starts in Arena")
+  end
   local metadata=Metadata.normalize(draft.value.metadata,document)
   for modeId,overrides in metadata.modeRules do
    local publication=self.catalog:getVersion("mode",modeId) or self.catalog:getDraft("mode",modeId)
@@ -288,11 +292,29 @@ function Service:gamePublication(actor,request,publish)
   capabilities={},markers={},modeRules={},objectiveBindings={[mode.id]=draft.bindings or {}}},document)
  local bodies=specs and MarkerValidation.collisionBoxes(document,specs)
  local world={document=document,metadata=metadata,bodies=bodies}
+ local authoredStarts=Specific.compile(document,mode.id,Specific.geometry(bodies))
  local restrictions={}
  for _,formatId in formats do
   local result=Compatibility.evaluate(self.registry,mode,document.id,world,formatId,{authored=true})
   assert(result.eligible and result.playable,Formats.label(formatId)..": "..table.concat(result.issues,"; "))
   local shape=Formats.find(mode,formatId,implementation)
+  if #authoredStarts>0 then
+   local seats={}
+   for _,start in authoredStarts do if start.affiliation=="Player" then table.insert(seats,{userId=#seats+1,team=start.team}) end end
+   local slots=Specific.slots(authoredStarts,seats,shape.teams,result.rules)
+   local counts={}
+   for _,slot in slots do
+    local team=slot.team or false
+    counts[team]=(counts[team] or 0)+1
+    local runtime=self.registry:runtime(mode.implementation,mode.implementationVersion)
+    if runtime and runtime.validateTank then
+     local ok,issue=runtime.validateTank(slot.tank,mode,result.rules,slot)
+     assert(ok,slot.id..": "..(issue or "Tank is incompatible"))
+    end
+   end
+   if shape.maxPlayers then assert(#slots<=shape.maxPlayers,"Specific Tank Starts exceed individual capacity") end
+   for team,count in shape.teams do assert((counts[team] or 0)<=count,"Specific Tank Starts exceed capacity for "..team) end
+  end
   if self.checkDeployment then
    local ok,problem=self.checkDeployment(world,mode.id,shape.teams,nil,shape.maxPlayers,result.rules)
    assert(ok,problem)
@@ -315,7 +337,7 @@ function Service:gamePublication(actor,request,publish)
  return self.catalog:publish("game",id,request.publicationRevision,source.gameRevision,actor,
   {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames,worldPolicy=policy},
   {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail or policy.thumbnail,
-   restrictions=restrictions,privateCompetition=policy.privateCompetition,worldRevision=source.revision,gameRevision=source.gameRevision})
+   restrictions=restrictions,specificTankStarts=#authoredStarts>0,privateCompetition=policy.privateCompetition,worldRevision=source.revision,gameRevision=source.gameRevision})
 end
 
 function Service:setActive(actor,kind,id,expected,active)

@@ -50,7 +50,7 @@ function Loadout.resolve(record,id,busDraft,snapshotOnly,knownAssignments)
   local program=programId and record.programLibrary and record.programLibrary[programId]
   local issue,parsed
   if programId and not snapshotOnly then issue,parsed=Loadout.programIssue(program,vehicle,hardware) end
-  return {saved=saved,assembly=assembly,vehicle=vehicle,hardware=hardware,program=program,parsed=parsed,programError=issue}
+  return {paint=Paint.effective(saved.appearance,record.appearanceDefaults),saved=saved,assembly=assembly,vehicle=vehicle,hardware=hardware,program=program,parsed=parsed,programError=issue}
  end)
  if not ok then return nil,tostring(result):gsub("^.-:%d+:%s*","") end
  return result
@@ -60,13 +60,13 @@ function Loadout.snapshot(resolved,rules)
  local saved=resolved.saved
  return {model=saved.model,name=saved.name,autoOnly=rules.manual==false,
   assembly=Components.encodeAssembly(resolved.assembly),hardware=resolved.hardware,
-  source=resolved.program and resolved.program.source,paint=saved.appearance and saved.appearance.colorOverrides}
+  source=resolved.program and resolved.program.source,paint=resolved.paint}
 end
 
 -- Build a complete replacement record before the DataStore transform. Transfers
 -- move optional components and swap a required donor slot with the displaced item.
 function Loadout.plan(record,id,draft,createId)
- Data.keys(draft,{revision=true,profileRevision=true,bus=true,paint=true,equipment=true,programId=true,programEdit=true,transfers=true,arenaLobby=true})
+ Data.keys(draft,{revision=true,profileRevision=true,bus=true,paint=true,equipment=true,programId=true,programEdit=true,transfers=true,arenaLobby=true,inheritFleet=true})
  local original=assert(record.tanks[id],"Select an owned tank")
  assert(draft.revision==original.revision and draft.profileRevision==record.revision,"Your configuration changed. Reload Motor Pool.")
  local assigned=Loadout.assignments(record.tanks)
@@ -112,6 +112,12 @@ function Loadout.plan(record,id,draft,createId)
  if draft.paint~=nil then
   tank.appearance=tank.appearance or {}
   tank.appearance.colorOverrides=if draft.paint==false then nil else assert(Paint.normalize(draft.paint),"Enter three six-digit hex colors")
+  tank.appearance.inheritFleet=nil
+ end
+ if draft.inheritFleet~=nil then
+  assert(type(draft.inheritFleet)=="boolean","Invalid fleet appearance option.")
+  tank.appearance=tank.appearance or {}
+  tank.appearance.inheritFleet=draft.inheritFleet
  end
  local programId=draft.programId
  if programId==false then programId=nil end
@@ -194,7 +200,9 @@ function Loadout.describe(record,resolved,reserved)
  return {name=saved.name,model=saved.model,revision=saved.revision,profileRevision=record.revision,
   assembly=Components.encodeAssembly(resolved.assembly),
   equipment=saved.hardware.equipmentBySlot,bus=Hardware.categoryDraft(resolved.hardware),
-  paint=saved.appearance and saved.appearance.colorOverrides,inventory=inventory,programs=Loadout.programChoices(record,resolved),programError=resolved.programError,
+  paint=resolved.paint,individualPaint=saved.appearance and saved.appearance.colorOverrides,
+  inheritsFleet=not saved.appearance or saved.appearance.inheritFleet==true or (saved.appearance.inheritFleet==nil and saved.appearance.colorOverrides==nil),
+  fleetTheme=record.appearanceDefaults,inventory=inventory,programs=Loadout.programChoices(record,resolved),programError=resolved.programError,
   program=program and {id=programId,name=program.name,source=program.source,revision=program.revision}}
 end
 

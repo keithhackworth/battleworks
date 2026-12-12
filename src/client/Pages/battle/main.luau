@@ -16,8 +16,20 @@ return {
    return view
   end
   local function enter(tankId)
+   if loading or closed then return end
+   loading=true
    local ok,message=TrainingGrounds.enter(tankId)
-   assert(ok,message)
+   loading=false
+   if not ok then
+    local retry=show(message or "Training Grounds could not open.")
+    retry:button("RetryTrainingGrounds","Retry",function()enter(tankId)end)
+    local route=context.params and context.params.returnRoute or "home"
+    if route=="motor_pool" or not context.content:GetAttribute("UsesPersistentCase") then
+     retry:back(function()context.router:navigate(route)end,if route=="motor_pool" then "Motor Pool" else "Main Menu","BackFromTrainingGrounds")
+    end
+    retry:enter()
+    return
+   end
    if view then view:exit() end
    TrainingGrounds.setReturnRoute(context.params and context.params.returnRoute)
    context.scope:add(function()
@@ -37,12 +49,14 @@ return {
    if not ok or not result or not result.ok then
     local retry=show(if ok and result then result.message or "Motor Pool is unavailable." else "Motor Pool is unavailable.")
     retry:button("RetryTrainingGrounds","Retry",loadRoster)
+    if not context.content:GetAttribute("UsesPersistentCase") then retry:back(function()context.router:navigate("home")end,nil,"BackFromTrainingGrounds") end
     retry:enter()
    elseif result.tanks and #result.tanks>1 then
     local picker=show("Choose a tank to deploy.")
     for _,tank in ipairs(result.tanks) do
      picker:button("DeployOwnedTank",tank.name.." / "..tank.model,function() enter(tank.id) end)
     end
+    if not context.content:GetAttribute("UsesPersistentCase") then picker:back(function()context.router:navigate("home")end,nil,"BackFromTrainingGrounds") end
     picker:enter()
    else
     enter()

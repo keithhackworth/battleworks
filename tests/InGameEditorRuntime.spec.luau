@@ -1360,6 +1360,27 @@ do
  check(not controller.scene.spawnModels[id] and not controller.scene.markerBadges[id],"hiding markers clears their scene and label")
  view.markerVisibility.Activated:Fire()
  check(controller.scene.spawnModels[id]~=nil,"showing markers restores the saved placement")
+ view.markerTypes.SpecificTankStart.Activated:Fire()
+ view.startPlacement.Activated:Fire()
+ controller:place(Vector3.new(-20,0,20))
+ local specificId=controller:selected().id
+ check(view.configureSpecificTank.Visible,"the authored start has its own tank configuration action")
+ view.configureSpecificTank.Activated:Fire()
+ local panel=assert(view.frame:FindFirstChild("SpecificTankConfiguration"))
+ local function action(name)
+  for _,object in panel:GetDescendants() do
+   if object.Name==name and object:IsA("TextButton") then object.Activated:Fire();return end
+  end
+  error("Missing tank configuration action "..name)
+ end
+ action("Mobility")
+ action("Apply")
+ check(controller.state:find(specificId).properties.tank.assembly.Mobility=="mobility.wheels","Apply updates the marker's tank")
+ controller:history(false)
+ check(controller.state:find(specificId).properties.tank.assembly.Mobility=="mobility.tracks","undo restores its previous configuration")
+ controller:history(true)
+ check(controller.state:find(specificId).properties.tank.assembly.Mobility=="mobility.wheels","redo restores the authored edit")
+
  view.markerTypes.ScoringZone.Activated:Fire()
  view.startPlacement.Activated:Fire()
  controller:place(Vector3.new(20,0,20))

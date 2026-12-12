@@ -70,7 +70,9 @@ function Service:playableWorld(owner,entry,request)
   "Game configuration changed. Reopen it before launching the sandbox.")
  sidecar.document.global=entry.document
  local resolved,_,issues=Authoring.resolve(sidecar.document,request.gameId)
- return self:validate(sandboxGeometry(resolved,issues))
+ local document,specs,settings=self:validate(sandboxGeometry(resolved,issues))
+ settings.sandboxGameId=request.gameId
+ return document,specs,settings
 end
 
 function Service:editingEntry(owner,id)

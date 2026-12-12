@@ -1,6 +1,7 @@
 local Shared = game.ReplicatedStorage.Shared
 local Hardware = require(Shared.BWChassis)
 local Allocation = require(Shared.BusAllocation)
+local Style = require(script.Parent.Parent.UI.InteractionStyle)
 local Devices = require(script.Parent.HardwareDeviceViews)
 local Input = game:GetService("UserInputService")
 local Run = game:GetService("RunService")
@@ -8,13 +9,14 @@ local Run = game:GetService("RunService")
 local Workbench = {}
 Workbench.__index = Workbench
 local unusedColor = Color3.fromRGB(100, 104, 99)
-local background = Color3.fromRGB(32, 42, 31)
-local panel = Color3.fromRGB(44, 56, 37)
+local theme=require(script.Parent.Parent.UI.Theme)
+local palette=theme.palettes.Engineering
+local background,panel=palette.Window,palette.Panel
 local colors = {
- drivetrain = Color3.fromRGB(208, 94, 80),
- turret = Color3.fromRGB(102, 159, 214),
- weapon = Color3.fromRGB(246, 162, 74),
- scanners = Color3.fromRGB(116, 187, 97),
+ drivetrain = theme.semantic.Drivetrain,
+ turret = theme.semantic.Turret,
+ weapon = theme.semantic.Weapon,
+ scanners = theme.semantic.Scanners,
  retaliatorMesh = Color3.fromRGB(185, 142, 216),
 }
 local names = {drivetrain = "Drivetrain", turret = "Turret", weapon = "Weapon", scanners = "Scanners", retaliatorMesh = "Retaliator Mesh"}
@@ -43,6 +45,7 @@ local function column(parent, name, title, x, inline, backgroundColor)
  side.Position = UDim2.new(x, if x == 0 then 0 else 4, 0, 0)
  local heading = Devices.label(side, title, .94, 32, .04, 0)
  heading.Font = Enum.Font.GothamBold
+ Style.text(heading,"Heading3",palette.TextPrimary)
  local body = Instance.new(if inline then "Frame" else "ScrollingFrame")
  body.Name = "Items"
  body.BackgroundTransparency = 1
@@ -69,9 +72,8 @@ local function button(parent, title, color, size, position)
  item.Text = title
  item.Font = Enum.Font.GothamBold
  item.TextSize = 12
- item.TextColor3 = Color3.fromRGB(246, 241, 220)
- item.BackgroundColor3 = color
- item.BorderSizePixel = 0
+ Style.text(item,"Caption",palette.TextPrimary)
+ Style.surface(item,color)
  item.Size = size
  item.Position = position
  item.Parent = parent
@@ -121,6 +123,21 @@ function Workbench.new(parent, connect, callbacks)
  if inline then self.frame.AutomaticSize = Enum.AutomaticSize.Y end
  self.left = column(self.frame, "BusConfiguration", "BUS CONFIGURATION", 0, inline, self.backgroundColor)
  self.right = column(self.frame, "DeviceConfiguration", "DEVICE CONFIGURATION", .5, inline, self.backgroundColor)
+ if inline and callbacks.allowCompactStack then
+  local arrangement=Instance.new("UIListLayout")
+  arrangement.SortOrder=Enum.SortOrder.LayoutOrder
+  arrangement.Padding=UDim.new(0,6);arrangement.Parent=self.frame
+  self.left.Parent.LayoutOrder=1;self.right.Parent.LayoutOrder=2
+  local function reflow()
+   local compact=self.frame.AbsoluteSize.X<550
+   arrangement.FillDirection=if compact then Enum.FillDirection.Vertical else Enum.FillDirection.Horizontal
+   for _,body in {self.left,self.right} do
+    body.Parent.Size=UDim2.new(if compact then 1 else .5,if compact then 0 else -3,0,0)
+   end
+  end
+  connect(self.frame:GetPropertyChangedSignal("AbsoluteSize"),reflow)
+  reflow()
+ end
  connect(Input.InputChanged, function(input)
   local drag = self.drag
   if not drag then return end
@@ -162,7 +179,7 @@ function Workbench:slider(parent, scroll, color, y, change, step, read)
  track.Position = UDim2.new(.05, 30, 0, y + 4)
  track.Active = true
  local fill = frame(track, "Value", color, UDim2.fromScale(0, 1))
- local thumb = frame(track, "Thumb", Color3.fromRGB(242, 234, 190), UDim2.fromOffset(5, 20))
+ local thumb = frame(track, "Thumb", palette.Focus, UDim2.fromOffset(5, 20))
  thumb.AnchorPoint = Vector2.new(.5, .5)
  self:track(less.Activated, function() if self.callbacks.active() then change(math.clamp(read() - step, 0, 1)) end end)
  self:track(more.Activated, function() if self.callbacks.active() then change(math.clamp(read() + step, 0, 1)) end end)
@@ -281,6 +298,7 @@ function Workbench:rebuild(devices, busCount, tuning, movable, scannerAngles)
   local heading = Devices.label(card,"",1,24,0,0)
   heading.Position=UDim2.fromOffset(21,0);heading.Size=UDim2.new(1,-25,0,24)
   heading.Font = Enum.Font.GothamBold
+ Style.text(heading,"Heading3",palette.TextPrimary)
   local accent = frame(card, "DeviceColor", colors[kind], UDim2.fromOffset(3, 16))
   accent.Position = UDim2.new(0, 2, 0, 4)
   local placement

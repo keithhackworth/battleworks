@@ -6,7 +6,7 @@ function Screen.new(context)
  view.join=view:button("EnterBattle","Enter Battle",context.join,true)
  view.status=view:paragraph("Status",(if context.royale then "The shared battle continues while you are in the menu." else "Tanks join the simulation only when you enter."))
  view:button("BattleHistory","Battle History",function() context.navigate("BattleHistory") end)
- view:back()
+ if not context.usesPersistentCase then view:back() end
  function view:setStatus(joining,message)
   self.join.Text=if joining then "Entering battlefield…" else "Enter Battle"
   self.status.Text=message or (if joining then "Connecting to the battle server. You can return to cancel." else (if context.royale then "The shared battle continues while you are in the menu." else "Tanks join the simulation only when you enter."))

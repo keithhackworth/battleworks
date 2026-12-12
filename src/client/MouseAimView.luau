@@ -1,7 +1,9 @@
+local Style=require(script.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.UI.Theme).palettes.Engineering
 local Mouse=require(script.Parent.MouseAim)
 local View={Shortcut="C"};View.__index=View
 local function button(parent,name,text,position,size)
- local b=Instance.new("TextButton");b.Name=name;b.Text=text;b.Position=position;b.Size=size;b.BackgroundColor3=Color3.fromRGB(36,51,57);b.TextColor3=Color3.fromRGB(237,239,224);b.TextSize=14;b.Font=Enum.Font.GothamMedium;b.Parent=parent;return b
+ local b=Instance.new("TextButton");b.Name=name;b.Text=text;b.Position=position;b.Size=size;Style.paintAction(b,"Secondary",Palette);b.Parent=parent;return b
 end
 function View.new(gui,onMode,onModal)
  local self=setmetatable({selected="Mouse Points",onModal=onModal},View)
@@ -10,9 +12,9 @@ function View.new(gui,onMode,onModal)
  local pad=Instance.new("Frame");pad.Position=UDim2.fromOffset(4,4);pad.Size=UDim2.fromOffset(32,19);pad.BackgroundColor3=Color3.fromRGB(188,208,205);pad.Parent=icon
  local corner=Instance.new("UICorner");corner.CornerRadius=UDim.new(0,7);corner.Parent=pad
  for i,text in {"+","••"}do local l=Instance.new("TextLabel");l.BackgroundTransparency=1;l.Size=UDim2.fromOffset(16,19);l.Position=UDim2.fromOffset((i-1)*16,0);l.Text=text;l.TextSize=16;l.TextColor3=Color3.fromRGB(30,44,48);l.Parent=pad end
- local shortcut=Instance.new("TextLabel");shortcut.Name="MouseAimShortcut";shortcut.BackgroundTransparency=1;shortcut.Position=UDim2.fromOffset(0,24);shortcut.Size=UDim2.fromOffset(40,14);shortcut.Text=View.Shortcut;shortcut.TextSize=12;shortcut.Font=Enum.Font.GothamMedium;shortcut.TextColor3=icon.TextColor3;shortcut.Parent=icon
+ local shortcut=Instance.new("TextLabel");shortcut.Name="MouseAimShortcut";shortcut.BackgroundTransparency=1;shortcut.Position=UDim2.fromOffset(0,24);shortcut.Size=UDim2.fromOffset(40,14);shortcut.Text=View.Shortcut;Style.text(shortcut,"Caption",Palette.TextPrimary);shortcut.Parent=icon
  local hint=Instance.new("TextLabel");hint.Name="MouseAimHint";hint.BackgroundTransparency=1;hint.Position=UDim2.new(1,-275,0,46);hint.Size=UDim2.fromOffset(90,20);hint.TextSize=11;hint.TextColor3=Color3.fromRGB(210,225,220);hint.Parent=gui;self.hint=hint
- local panel=Instance.new("Frame");panel.Name="MouseAimOptions";panel.AnchorPoint=Vector2.new(1,0);panel.Position=UDim2.new(1,-8,0,90);panel.Size=UDim2.fromOffset(230,168);panel.BackgroundColor3=Color3.fromRGB(24,34,39);panel.Visible=false;panel.ZIndex=15;panel.Parent=gui;self.panel=panel
+ local panel=Instance.new("Frame");panel.Name="MouseAimOptions";panel.AnchorPoint=Vector2.new(1,0);panel.Position=UDim2.new(1,-8,0,90);panel.Size=UDim2.fromOffset(230,168);Style.surface(panel,Palette.Window,Palette.Border,Style.metrics.windowRadius);panel.Visible=false;panel.ZIndex=15;panel.Parent=gui;self.panel=panel
  self.buttons={}
  for i,mode in Mouse.Modes do
   local b=button(panel,mode,mode,UDim2.fromOffset(6,6+(i-1)*40),UDim2.new(1,-12,0,36));b.ZIndex=16;self.buttons[mode]=b

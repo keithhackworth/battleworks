@@ -1,3 +1,5 @@
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.Parent.UI.Theme).palettes.Engineering
 local Shared = game.ReplicatedStorage.Shared
 local Hardware = require(Shared.BWChassis)
 local Timing = require(Shared.WeaponTiming)
@@ -5,8 +7,7 @@ local HeatWeapon = require(Shared.RattlerWeapon)
 local Geometry = require(Shared.ScannerGeometry)
 local ScannerTiming = require(Shared.ScannerTiming)
 local Devices = {}
-local background = Color3.fromRGB(20, 29, 24)
-local ink = Color3.fromRGB(236, 234, 209)
+local background,ink=Palette.Window,Palette.TextPrimary
 
 local function block(parent, color, size, position)
  local frame = Instance.new("Frame")
@@ -22,8 +23,7 @@ function Devices.label(parent, text, width, height, x, y)
  local label = Instance.new("TextLabel")
  label.BackgroundTransparency = 1
  label.Text = text
- label.Font = Enum.Font.GothamMedium
- label.TextColor3 = ink
+ Style.text(label,"Caption",ink)
  label.TextXAlignment = Enum.TextXAlignment.Left
  label.TextWrapped = true
  label.TextSize = 12
@@ -52,7 +52,7 @@ local function scannerButton(parent,name,text,color,size,position)
  control.BackgroundColor3=color
  control.TextColor3=ink
  control.BorderSizePixel=0
- control.TextSize=12
+ Style.text(control,"Caption",ink)
  control.Size,control.Position=size,position
  control.Parent=parent
  return control
@@ -193,16 +193,16 @@ function Devices.scanners(card,_,placement)
    local readings = {}
    placed={}
    local reference, count, minRange, maxRange, minCone, maxCone, slowest = 210, 0, math.huge, 0, math.huge, 0, 0
+   for _,sensor in profile.Sensors do
+    local maxRange=Hardware.scannerGeometry(sensor,100,1)
+    reference=math.max(reference,math.ceil(maxRange*sensor.DistancePercent/3000)*30)
+   end
    for _, angle in Hardware.Angles do
     local name = "sensor"..angle
     local lens, sensor = config.devices[name], Hardware.scannerAt(config,profile,angle)
     local label = lenses[angle]
     label.Text = string.format("%d°  ·  %s", angle, if sensor then "Off" else "Empty")
-    if sensor then
-     placed[angle]=true
-     local maxRange = Hardware.scannerGeometry(sensor, 100, 1)
-     reference = math.max(reference, math.ceil(maxRange * sensor.DistancePercent / 3000) * 30)
-    end
+    if sensor then placed[angle]=true end
     if not (lens and sensor) then continue end
     local duration = ScannerTiming.acquisition(sensor, Hardware.effective(config, name, profile))
     if not duration then continue end

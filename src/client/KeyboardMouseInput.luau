@@ -6,9 +6,16 @@ local Components=require(Shared.VehicleComponents)
 local Mouse=require(script.Parent.MouseAim)
 local Targets=require(script.Parent.AimTargetSelector)
 local Provider={};Provider.__index=Provider
-function Provider.new()
+function Provider.new(restoreFocus)
  local self=setmetatable({held={},focused=true,active=false,mouseMode="Mouse Points",delta=Vector2.zero,armed=false},Provider)
  UIS.InputBegan:Connect(function(input,processed)
+  local key=input.KeyCode
+  if not self.focused and restoreFocus and not processed and input.UserInputType==Enum.UserInputType.Keyboard
+   and (key==Enum.KeyCode.W or key==Enum.KeyCode.A or key==Enum.KeyCode.S or key==Enum.KeyCode.D) then
+   -- Studio can deliver the first key after a viewport resize without WindowFocused.
+   self.focused=true
+   restoreFocus()
+  end
   if not self.active and not self.externalOrbit then return end
   if input.KeyCode==Enum.KeyCode.LeftAlt or input.KeyCode==Enum.KeyCode.RightAlt then self.freeCursor=true;self:reset();self:cursor();return end
   if processed or self.uiBlocked or self.freeCursor then return end

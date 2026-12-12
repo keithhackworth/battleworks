@@ -3,6 +3,7 @@ local Formats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 local Components=require(game.ReplicatedStorage.Shared.ComponentCatalog)
 local ModeFields=require(script.Parent.ArenaModeFields)
 local ModeWorkspace=require(script.Parent.ArenaModeWorkspace)
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
 local Skin=require(script.Parent.WorldEditorSkin)
 local MatchView=require(script.Parent.ArenaMatchView)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
@@ -25,8 +26,9 @@ local function make(class,parent,props)
  return node
 end
 local function button(parent,label)
- return make("TextButton",parent,{Text=label,Font=Skin.font,TextSize=14,TextColor3=Skin.ink,BackgroundColor3=Skin.recess,
-  Size=UDim2.new(1,-8,0,30),BorderSizePixel=0,Selectable=true})
+ local control=make("TextButton",parent,{Text=label,TextSize=14,Size=UDim2.new(1,-8,0,30)})
+ Style.control(control,"panel")
+ return control
 end
 
 function Dialog.new(parent,request)
@@ -36,6 +38,7 @@ function Dialog.new(parent,request)
  local outside=make("TextButton",self.frame,{Name="CancelOutside",Text="",ZIndex=1,BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
  outside.Activated:Connect(function() if not self.testing and not self.editingGameDetails and not self.editingGameRules then self:hide() end end)
  local panel=Skin.inset(self.frame,"ArenaEditorPanel")
+ panel.BackgroundColor3=Style.navy
  self.panel=panel
  panel.Active=true
  panel.ZIndex=outside.ZIndex+1
@@ -216,6 +219,8 @@ function Dialog:input(label,value,changed,showLabel)
  if showLabel~=false then self:label(label) end
  local field=self:add(make("TextBox",self.list,{Text=tostring(value or ""),PlaceholderText=label,ClearTextOnFocus=false,
   TextColor3=Skin.ink,BackgroundColor3=Skin.recess,BorderSizePixel=0,Font=Skin.font,TextSize=14,Size=UDim2.new(1,-8,0,32)}))
+ Style.surface(field,Style.recess)
+ field.TextColor3=Style.ink
  field:GetPropertyChangedSignal("Text"):Connect(function() changed(field.Text) end)
  return field
 end

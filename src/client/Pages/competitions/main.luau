@@ -1,5 +1,8 @@
 local UI=script.Parent.Parent.Parent.UI
 local Shell=script.Parent.Parent.Parent.shell
+local Style=require(UI.InteractionStyle)
+local Controls=require(UI.Components.Controls)
+local Palette=require(UI.Theme).palettes.Military
 local Grounds=require(UI.TrainingGrounds)
 local MatchView=require(Shell.ArenaMatchView)
 local Format=require(game.ReplicatedStorage.Shared.ArenaFormats)
@@ -9,15 +12,31 @@ local LocalPlayer=Players.LocalPlayer
 local function mount(context)
  local network=game.ReplicatedStorage:FindFirstChild("TankNetwork")
  local remote=network and network:FindFirstChild("PlayerWorlds")
+ local header=Instance.new("Frame")
+ header.Name="ArenaHeader";header.Size=UDim2.new(1,0,0,48)
+ Style.surface(header,Palette.Panel,Palette.Border,Style.metrics.cardRadius);header.Parent=context.content
+ local title=Instance.new("TextLabel")
+ title.Text="BATTLE ARENA";title.Font=Enum.Font.GothamBold;title.TextSize=17
+ Style.text(title,"WindowTitle",Palette.TextPrimary);title.BackgroundTransparency=1;title.TextXAlignment=Enum.TextXAlignment.Left
+ title.Size=UDim2.new(1,-172,1,0);title.Position=UDim2.fromOffset(12,0);title.Parent=header
+ local editorBack=Instance.new("TextButton")
+ editorBack.Name="ReturnToWorldEditor";editorBack.Text="Back to World Editor";editorBack.TextSize=13
+ editorBack.AnchorPoint=Vector2.new(1,.5);editorBack.Position=UDim2.new(1,-8,.5,0)
+ editorBack.Size=UDim2.fromOffset(145,34);editorBack.Visible=false
+ Style.paintAction(editorBack,"Secondary",Palette);editorBack.Parent=header
+ context.scope:add(editorBack.Activated:Connect(function()context.router:navigate("world_editor")end))
  local panel=Instance.new("ScrollingFrame")
- panel.Size=UDim2.fromScale(1,1)
+ panel.Position=UDim2.fromOffset(0,54);panel.Size=UDim2.new(1,0,1,-54)
  panel.CanvasSize=UDim2.fromOffset(0,0)
  panel.AutomaticCanvasSize=Enum.AutomaticSize.Y
- panel.BackgroundColor3=Color3.fromRGB(26,32,21)
+ Style.surface(panel,Palette.Window,Palette.Border,Style.metrics.windowRadius)
+ panel.ScrollBarThickness=Style.metrics.scrollbar
+ panel.ScrollBarImageColor3=Palette.ControlBorder
  panel.ScrollingDirection=Enum.ScrollingDirection.Y
  panel.Parent=context.content
  local layout=Instance.new("UIListLayout")
- layout.Padding=UDim.new(0,5);layout.Parent=panel
+ layout.Padding=UDim.new(0,6);layout.Parent=panel
+ local inset=Instance.new("UIPadding");inset.PaddingLeft=UDim.new(0,9);inset.PaddingTop=UDim.new(0,9);inset.Parent=panel
  local state,choices,public
  local publicFormat,publicTank="one_vs_one",context.params and context.params.tankId
  local queueAgainAttempt,diagnostics,showPublicRules
@@ -34,22 +53,25 @@ local function mount(context)
  hudPanel.Size=UDim2.new(.46,-10,.44,0);hudPanel.Position=UDim2.new(1,-10,0,50)
  hudPanel.AutomaticCanvasSize=Enum.AutomaticSize.Y;hudPanel.CanvasSize=UDim2.fromOffset(0,0)
  hudPanel.ScrollBarThickness=4;hudPanel.BorderSizePixel=0
- hudPanel.BackgroundColor3=Color3.fromRGB(31,40,25);hudPanel.Parent=hud
+ Style.surface(hudPanel,Style.palette(hudPanel).Panel,Style.palette(hudPanel).Border,Style.metrics.controlRadius);hudPanel.Parent=hud
  local limit=Instance.new("UISizeConstraint");limit.MaxSize=Vector2.new(320,240);limit.Parent=hudPanel
  local reading=Instance.new("TextLabel")
  reading.Size=UDim2.new(1,-16,0,0);reading.Position=UDim2.fromOffset(6,5)
  reading.AutomaticSize=Enum.AutomaticSize.Y;reading.TextXAlignment=Enum.TextXAlignment.Left
  reading.TextYAlignment=Enum.TextYAlignment.Top;reading.BackgroundTransparency=1
- reading.TextWrapped=true;reading.TextColor3=Color3.fromRGB(240,229,199);reading.Parent=hudPanel
+ reading.TextWrapped=true;Style.text(reading,"Telemetry");reading.Parent=hudPanel
  local active=true
  local raceMarker
  context.scope:add(function() active=false;MatchView.destroyRaceMarker(raceMarker) end)
  local function text(caption,kind)
   local control=Instance.new(kind or "TextLabel")
   control.Size=UDim2.new(1,-12,0,30)
-  control.Text=caption;control.TextSize=16;control.Font=Enum.Font.RobotoCondensed
-  control.TextXAlignment=Enum.TextXAlignment.Left;control.TextColor3=Color3.fromRGB(241,232,194)
-  control.BackgroundColor3=Color3.fromRGB(56,66,42);control.BorderSizePixel=0
+  control.Text=caption;Style.text(control,"Body",Palette.TextPrimary)
+  control.TextXAlignment=Enum.TextXAlignment.Left
+  if kind=="TextBox" then Style.surface(control,Palette.Input,Palette.ControlBorder,Style.metrics.controlRadius)
+  elseif not kind then control.BackgroundTransparency=1 end
+  local padding=Instance.new("UIPadding")
+  padding.Name="RowPadding";padding.PaddingLeft=UDim.new(0,9);padding.PaddingRight=UDim.new(0,8);padding.Parent=control
   control.Parent=panel
   return control
  end
@@ -102,11 +124,17 @@ local function mount(context)
    if action=="Choices" then choices=response
    elseif action=="World" then choices=nil end
    refresh()
-  elseif status then status.Text=reason end
+   return true
+  elseif status then status.Text=reason or "Try again." end
+  return false
  end
- local function button(label,callback)
-  local control=text(label,"TextButton")
-  control.Activated:Connect(callback)
+ local function button(label,callback,role)
+  local touch=game:GetService("UserInputService").TouchEnabled
+  local control=Controls.button(panel,label,if role=="primary" then "Primary" else "Secondary",callback,{touch=touch})
+  control.AutomaticSize=Enum.AutomaticSize.None
+  control.Size=UDim2.new(1,-12,0,if touch then Style.metrics.touch else Style.metrics.control)
+  control.TextWrapped=true
+  control.TextXAlignment=Enum.TextXAlignment.Left
   return control
  end
  local function browseModes()
@@ -189,9 +217,7 @@ local function mount(context)
    thumbnail.Image="rbxassetid://"..candidate.thumbnail
    thumbnail.ScaleType=Enum.ScaleType.Fit
    thumbnail.Parent=control
-   local padding=Instance.new("UIPadding")
-   padding.PaddingRight=UDim.new(0,84)
-   padding.Parent=control
+   control.RowPadding.PaddingRight=UDim.new(0,84)
    control.Size=UDim2.new(1,-12,0,48)
   end
   return control
@@ -298,7 +324,7 @@ local function mount(context)
     local control=card(display,caption,function()
      publicAct("Vote",{lobby=lobby.id,phase=lobby.phase,ballot=ballot.id,choice=index})
     end)
-    if ballot.selected==index then control.BackgroundColor3=Color3.fromRGB(78,92,54) end
+    if ballot.selected==index then Style.paintAction(control,"Selection",Palette) end
    end
    if first>1 then button("Previous choices",function() ballotPage-=1;draw() end) end
    if last<#ballot.candidates then button("More choices",function() ballotPage+=1;draw() end) end
@@ -348,21 +374,20 @@ local function mount(context)
  draw=function()
   if not active then return end
   local position=panel.CanvasPosition
-  for _,child in panel:GetChildren() do if child~=layout then child:Destroy() end end
+  for _,child in panel:GetChildren() do if child~=layout and child~=inset then child:Destroy() end end
   waitLabel=nil
-  text("BATTLE ARENA")
+
   status=text(LocalPlayer:GetAttribute("ArenaTravelStatus") or "")
   local lobby=state.lobby
+  if lobby then backRoute=if lobby.editor then "world_editor" else "home" end
+  editorBack.Visible=backRoute=="world_editor"
   if not lobby then
    invitationPage=false
-   button(if backRoute=="world_editor" then "Back to World Editor" else "Back to Main Menu",function()
-    context.router:navigate(backRoute)
-   end)
    if state.canResume then button("Reconnect to Match",function() act("Resume") end) end
    drawPublic()
    if public and public.entry then panel.CanvasPosition=position;return end
    text("PRIVATE MATCHES")
-   button("Create Private Match",function() act("Create") end)
+   button("Create Private Match",function() act("Create") end,"primary")
    for _,invite in state.invited do
     button("Join "..invite.host.."'s private match",function() act("Join",{code=invite.code}) end)
    end
@@ -372,7 +397,6 @@ local function mount(context)
    return
   end
   local host=lobby.host==LocalPlayer.UserId
-  backRoute=if lobby.editor then "world_editor" else "home"
   local hostName=tostring(lobby.host)
   for _,member in lobby.members do if member.userId==lobby.host then hostName=member.name end end
   text("Host  /  "..hostName)
@@ -404,13 +428,14 @@ local function mount(context)
   if match then
    local results=text(MatchView.summary(match))
    results.TextWrapped=true;results.AutomaticSize=Enum.AutomaticSize.Y
+   results.BackgroundColor3=Palette.Input;Style.text(results,"Body",Palette.TextPrimary)
    if lobby.remoteMatch then
     button("Return to Battle Arena",function() act("Return") end)
-    if lobby.publicMatch then button("Queue Again",function() publicAct("QueueAgain") end) end
+    if lobby.publicMatch then button("Queue Again",function() publicAct("QueueAgain") end,"primary") end
     return
    end
    button(if lobby.editor then "Return to World Editor" else "Return to Battle Arena",function()
-    act("Leave");context.router:navigate(if lobby.editor then "world_editor" else "competitions")
+    if act("Leave") then context.router:navigate(if lobby.editor then "world_editor" else "competitions") end
    end)
   end
   if host then
@@ -422,9 +447,6 @@ local function mount(context)
    end)
    button("Change World or Mode",browseModes)
   end
-  button(if lobby.editor then "Back to World Editor" else "Back to Main Menu",function()
-   context.router:navigate(backRoute)
-  end)
    if host and choices then
     for _,world in choices.worlds do
      local label=(world.name or world.id).."  /  "..(if world.kind=="Game" then world.worldName
@@ -498,7 +520,7 @@ local function mount(context)
     if choice.kind=="Player" then button("Select "..choice.name,function() act("Tank",{id=choice.tankId}) end) end
    end
    button("Configure in Motor Pool",function() context.router:navigate("motor_pool") end)
-   button("Confirm Readiness",function() act("Ready") end)
+   button("Confirm Readiness",function() act("Ready") end,"primary")
   end
   if host then
    for _,bot in lobby.bots do text(bot.kind.."  /  "..bot.tankId.."  /  "..(bot.team or "Individual")) end

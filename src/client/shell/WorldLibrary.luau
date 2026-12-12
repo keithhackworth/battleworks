@@ -3,6 +3,7 @@ local ArenaFormats=require(game.ReplicatedStorage.Shared.ArenaFormats)
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
 local Http=game:GetService("HttpService")
 local Filter=require(game.ReplicatedStorage.Shared.ArenaWorldFilter)
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
 local Skin=require(script.Parent.WorldEditorSkin)
 local Rows=require(script.Parent.WorldPickerRows)
 local Library={};Library.__index=Library
@@ -10,11 +11,15 @@ local function make(class,parent,props)
  local node=Instance.new(class);for k,v in props do node[k]=v end;node.Parent=parent;return node
 end
 local function button(parent,text,x,y,width)
- return make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(width,32),BackgroundColor3=Color3.fromRGB(61,71,45),TextColor3=Color3.fromRGB(241,222,174),TextSize=14,Font=Enum.Font.GothamMedium,Selectable=false,BorderSizePixel=0})
+ local control=make("TextButton",parent,{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(width,32),TextSize=14})
+ Style.control(control,"panel")
+ control.Selectable=false
+ return control
 end
 function Library.new(parent,request,onLoad,onPlay)
  local self=setmetatable({request=request,onLoad=onLoad,onPlay=onPlay,revisions={},saved={},authoringSaved={},authoringPending={},globalPending={},autosaveWorlds={},authoringUnavailable={},epoch=0},Library)
  self.frame=make("Frame",parent,{Name="MyWorlds",Position=UDim2.fromScale(.1,.12),Size=UDim2.fromScale(.8,.76),BackgroundColor3=Color3.fromRGB(33,39,25),Visible=false,Active=true,ZIndex=20})
+ Style.surface(self.frame,Style.navy)
  self.backdrop=make("TextButton",parent,{Name="WorldLibraryBackdrop",Visible=false,Text="",BackgroundTransparency=1,
   Size=UDim2.fromScale(1,1),ZIndex=19})
  self.backdrop.Activated:Connect(function() self:hide() end)
@@ -24,7 +29,7 @@ function Library.new(parent,request,onLoad,onPlay)
  end
  self.name=field("World name",56);self.id=field("World ID (change for a new save)",96)
  self.save=button(self.frame,"Save",20,140,90)
- self.play=button(self.frame,"Save & Play",120,140,150);self.play.BackgroundColor3=Color3.fromRGB(121,89,37)
+ self.play=button(self.frame,"Save & Play",120,140,150);Style.action(self.play,"primary");self.play.Selectable=false
  self.refresh=button(self.frame,"Refresh saves",280,140,140)
  for index, control in ipairs({self.save,self.play,self.refresh}) do
   control.Position=UDim2.new((index-1)/3,20,0,140)
@@ -70,6 +75,7 @@ end
 function Library:buildPicker()
  self.legacy=self.frame:GetChildren()
  local picker=Skin.inset(self.frame,"OpenWorldPicker")
+ picker.BackgroundColor3=Style.navy
  picker.Size=UDim2.fromScale(1,1);picker.Visible=false
  self.picker=picker
  local header=Skin.header(picker,"OPEN WORLD  /  MY WORLDS")

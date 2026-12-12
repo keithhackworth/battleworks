@@ -1,5 +1,7 @@
 # World Editor gameplay markers
 
+[Specific Tank Start](SPECIFIC_TANK_START.md) marker binds a temporary tank, its loadout, and its BW behavior to a start position. Its deployment contract covers both Arena and authored-world sandbox play.
+
 Gameplay markers are editor metadata. They have no physical collision and are authored independently from placed assets, while their transforms and bindings are validated against fitted support geometry.
 
 ## Placement and ownership

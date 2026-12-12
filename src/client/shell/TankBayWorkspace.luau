@@ -1,11 +1,10 @@
+local Style = require(script.Parent.Parent.UI.InteractionStyle)
 local Bay = {}
 Bay.__index = Bay
 
 local tabs = {"Hardware", "Bus", "Appearance"}
-local blue = Color3.fromRGB(21, 43, 63)
-local inactive = Color3.fromRGB(28, 55, 78)
-local selected = Color3.fromRGB(47, 83, 110)
-local gold = Color3.fromRGB(239, 179, 92)
+local palette=require(script.Parent.Parent.UI.Theme).palettes.Engineering
+local blue,inactive,selected,gold=palette.Window,palette.Panel,palette.Selection,palette.Focus
 
 local function frame(parent, name, color)
  local item = Instance.new("Frame")
@@ -23,9 +22,9 @@ local function list(parent, padding)
  layout.Parent = parent
 end
 
-function Bay.new(view, connect, onTab)
- local self = setmetatable({view = view, panels = {}, buttons = {}, scroll = {}, tab = "Hardware"}, Bay)
- view.frame.BackgroundColor3 = Color3.fromRGB(13, 30, 46)
+function Bay.new(view, connect, onTab, embedded, footer)
+ local self = setmetatable({view = view, panels = {}, buttons = {}, scroll = {}, tab = "Hardware", sharedFooter=footer}, Bay)
+ view.frame.BackgroundColor3 = blue
  local accent = view.chrome.accent
  accent.BackgroundColor3 = gold
  accent.Position = UDim2.fromOffset(8, 37)
@@ -60,18 +59,23 @@ function Bay.new(view, connect, onTab)
   self.panels[id] = panel
  end
 
- self.actions = frame(view.frame, "ConfigurationActions", blue)
+ self.actions = frame(footer or view.frame, "ConfigurationActions", blue)
  self.actions.Position = UDim2.new(0, 8, 1, -82)
  self.actions.Size = UDim2.new(1, -16, 0, 76)
+ self.nav.Visible=not embedded
+ if footer then
+  self.actions.BackgroundTransparency=1
+  self.actions.Position=UDim2.fromOffset(0,0);self.actions.Size=UDim2.fromScale(1,1)
+ end
  local function layout()
   local width = view.frame.AbsoluteSize.X
-  local navWidth = math.clamp(math.floor(width * .23), 76, 138)
+  local navWidth = if embedded then 0 else math.clamp(math.floor(width * .23), 76, 138)
   self.nav.Position = UDim2.fromOffset(8, 42)
   self.nav.Size = UDim2.new(0, navWidth, 1, -130)
   local tabHeight = math.clamp(math.floor((view.frame.AbsoluteSize.Y - 138) / #tabs), 24, 36)
   for _, button in self.buttons do button.Size = UDim2.new(1, 0, 0, tabHeight) end
-  content.Position = UDim2.fromOffset(navWidth + 15, 42)
-  content.Size = UDim2.new(1, -navWidth - 23, 1, -130)
+  content.Position=if footer then UDim2.fromOffset(8,6) else UDim2.fromOffset(navWidth+15,42)
+  content.Size=if footer then UDim2.new(1,-16,1,-12) else UDim2.new(1,-navWidth-23,1,-130)
  end
  connect(view.frame:GetPropertyChangedSignal("AbsoluteSize"), layout)
  layout()
@@ -122,6 +126,7 @@ function Bay:placeActions(status, entries)
  status.AutomaticSize = Enum.AutomaticSize.None
  status.Size = UDim2.new(1, -12, 0, 32)
  status.TextSize = 12
+ if self.sharedFooter then status.Size=UDim2.new(.42,-8,1,0) end
  local total = 0
  for _, entry in entries do
   entry[1].Parent = self.actions
@@ -134,6 +139,10 @@ function Bay:placeActions(status, entries)
    local fraction = weight / total
    button.Position = UDim2.new(offset, 3, 0, 34)
    button.Size = UDim2.new(fraction, -6, 0, 37)
+   if self.sharedFooter then
+    button.Position=UDim2.new(.42+offset*.58,3,0,3)
+    button.Size=UDim2.new(fraction*.58,-6,0,27)
+   end
    offset += fraction
   end
   self.view.buttonPadding[button].PaddingLeft = UDim.new(0, 0)
@@ -141,6 +150,7 @@ function Bay:placeActions(status, entries)
   button.TextXAlignment = Enum.TextXAlignment.Center
   button.TextSize = 11
  end
+ return total>0 or status.Text~=""
 end
 
 function Bay:reset()

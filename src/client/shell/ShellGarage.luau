@@ -1,5 +1,9 @@
 local View=require(script.Parent.ShellView)
+local Controls=require(script.Parent.Parent.UI.Components.Controls)
+local Skin=require(script.Parent.WorldEditorSkin)
 local ColorPicker=require(script.Parent.TankColorPicker)
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.Parent.UI.Theme).palettes.Engineering
 local Workbench=require(script.Parent.HardwareWorkbench)
 local BayWorkspace=require(script.Parent.TankBayWorkspace)
 local Shared=game.ReplicatedStorage.Shared
@@ -8,6 +12,7 @@ local Components=require(Shared.VehicleComponents)
 local Catalog=require(Shared.ComponentCatalog)
 local Allocation=require(Shared.BusAllocation)
 local Paint=require(Shared.TankPaint)
+local State=require(Shared.WorldEditorState)
 local Screen={}
 local function label(parent,text,x,y,width,height)
  local item=Instance.new("TextLabel")
@@ -18,6 +23,9 @@ local function label(parent,text,x,y,width,height)
 end
 function Screen.new(context)
  local inWorld=context.inWorld==true
+ local hardwareTouch=inWorld and game:GetService("UserInputService").TouchEnabled
+ local actionHeight=if hardwareTouch then Style.metrics.touch else Style.metrics.compact
+ local equipmentRowHeight=math.max(40,actionHeight+Style.spacing.sm)
  local view=View.new(context,if inWorld then "Tank Configuration" else "Garage","")
  view.frame.AnchorPoint=Vector2.new(.5,.5)
  view.frame.Position=UDim2.fromScale(.5,.5)
@@ -26,6 +34,7 @@ function Screen.new(context)
  view.chrome.limit.MaxSize=Vector2.new(1180,900)
  for _,item in {view.chrome.hint,view.chrome.accent,view.chrome.eyebrow,view.chrome.footer} do item.Visible=false end
  local heading=view.chrome.heading
+ if context.embedded then heading.Visible=false end
  heading.Position=UDim2.fromOffset(12,1);heading.Size=UDim2.new(1,if inWorld then -24 else -116,0,42);heading.TextSize=20
  local workspace=Instance.new("Frame")
  workspace.Name="EngineeringPanels";workspace.BackgroundTransparency=1
@@ -35,17 +44,29 @@ function Screen.new(context)
  local paintDraft,paintEdited
  local paintCard,paintFields,colorPicker,paintTitle
  local selectedKind,selectedWeapon
+ local paintPreviewFrame,paintPreview,paintPreviewKey
+ local function updatePaintPreview()
+  if not paintPreview then return end
+  local colors={}
+  for role,field in paintFields do colors[role]=field.Text end
+  paintPreview:setPaint(Paint.normalize(colors) or paintDraft)
+ end
  local renameField,renameButton,renameStatus
  local requesting
  local revision=0
  local function connect(event,handler) table.insert(view.connections,event:Connect(handler)) end
  local function refresh() end
+ local function updateApply() end
  local bay
  if inWorld then
   bay=BayWorkspace.new(view,connect,function()
    if colorPicker then colorPicker:close() end
    refresh()
-  end)
+  end,context.embedded,context.footer)
+  if context.embedded then
+   view.frame.Size=UDim2.fromScale(1,1)
+   view.chrome.accent.Visible=false
+  end
   workspace.Size=UDim2.new(1,0,0,0)
   workspace.Position=UDim2.fromOffset(0,0)
   workspace.AutomaticSize=Enum.AutomaticSize.Y
@@ -93,6 +114,7 @@ function Screen.new(context)
  end
  workbench=Workbench.new(workspace,connect,{
   scroll=bay and view.content,
+  allowCompactStack=context.embedded==true,
   backgroundColor=bay and Color3.fromRGB(16,35,51),
   panelColor=bay and Color3.fromRGB(31,52,68),
   active=function()
@@ -106,7 +128,7 @@ function Screen.new(context)
    Allocation.adjust(devices,name,math.floor(amount*10+.5)/10)
    if config.wiring then draft.wiring=Hardware.captureWiring(devices)
    else for id,device in devices do draft.allocations[id]=device.allocation end end
-   actual=nil;status.Text="";renderBus()
+   actual=nil;status.Text="";renderBus();updateApply()
    workbench:focusDevice(name)
   end,
   assign=function(name,bus)
@@ -117,18 +139,18 @@ function Screen.new(context)
     return false
    end
    draft.wiring=Hardware.captureWiring(devices)
-   actual=nil;status.Text="";renderBus()
+   actual=nil;status.Text="";renderBus();updateApply()
    return true
   end,
   scannerPlacement=function(angle,place)
    local ok,message=Hardware.placeScanner(draft,busConfig(),angle,place)
    if not ok then return false,message end
-   actual=nil;status.Text="";renderBus()
+   actual=nil;status.Text="";renderBus();updateApply()
    return true
   end,
   tune=function(name,value)
    draft.tuning[name]=math.floor(value*100+.5)/100
-   actual=nil;status.Text="";renderBus()
+   actual=nil;status.Text="";renderBus();updateApply()
   end,
  })
  local function select(choice)
@@ -155,6 +177,7 @@ function Screen.new(context)
   refresh()
  end)
  local mobility,weapon,installed
+ local equipmentRows,configurationActions={},{}
  local function preview(kind,id)
   if not draft or requesting or workbench.drag then return end
   local assembly=Components.zoneAssembly(choices[index].assembly,kind,id)
@@ -163,6 +186,7 @@ function Screen.new(context)
   profile=Components.resolve(assembly);actual=nil;refresh()
  end
  if inWorld then
+  Style.setTheme(view.frame,"Engineering")
   view.frame.BackgroundTransparency=0
   bay:add("Loading",picker)
   picker.Size=UDim2.new(1,-4,0,36)
@@ -172,10 +196,34 @@ function Screen.new(context)
   weapon=view:button("ZoneWeapon","Weapon",function()
    preview(selectedKind,if selectedWeapon=="weapon.cannon" then "weapon.gatling" else "weapon.cannon")
   end)
-  bay:add("Hardware",mobility)
-  bay:add("Hardware",weapon)
-  installed=bay:add("Hardware",view:paragraph("InstalledEquipment",""))
-
+  installed=Controls.column(view.content,Style.spacing.xs)
+  installed.Name="InstalledEquipment"
+  bay:add("Hardware",installed)
+  local slots={"Chassis","Drivetrain","Mobility","Turret","Weapon","Computer","Bus","Scanners"}
+  local icons={"assets","move","move","rotate","hazard","physics","item","view"}
+  for index,slot in slots do
+   local row=Controls.create(installed,"Frame",{Name=slot.."EquipmentRow",LayoutOrder=index,
+    Size=UDim2.new(1,0,0,equipmentRowHeight)})
+   Style.surface(row,Palette.Panel,Palette.Border,Style.metrics.controlRadius)
+   local icon=Skin.icon(row,icons[index],UDim2.fromOffset(Style.metrics.icon,Style.metrics.icon),UDim2.fromOffset(8,12))
+   icon.ImageColor3=Palette.TextSecondary
+   local caption=Controls.text(row,slot,"Caption","TextSecondary")
+   caption.Position=UDim2.fromOffset(32,4);caption.Size=UDim2.new(1,-130,0,0)
+   local value=Controls.text(row,"","FieldLabel")
+   value.Position=UDim2.fromOffset(32,20);value.Size=UDim2.new(1,-44,0,0)
+   value.TextWrapped=false;value.TextTruncate=Enum.TextTruncate.AtEnd
+   local action=if slot=="Mobility" then mobility elseif slot=="Weapon" then weapon else nil
+   if not action and context.openBus and (slot=="Bus" or slot=="Scanners") then
+    action=Controls.toolbarButton(row,"Configure","Secondary",context.openBus)
+    configurationActions[action]=true
+   end
+   if action then
+    action.Parent=row;action.Text=if configurationActions[action] then "Configure" else "Change"
+    action.AnchorPoint=Vector2.new(1,.5);action.Position=UDim2.new(1,-8,.5,0)
+    action.Size=UDim2.fromOffset(84,actionHeight);action.AutomaticSize=Enum.AutomaticSize.None
+   end
+   equipmentRows[slot]={value=value,action=action}
+  end
  end
  if inWorld then
   view.order+=1
@@ -200,10 +248,17 @@ function Screen.new(context)
   end)
   bay:add("Appearance",renameButton)
   renameStatus=bay:add("Appearance",view:paragraph("OwnedTankRenameStatus",""))
+  if context.embedded then
+   view.order+=1
+   paintPreviewFrame=Instance.new("Frame")
+   paintPreviewFrame.Name="AppearanceTankPreview";paintPreviewFrame.LayoutOrder=view.order
+   paintPreviewFrame.Size=UDim2.new(1,-8,0,148);paintPreviewFrame.BackgroundColor3=Color3.fromRGB(10,25,42)
+   paintPreviewFrame.Visible=false;bay:add("Appearance",paintPreviewFrame)
+  end
   view.order+=1
   paintCard=Instance.new("Frame");paintCard.Name="TankPaint";paintCard.LayoutOrder=view.order
   local paintHeight=228
-  paintCard.Size=UDim2.new(1,-4,0,paintHeight);paintCard.BackgroundColor3=Color3.fromRGB(25,48,66)
+  paintCard.Size=UDim2.new(1,-4,0,paintHeight);Style.surface(paintCard)
   bay:add("Appearance",paintCard)
   paintTitle=label(paintCard,"Tank and ammunition colors",.04,3,.88,21)
   paintTitle.Font=Enum.Font.GothamBold
@@ -219,6 +274,7 @@ function Screen.new(context)
    field.BackgroundColor3=Color3.fromRGB(13,30,46);field.BorderSizePixel=0
    field.Position=UDim2.new(.35,0,0,y);field.Size=UDim2.new(.34,0,0,26);field.Parent=paintCard
    paintFields[role]=field
+   connect(field:GetPropertyChangedSignal("Text"),function()updatePaintPreview();updateApply()end)
    local open=Instance.new("TextButton");open.Name="Custom_"..role;open.Text="CUSTOM"
    open.Font=Enum.Font.GothamMedium;open.TextSize=11;open.TextColor3=Color3.fromRGB(242,241,222)
    open.BackgroundColor3=Color3.fromRGB(40,64,76);open.BorderSizePixel=0
@@ -230,15 +286,22 @@ function Screen.new(context)
    connect(field.FocusLost,function()
     if field.Text~="#"..(paintDraft or Paint.Default)[role] then paintEdited=true end
    end)
+   local marks={}
+   local function selectSwatch()
+    local selectedHex=Paint.hex(field.Text)
+    for hex,mark in marks do mark(hex==selectedHex) end
+   end
    for swatchIndex,hex in ipairs(Paint.Swatches) do
-    local swatch=Instance.new("TextButton");swatch.Name=hex;swatch.Text=""
-    swatch.BackgroundColor3=Paint.color(hex);swatch.BorderSizePixel=0
+    local swatch,mark=Style.swatch(paintCard,hex,Paint.color(hex),Palette)
+    marks[hex]=mark
     local fraction = (swatchIndex-1)/swatchCount
     local reserved = customWidth+customGap
     swatch.Position=UDim2.new(.04+.92*fraction,-reserved*fraction,0,y+29)
     swatch.Size=UDim2.new(.92/swatchCount,-reserved/swatchCount-2,0,21);swatch.Parent=paintCard
-    connect(swatch.Activated,function() colorPicker:close();field.Text="#"..hex;paintEdited=true end)
+    connect(swatch.Activated,function() colorPicker:close();field.Text="#"..hex;paintEdited=true;selectSwatch() end)
    end
+   connect(field:GetPropertyChangedSignal("Text"),selectSwatch)
+   selectSwatch()
   end
   colorPicker=ColorPicker.new(paintCard,view.content,connect,function(role,hex)
    paintFields[role].Text=hex
@@ -251,7 +314,19 @@ function Screen.new(context)
   if draft.wiring then draft.wiring.retaliatorMesh=nil end
   actual=nil;status.Text="";refresh()
  end)
- if bay then bay:add("Hardware",mesh) end
+ local meshRow,meshValue
+ if installed then
+  meshRow=Controls.create(installed,"Frame",{Name="RetaliatorMeshEquipmentRow",LayoutOrder=9,Size=UDim2.new(1,0,0,equipmentRowHeight)})
+  Style.surface(meshRow,Palette.Panel,Palette.Border,Style.metrics.controlRadius)
+  local icon=Skin.icon(meshRow,"assets",UDim2.fromOffset(16,16),UDim2.fromOffset(8,12))
+  icon.ImageColor3=Palette.TextSecondary
+  local caption=Controls.text(meshRow,"Retaliator Mesh","Caption","TextSecondary")
+  caption.Position=UDim2.fromOffset(32,4);caption.Size=UDim2.new(1,-130,0,0)
+  meshValue=Controls.text(meshRow,"","FieldLabel")
+  meshValue.Position=UDim2.fromOffset(32,20);meshValue.Size=UDim2.new(1,-130,0,0)
+  mesh.Parent=meshRow;mesh.AnchorPoint=Vector2.new(1,.5)
+  mesh.Position=UDim2.new(1,-8,.5,0);mesh.Size=UDim2.fromOffset(84,actionHeight)
+ elseif bay then bay:add("Hardware",mesh) end
  status=view:paragraph("GarageStatus","")
  status.Parent=view.frame;status.Position=UDim2.new(0,12,1,-60)
  status.AutomaticSize=Enum.AutomaticSize.None;status.Size=UDim2.new(1,-24,0,24);status.TextSize=11
@@ -275,7 +350,7 @@ function Screen.new(context)
   end
   return payload
  end
- local save=view:button("SaveBus",if inWorld then "Apply to this tank" else "Save setup for this session",function()
+ local function applyDraft()
   if not draft or requesting then return end
   local choice=choices[index]
   local version=revision
@@ -287,6 +362,8 @@ function Screen.new(context)
   requesting=false
   if result.ok then
    actual=nil
+   choice.kind=result.kind or selectedKind or choice.kind
+   choice.weapon=result.weapon or selectedWeapon or choice.weapon
    if result.kind then
     choice.kind=result.kind;choice.weapon=result.weapon
     choice.assembly=result.assembly and Components.decodeAssembly(result.assembly)
@@ -299,9 +376,34 @@ function Screen.new(context)
    refresh()
   end
   status.Text=if not result.ok then result.message elseif result.ownedSaved then "Saved to your owned tank." elseif result.message then result.message elseif inWorld then "Applied to this tank for this session." else "Saved. Applies when you take manual control."
+  return result.ok==true
+ end
+ local save=view:button("SaveBus",if inWorld then "Apply to this tank" else "Save setup for this session",function()
+  if not inWorld or view:hasPendingConfiguration() then applyDraft() end
  end,true)
+ function view:hasPendingConfiguration()
+  local choice=choices[index]
+  if not draft or not choice then return false end
+  if inWorld and (selectedKind~=choice.kind or selectedWeapon~=choice.weapon) then return true end
+  if choice.canEditPaint then
+   for role,field in paintFields do
+    if Paint.hex(field.Text)~=(paintDraft or Paint.Default)[role] then return true end
+   end
+  end
+  return not State.equal(draft,Hardware.categoryDraft(choice.draft))
+ end
+ function view:applyPendingConfiguration()
+  return applyDraft()
+ end
  local assignment,assignmentName,confirmAssignment,cancelAssignment,assignmentSummary
  local confirming=false
+ updateApply=function()
+  if not inWorld then return end
+  local choice=choices[index]
+  local pending=choice~=nil and not requesting and not confirming and (not choice.owned or choice.canEditPaint==true)
+   and view:hasPendingConfiguration()
+  save.Active=pending;save.Interactable=pending;save.Selectable=pending
+ end
  if inWorld then
   assignment=view:button("AcceptTankAssignment","Accept Tank Assignment",function()
    if requesting or not choices[index] or not choices[index].canAcceptAssignment then return end
@@ -329,7 +431,11 @@ function Screen.new(context)
    requesting=false
    status.Text=result.message or ""
    if result.ok and result.assigned then
-    choices[index].canAcceptAssignment=false;confirming=false
+    local choice=choices[index]
+    choice.draft=Hardware.categoryDraft(draft)
+    choice.kind=selectedKind;choice.weapon=selectedWeapon
+    if payload.paint then paintDraft=payload.paint;paintEdited=false end
+    choice.canAcceptAssignment=false;confirming=false
     refresh()
    end
   end,true)
@@ -338,14 +444,20 @@ function Screen.new(context)
    confirming=false;refresh()
   end)
  end
- local close=if inWorld then view:button("CloseConfiguration","Close",context.home) else view:back()
+ if context.embedded then Style.paintAction(save,"Primary",Palette) end
+ local close=if inWorld then view:button("CloseConfiguration","Close",context.home)
+  elseif not context.usesPersistentCase then view:back() else nil
+ if context.embedded then close.Visible=false end
  local function placeAction(button,x,width)
   button.Parent=view.frame
   button.Position=UDim2.new(x,12,1,-34)
   button.Size=UDim2.new(width,-16,0,29)
   button.TextSize=12
  end
- if not bay then placeAction(save,0,.62);placeAction(close,.62,.38) end
+ if not bay then
+  if close then placeAction(save,0,.62);placeAction(close,.62,.38)
+  else placeAction(save,.38,.62) end
+ end
  refresh=function()
   local choice=choices[index]
   if renameField then
@@ -371,6 +483,7 @@ function Screen.new(context)
   local ready=choice~=nil and draft~=nil
   local canSave=ready and (not choice.owned or choice.canEditPaint==true)
   save.Visible=canSave and not confirming
+ updateApply()
   local active
   if bay then
    active=bay:setTabs({
@@ -379,33 +492,63 @@ function Screen.new(context)
     Appearance=ready and (choice.canEditPaint==true or choice.canRename==true),
    },confirming)
    if active~="Bus" then workbench:cancelDrag() end
-   bay:placeActions(status,{{save,2},{assignment,2.8},{confirmAssignment,3},{cancelAssignment,1.3},{close,1.1}})
+   if paintPreviewFrame and active=="Appearance" and ready then
+    paintPreviewFrame.Visible=true
+    local key=tostring(choice.assembly)..":"..tostring(selectedKind)..":"..tostring(selectedWeapon)
+    if key~=paintPreviewKey then
+     if paintPreview then paintPreview:destroy();paintPreview=nil end
+     paintPreviewKey=key
+     local assembly=if choice.owned then choice.assembly else Components.zoneAssembly(choice.assembly,selectedKind,selectedWeapon)
+     if assembly then
+      local ok,result=pcall(function()
+       return require(script.Parent.TankInspectionPreview).new(paintPreviewFrame,selectedKind,Components.encodeAssembly(assembly),paintDraft,true)
+      end)
+      if ok then paintPreview=result else
+       for _,child in paintPreviewFrame:GetChildren() do child:Destroy() end
+       paintPreviewFrame.Visible=false
+      end
+     end
+    end
+    updatePaintPreview()
+   end
+   local hasActions=bay:placeActions(status,{{save,2},{assignment,2.8},{confirmAssignment,3},{cancelAssignment,1.3},{close,1.1}})
+   if context.onFooterChanged then context.onFooterChanged(hasActions) end
   end
   if not ready then
    workspace.Visible=false;mesh.Visible=false
-   if mobility then mobility.Visible=false;weapon.Visible=false end
+   if installed then installed.Visible=false;mesh.Visible=false end
    return
   end
   workspace.Visible=true
   if not bay then picker.Text=(choice.label or choice.kind).." / "..profile.Weapon.WeaponType.."  ›" end
-  if mobility then
-   mobility.Visible=not choice.owned;weapon.Visible=not choice.owned
-   mobility.Text="Drivetrain  ·  "..(if selectedKind=="Boomer" then "Tracks" else "Wheels").."  ›"
-   weapon.Text="Weapon  ·  "..profile.Weapon.WeaponType.."  ›"
-   local equipment={"Installed equipment"}
-   for _,slot in {"Chassis","Drivetrain","Turret","Weapon","Computer","Bus"} do
-    local entry=Catalog[profile.Installed[slot]]
-    if entry then table.insert(equipment,slot.."  ·  "..entry.DisplayName) end
-   end
+  if installed then
+   installed.Visible=true
    local scannerCount=0
    for _ in profile.Sensors do scannerCount+=1 end
-   table.insert(equipment,string.format("Scanners  ·  %d mounted",scannerCount))
-   if choice.owned then table.insert(equipment,"Drivetrain and weapon changes require upgrades.") end
-   installed.Text=table.concat(equipment,"\n")
+   for slot,row in equipmentRows do
+    local entry=Catalog[profile.Installed[slot]]
+    row.value.Text=if slot=="Scanners" then string.format("%d mounted",scannerCount)
+     elseif entry then entry.DisplayName else "Unavailable"
+    local editable=row.action and (configurationActions[row.action] or not choice.owned)
+    if row.action then row.action.Visible=editable end
+    row.value.Size=UDim2.new(1,if editable then -130 else -44,0,0)
+   end
   end
   mesh.Visible=choice.allowRetaliatorMesh~=false
-  mesh.Text=if draft.allocations.retaliatorMesh==nil then "Equip Retaliator Mesh" else "Remove Retaliator Mesh"
+  local equipped=draft.allocations.retaliatorMesh~=nil
+  if meshRow then
+   meshRow.Visible=mesh.Visible
+   meshValue.Text=if equipped then "Installed" else "Not installed"
+   mesh.Text=if equipped then "Remove" else "Equip"
+  else mesh.Text=if equipped then "Remove Retaliator Mesh" else "Equip Retaliator Mesh" end
   if not bay or active=="Bus" then renderBus() end
+ end
+ function view:selectConfigurationTab(tab)
+  if not bay or bay.confirming then return false end
+  bay.scroll[bay.tab]=view.content.CanvasPosition
+  bay.tab=tab;refresh()
+  view.content.CanvasPosition=bay.scroll[bay.tab] or Vector2.zero
+  return true
  end
  function view:loadChoices()
   requesting=true
@@ -439,6 +582,7 @@ function Screen.new(context)
   View.exit(self)
  end
  function view:destroy()
+  if paintPreview then paintPreview:destroy() end
   workbench:destroy()
   View.destroy(self)
  end

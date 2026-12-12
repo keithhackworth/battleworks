@@ -94,6 +94,11 @@ function Selection:eligible(format,selected,firstOnly)
    local snapshot=self:published("game",pointer.id,pointer.version)
    if not snapshot then continue end
    local value=snapshot.value
+   local authored=false
+   for _,marker in (value.document.gameplay and value.document.gameplay.markers) or {} do
+    if marker.kind=="SpecificTankStart" and (not marker.modeId or marker.modeId==value.mode.id) then authored=true;break end
+   end
+   if authored then continue end
    local reference={game=pointer.id,mode=value.mode.id,world=value.document.id,modeVersion=snapshot.version,worldVersion=snapshot.version}
    if self.options.playlistAllows and not self.options.playlistAllows(format,reference) then continue end
    local ok,resolved=pcall(self.resolve,self,reference,format,{value=value.mode},snapshot)

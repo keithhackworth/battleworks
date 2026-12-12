@@ -192,7 +192,7 @@ if editorMetadata then
  local ok,reason=pcall(function() require(script.EditorAssetCatalog).publish(storage,ReplicatedStorage,editorMetadata,game:GetService("HttpService")) end)
  if ok then startup("editor asset library ready") else warn("BattleWorks editor library unavailable: "..tostring(reason)) end
 end
-local function stageWorld(specs,settings)
+local function stageWorld(specs,settings,sandboxDocument)
  local candidate=require(script.WorldObjects).new(storage:FindFirstChild("BattleWorksAssets"),storage:FindFirstChild("BattleWorksBuiltinAssets"))
  local staging=Instance.new("Folder")
  local ok,reason=pcall(function()
@@ -202,8 +202,13 @@ local function stageWorld(specs,settings)
   local bodies=candidate:obstacles()
   if settings.sandboxOwner then
    candidate:sandboxHazards(bodies)
-   assert(WorldSettings.sandboxSpawn(settings,"Boomer",1,bodies),
-    "No safe tank start in this sandbox. Clear a level area on dry ground or place a safe starting marker.")
+   if sandboxDocument then
+    settings.specificTankStarts=require(script.SpecificTankDeployment).compile(sandboxDocument,settings.sandboxGameId,candidate)
+   end
+   if not settings.specificTankStarts or #settings.specificTankStarts==0 then
+    assert(WorldSettings.sandboxSpawn(settings,"Boomer",1,bodies),
+     "No safe tank start in this sandbox. Clear a level area on dry ground or place a safe starting marker.")
+   end
   else WorldSettings.checkSpawns(settings,bodies) end
  end)
  if not ok then staging:Destroy();error(reason,0) end
@@ -394,6 +399,10 @@ local function bwClock(tank)
 end
 local scanner=DirectionalScanner.new(workspace,function()return scannerScene:read()end,function(source,target)
  local sessions=playerWorlds and playerWorlds.arenaTests
+ if source.specificStart and target.specificStart then
+  if target.teamId=="neutral" or source.teamId=="neutral" then return "neutral" end
+  return if source.teamId==target.teamId then "teammate" else "enemy"
+ end
  if sessions then return sessions:affiliation(source,target) end
 end,function(source,part,now)
  local sessions=playerWorlds and playerWorlds.arenaTests
@@ -440,6 +449,15 @@ local spawnCount = 0
 local soloFixture=RunService:IsStudio() and workspace:GetAttribute("SoloTankPairs")==true
 local multiplayer=false
 local function findSpawn(tank)
+ if tank.specificStart then
+  local entry=tank.specificStart
+  local safety=require(script.ArenaSpawnSafety)
+  local pose=entry.pose
+  if safety.clear(entry,pose,worldSettings,worldObjects,tanks,tank) then
+   return Vector3.new(pose.x,pose.y,pose.z),pose.yaw
+  end
+  return nil
+ end
  local profile=if tank.assembly then Components.resolve(tank.assembly) else Components.get(tank.kind)
  local chassis=profile.Chassis
  local bodies=table.clone(VehicleContacts.obstacles(environment,mapSize))
@@ -547,7 +565,9 @@ local function owned(player,id,epoch)
  if royale then return royale:controlled(player,id,epoch)end
 	if id~=nil and type(id)~="string" then return nil end
 	local battle=battles[player.UserId]
-	return battle and battle.tanks[id or battle.selected]
+ local tank=battle and battle.tanks[id or battle.selected]
+ if tank and tank.specificStart and tank.specificStart.affiliation~="Player" then return nil end
+ return tank
 end
 local function zoneAt(position,clearance)
  return Playground.configurationZone(if environment.configurationZones then environment else environment.playground,position,clearance)
@@ -567,6 +587,7 @@ local function syncConfigurationZone(tank)
  if id and BWController.running(tank) then BWController.stop(tank,"BW is disabled in configuration zones.") end
  BWController.disarm(tank)
 end
+local startSpecificSandbox
 local function resetOccupiedTank(tank,player)
  tank.characterUserId=player.UserId
  local checkpoint=course and tank.course and course.layout.start
@@ -588,6 +609,7 @@ local function resetOccupiedTank(tank,player)
  if reset then
   removeOwnedShells(tank.id)
   if tank.ownedTankId then tank.state.ownedTankId=tank.ownedTankId;tank.state.tankName=tank.tankName;tank.state.paint=tank.ownedPaint end
+  if tank.specificStart then startSpecificSandbox(tank) end
   if checkpoint then course:begin(tank,simulationTime);syncConfigurationZone(tank) end
  end
  return reset
@@ -738,7 +760,7 @@ deployOwned=function(member,selectedId)
   if existing.occupant then return nil,"Your tank is currently occupied." end
   if existing.state.health>0 then
    existing.ownedHardware=hardware;existing.hardware=Hardware.copy(hardware)
-   existing.ownedPaint=saved.appearance and saved.appearance.colorOverrides
+   existing.ownedPaint=resolved.paint
    existing.state.paint=existing.ownedPaint
    existing.ownedSource=program and program.source;existing.ownedProgram=parsed
    existing.tankName=saved.name;existing.state.tankName=saved.name
@@ -751,7 +773,7 @@ deployOwned=function(member,selectedId)
  if not tank then return nil,"No clear spawn is available for your tank." end
  tank.id=runtimeId;tank.owner=member.player.UserId;tank.ownedTankId=id
  tank.ownedHardware=hardware;tank.hardware=Hardware.copy(hardware)
- tank.ownedPaint=saved.appearance and saved.appearance.colorOverrides
+ tank.ownedPaint=resolved.paint
  tank.ownedSource=program and program.source
  tank.ownedProgram=parsed
  tank.state.paint=tank.ownedPaint;tank.state.ownedTankId=id
@@ -769,6 +791,31 @@ local function garageKey(kind,vehicle)
  local class=vehicle.Chassis.VisualClass
  return if class and class~="Bunny" then key.."/"..class else key
 end
+local function spawnSpecificSandbox(entry,player,index)
+ local config=entry.tank
+ local id="sandbox:"..player.UserId..":specific:"..entry.markerId
+ local tank=createTank(id,if isRoyale then nil else player,config.model,index,Components.decodeAssembly(config.assembly),entry.pose)
+ assert(tank,"Could not deploy "..entry.markerId)
+ tank.id=id;tank.sandbox=true;tank.owner=player.UserId;tank.specificStart=entry
+ tank.teamId=if entry.affiliation=="Player" or entry.affiliation=="Friendly" then "friendly" else entry.affiliation:lower()
+ tank.arenaAutoOnly=entry.controller~="Manual"
+ tank.hardware=Hardware.copy(config.hardware)
+ tank.findSpawn=findSpawn
+ tank.occupantBWSource=config.source
+ tank.state.tankName=config.name
+ tank.state.controlMode=if tank.arenaAutoOnly then "Auto" else "Manual"
+ tank.slot={id=id,index=index,epoch=0,generation=tank.state.generation,kind=config.model,assembly=tank.assembly,tank=tank}
+ BWController.applyHardware(tank)
+ return tank
+end
+
+startSpecificSandbox=function(tank)
+ local entry=tank.specificStart
+ tank.state.controlMode=if tank.arenaAutoOnly then "Auto" else "Manual"
+ tank.state.tankName=entry.tank.name
+ if entry.autoStart then assert(BWController.start(tank,entry.tank.source),"Could not start "..entry.markerId) end
+end
+
 local function applyGarageConfiguration(player,tank)
  local saved=sessions[player.UserId].garage
  if not saved then return end
@@ -791,6 +838,19 @@ local function addPlayer(player)
  local sandbox=worldSettings and worldSettings.sandboxOwner~=nil
  battle.multiplayer=multiplayer or sandbox==true
  if sandbox then
+  local authored={}
+  for index,entry in worldSettings.specificTankStarts or {} do
+   local tank=spawnSpecificSandbox(entry,player,index)
+   table.insert(authored,tank)
+   if entry.affiliation=="Player" then
+    battle.tanks[tank.id]=tank
+    if not battle.tanks[battle.selected] then battle.selected=tank.id end
+   end
+  end
+  for _,tank in authored do
+   startSpecificSandbox(tank)
+   battle.tanks[tank.id]=tank
+  end
   for index,anchor in worldSettings.sandboxStarts do
    local kind=anchor.tank or (if not battle.tanks[Battle.id(player.UserId,"Boomer")] then "Boomer" else "Rattler")
    local id=Battle.id(player.UserId,kind)
@@ -802,7 +862,7 @@ local function addPlayer(player)
     battle.tanks[id]=tank
    end
   end
-  if not next(battle.tanks) then
+  if not next(battle.tanks) and #authored==0 then
    local id=Battle.id(player.UserId,"Boomer")
    local tank=createTank(id,player,"Boomer",spawnCount)
    tank.sandbox=true;battle.tanks[id]=tank
@@ -1031,6 +1091,18 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   publishAssignedTank(player,current)
   return {ok=true,progression=Progression.describe(current.record.progression,RewardPolicy.active())}
  end
+ if action=="SaveFleetTheme" and tankProfiles then
+  if battles[player.UserId] or session.configuring then return {ok=false,message="Return to Motor Pool to save fleet paint."} end
+  loadAppearance(player,session,"appearance")
+  local profile=session.appearance
+  if not profile or session.appearanceLoading or sessions[player.UserId]~=session or session.departing then
+   return {ok=false,message="Fleet paint is unavailable."}
+  end
+  local saved=tankProfiles:saveAppearance(profile,key)
+  if not saved then return {ok=false,message="Fleet paint could not be saved. Refresh and retry."} end
+  session.paint=saved.appearanceDefaults
+  return {ok=true,paint=saved.appearanceDefaults}
+ end
  if action=="TankPackages" and session and tankProfiles then
   if battles[player.UserId] or (royale and royale.members[player.UserId] and royale.members[player.UserId].inBattle) then
    return {ok=false,message="Return to Motor Pool to manage tank packages."}
@@ -1040,6 +1112,12 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
   local profile=session.appearance
   if sessions[player.UserId]~=session or session.departing or session.appearanceLoading or not profile or profile.stale then return {ok=false,message="Tank packages are unavailable. Try again."} end
   local Packages=require(script.TankPackages)
+  if type(key)=="string" and key:sub(1,10)=="Collection" then
+   return Packages.collections(tankProfiles,profile,key:sub(11),draft,function(name)
+    local filtered=filterTankName(player,name)
+    if sessions[player.UserId]==session and session.appearance==profile and not session.departing and not battles[player.UserId] then return filtered end
+   end)
+  end
   if key=="Apply" then
    local ok,packageDraft=pcall(function()
     assert(type(draft)=="table" and profile.record.revision==draft.profileRevision,"Motor Pool changed. Reload the selected tank.")
@@ -1114,13 +1192,20 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     local resolved=resolveOwnedConfiguration(profile.record,id,nil,true)
     if resolved then
      entry.assembly=Components.encodeAssembly(resolved.assembly)
-     entry.paint=tank.appearance and tank.appearance.colorOverrides
+     entry.paint=resolved.paint
+     entry.inheritsFleet=not tank.appearance or tank.appearance.inheritFleet==true or (tank.appearance.inheritFleet==nil and tank.appearance.colorOverrides==nil)
     end
    end
    table.insert(roster,entry)
   end
   table.sort(roster,function(a,b)return a.id<b.id end)
-  return {ok=true,tanks=roster}
+  local inventory,programs={},{}
+  local assigned=OwnedLoadout.assignments(profile.record.tanks or {})
+  for id,item in profile.record.equipmentInventory or {} do
+   table.insert(inventory,{id=id,catalogId=item.catalogId,assigned=assigned[id]})
+  end
+  for id,program in profile.record.programLibrary or {} do table.insert(programs,{id=id,name=program.name,revision=program.revision}) end
+  return {ok=true,tanks=roster,inventory=inventory,programs=programs,fleetTheme=profile.record.appearanceDefaults}
  end
  if session and (action=="ReadZone" or action=="SaveZone" or action=="RenameZone" or action=="AcceptAssignmentZone") then
   local tank=royale and royale:controlled(player,key,epoch)
@@ -1256,12 +1341,12 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
    if private and (private.reservations[leaseKey] or (not transport and not studio)) then
     ok,saved,code=true,false,"reserved"
    elseif not transport then
-    ok,saved,code=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,tank.ownedTankId,bus,paint)
+    ok,saved,code=pcall(tankProfiles.saveOwnedConfiguration,tankProfiles,profile,tank.ownedTankId,bus,if paintChanged then paint else nil)
    else
     local result
     ok,saved=OwnedLoadout.withReservations(transport,{leaseKey},function()
      assert(royale:controlled(player,key,epoch)==tank and zoneAt(tank.state.position),"Reopen the configuration bay.")
-     result=table.pack(tankProfiles:saveOwnedConfiguration(profile,tank.ownedTankId,bus,paint))
+     result=table.pack(tankProfiles:saveOwnedConfiguration(profile,tank.ownedTankId,bus,if paintChanged then paint else nil))
      return result[1]
     end)
     code=result and result[2] or "reserved"
@@ -1311,7 +1396,8 @@ garage.OnServerInvoke=function(player,action,key,draft,epoch)
     end
    end
   end
-  rememberGarage(session,garageKey(kind,vehicle),configuration)
+  -- A blue-bay save belongs to this operator and physical tank. The Garage
+  -- preset key describes a class and equipment combination, which can be shared.
   applyPublicLoadout(tank,kind,if swapping then assembly else tank.assembly,Hardware.copy(configuration))
   if paintChanged then
    if not tank.temporaryPaint then tank.temporaryPaint={original=tank.state.paint} end
@@ -1424,11 +1510,15 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
    return
   end
  end
+ if tank.specificStart and tank.specificStart.controller~="BW" then
+  BWController.reject(tank,"This authored tank uses manual controls.")
+  return
+ end
 	if autoBlocked(tank) then
 		BWController.reject(tank,"Drive clear of the configuration zone or course before running BW.")
 		return
 	end
-	if not tank.arenaMatchId and not network:GetAttribute("PlaygroundBWEnabled") then
+	if not tank.arenaMatchId and not tank.specificStart and not network:GetAttribute("PlaygroundBWEnabled") then
 		BWController.reject(tank,"Playground BW execution is disabled for this server.")
 		return
 	end
@@ -1739,7 +1829,7 @@ local function installPlayerWorld(player,document,specs,settings,action)
  settings.sandboxOwner=if sandbox then player.UserId else nil
  if sandbox then settings.sandboxStarts=WorldSettings.sandboxStarts(document) end
  settings.disableConfigurationZones=sandbox or action=="ArenaTest" or action=="ArenaTestReset"
- local candidate,staging=stageWorld(specs,settings)
+ local candidate,staging=stageWorld(specs,settings,if sandbox then document else nil)
  if action=="ArenaTest" or action=="ArenaTestReset" then
   candidate.matchId=assert(playerWorlds.arenaHost.active).config.id
  end
@@ -1970,8 +2060,18 @@ if isRoyale then
      royale:attachPrompt(tank)
      first=first or tank
     end
-    for index,anchor in worldSettings.sandboxStarts do populate(index,anchor) end
-    if not first then populate(1) end
+    local authored={}
+    for index,entry in worldSettings.specificTankStarts or {} do
+     local tank=spawnSpecificSandbox(entry,member.player,index)
+     table.insert(authored,tank)
+     if entry.affiliation=="Player" then
+      royale:attachPrompt(tank)
+      first=first or tank
+     end
+    end
+    for index,anchor in worldSettings.sandboxStarts do populate(#authored+index,anchor) end
+    for _,tank in authored do startSpecificSandbox(tank) end
+    if not first and #authored==0 then populate(1) end
     return first,if first then nil else "No safe tank start is currently free."
    end
    return deployOwned(member,id)
@@ -2190,7 +2290,8 @@ RunService.Heartbeat:Connect(function(dt)
 		for p, target in targets do PracticeTargets.update(p, target, targetClock, tanks) end
 		for id, tank in tanks do
 			if not tank.public and tank.respawnAt and simulationTime>=tank.respawnAt then
-                if not Battle.resetTank(tank,mapSize,battles[tank.owner].index,"Respawned.") then tank.respawnAt=simulationTime+1 end
+                if not Battle.resetTank(tank,mapSize,battles[tank.owner].index,"Respawned.") then tank.respawnAt=simulationTime+1
+                elseif tank.specificStart then startSpecificSandbox(tank) end
             end
             DamageEffects.step(tank.effects,tank.state,Config.Step)
             local visual=tank.state.scanVisual

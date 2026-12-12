@@ -1,9 +1,11 @@
+local Style=require(script.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.UI.Theme).palettes.Engineering
 -- Native TextChannelWindow + native-managed input. Never reads player text,
 -- calls SendAsync, creates chat remotes, or grants channel membership.
 local Chat={};Chat.__index=Chat
 local State=require(script.Parent.PlaygroundChatState)
 local function label(parent,name,text,size)
- local p=Instance.new("TextLabel");p.Name=name;p.Text=text;p.Size=size;p.BackgroundTransparency=1;p.TextColor3=Color3.fromRGB(225,235,227);p.TextSize=14;p.TextWrapped=true;p.Font=Enum.Font.GothamMedium;p.Parent=parent;return p
+ local p=Instance.new("TextLabel");p.Name=name;p.Text=text;p.Size=size;p.BackgroundTransparency=1;Style.text(p,"Body",Palette.TextPrimary);p.TextWrapped=true;p.Parent=parent;return p
 end
 function Chat.new(playerGui,input,mode)
  if mode~="BattleRoyale"then return nil end
@@ -13,13 +15,13 @@ function Chat.new(playerGui,input,mode)
  self.state=State.new(self.player.UserId)
  local gui=Instance.new("ScreenGui");gui.Name="PlaygroundChat";gui.ResetOnSpawn=false;gui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets;gui.DisplayOrder=5;gui.Enabled=false;gui.Parent=playerGui;self.gui=gui
  local root=Instance.new("Frame");root.Name="ChatDock";root.AnchorPoint=Vector2.new(0,1);root.BackgroundTransparency=1;root.Parent=gui;self.root=root
- local toggle=Instance.new("TextButton");toggle.Name="ChatToggle";toggle.Text="Chat  •  Enter";toggle.Size=UDim2.new(1,0,0,44);toggle.BackgroundColor3=Color3.fromRGB(32,47,52);toggle.TextColor3=Color3.fromRGB(237,239,224);toggle.Font=Enum.Font.GothamMedium;toggle.TextSize=14;toggle.Parent=root;self.toggle=toggle
- local panel=Instance.new("Frame");panel.Name="ChatPanel";panel.Position=UDim2.fromOffset(0,46);panel.Size=UDim2.new(1,0,1,-46);panel.BackgroundColor3=Color3.fromRGB(24,34,39);panel.BackgroundTransparency=.12;panel.Visible=false;panel.ClipsDescendants=true;panel.Parent=root;self.panel=panel
+ local toggle=Instance.new("TextButton");toggle.Name="ChatToggle";toggle.Text="Chat  •  Enter";toggle.Size=UDim2.new(1,0,0,44);Style.paintAction(toggle,"Secondary",Palette);toggle.Parent=root;self.toggle=toggle
+ local panel=Instance.new("Frame");panel.Name="ChatPanel";panel.Position=UDim2.fromOffset(0,46);panel.Size=UDim2.new(1,0,1,-46);Style.surface(panel,Palette.Window,Palette.Border,Style.metrics.windowRadius);panel.BackgroundTransparency=.12;panel.Visible=false;panel.ClipsDescendants=true;panel.Parent=root;self.panel=panel
  local ok,window=pcall(Instance.new,"TextChannelWindow")
  if ok then
   window.Name="NativeChatHistory";window.Size=UDim2.new(1,-12,1,-76);window.Position=UDim2.fromOffset(6,2);window.BackgroundTransparency=1;window.Parent=panel;self.window=window
  end
- local box=Instance.new("TextBox");box.Name="ChatInput";box.Text="";box.PlaceholderText="Connecting to Roblox chat…";box.ClearTextOnFocus=false;box.MultiLine=false;box.TextEditable=false;box.TextSize=16;box.Font=Enum.Font.Gotham;box.TextColor3=Color3.fromRGB(237,239,224);box.BackgroundColor3=Color3.fromRGB(40,55,61);box.Size=UDim2.new(1,-12,0,44);box.Position=UDim2.new(0,6,1,-70);box.Parent=panel;self.box=box
+ local box=Instance.new("TextBox");box.Name="ChatInput";box.Text="";box.PlaceholderText="Connecting to Roblox chat…";box.ClearTextOnFocus=false;box.MultiLine=false;box.TextEditable=false;Style.text(box,"Body",Palette.TextPrimary);Style.surface(box,Palette.Input,Palette.ControlBorder,Style.metrics.controlRadius);box.Size=UDim2.new(1,-12,0,44);box.Position=UDim2.new(0,6,1,-70);box.Parent=panel;self.box=box
  local status=label(panel,"ChatStatus","Connecting to Roblox chat…",UDim2.new(1,-12,0,24));status.Position=UDim2.new(0,6,1,-24);status.TextSize=12;self.status=status
  self:connect(toggle.Activated,function()self:setExpanded(not self.state.expanded)end)
  self:connect(box.Focused,function()

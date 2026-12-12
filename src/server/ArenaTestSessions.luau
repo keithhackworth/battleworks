@@ -201,6 +201,7 @@ function Sessions:fired(tank)
 end
 
 function Sessions:control(tank,mode)
+ if tank.authoredControl and tank.authoredControl~=mode then return false end
  local match=self.matches[tank.arenaMatchId]
  return match~=nil and match:hook("canControl",tank.arenaParticipant,mode)~=false
 end

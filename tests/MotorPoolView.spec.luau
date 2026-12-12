@@ -4,6 +4,7 @@ local Assemblies=require("VehicleAssemblies")
 local previewCalls={}
 Preview.new=function(parent,model,assembly,paint,thumbnail,onSelect)
  local preview={model=model,paint=paint,thumbnail=thumbnail,onSelect=onSelect}
+ function preview:focusComponent() end
  function preview:setPaint(value) self.paint=value end
  function preview:destroy() self.destroyed=true end
  table.insert(previewCalls,preview)
@@ -44,12 +45,20 @@ local function roster()
 end
 local lastSaved
 local packageRecord,failPackageApply,readsAfterPackage
+local libraryCollection,fleetSaved
 local requestCount=0
 local network={}
 local remote={InvokeServer=function(_,action,id,draft)
  requestCount+=1
- if action=="ReadMotorPool" then return {ok=true,tanks=roster()} end
+ if action=="ReadMotorPool" then return {ok=true,tanks=roster(),
+  inventory={{id="cannon",catalogId="weapon.cannon"},{id="cannon_spare",catalogId="weapon.cannon",assigned={id="second",name="Comet",slot="Weapon"}}},programs={{id="practice",name="Practice"}}} end
+ if action=="SaveFleetTheme" then fleetSaved=clone(id);return {ok=true,paint=id} end
  if action=="TankPackages" then
+  if id=="CollectionList" then return {ok=true,collections=if libraryCollection then {libraryCollection} else {}} end
+  if id=="CollectionSave" then
+   libraryCollection=clone(draft);libraryCollection.id="collection_one";libraryCollection.revision=1
+   return {ok=true,id=libraryCollection.id}
+  end
   if id=="List" then return {ok=true,packages=if packageRecord then {{id="build",name=packageRecord.name,class="Bunny",variant="Tracked",revision=1}} else {},programs={}} end
   local target=assert(record[draft.tankId])
   if id=="Create" then
@@ -101,6 +110,15 @@ local function enter(params)
  end
 end
 local close=enter()
+local compactMenu=find("ReturnMainNavigation")
+local shellContent=find("MotorPoolTestContent")
+assert(compactMenu.Visible,"compact Motor Pool provides a Main Menu exit")
+shellContent:SetAttribute("HasDogTagNavigation",true)
+shellContent:GetAttributeChangedSignal("HasDogTagNavigation"):Fire()
+assert(not compactMenu.Visible,"wide Motor Pool uses the shell dog tags without a duplicate exit")
+shellContent:SetAttribute("HasDogTagNavigation",false)
+shellContent:GetAttributeChangedSignal("HasDogTagNavigation"):Fire()
+assert(compactMenu.Visible,"the exit returns when the dog-tag rail is hidden")
 assert(find("TankName").Text=="Merlin" and previewCalls[#previewCalls].model=="Boomer","the only tank is automatically selected")
 close()
 single=false
@@ -124,7 +142,9 @@ for _,size in {Vector2.new(1024,800),Vector2.new(285,500),Vector2.new(470,254)} 
  content:GetPropertyChangedSignal("AbsoluteSize"):Fire()
  assert(size.Y+find("VehicleStage").Size.Y.Offset>0 and size.X+find("Inspection").Size.X.Offset>120,
   "the preview retains usable space in the tested layout")
- assert(find("VehicleStage").Size.Y.Offset<=64 and find("Configuration").Size.Y.Offset>=0,"the thumbnail caps its height and leaves the drawer usable")
+ assert(find("Configuration").Size.Y.Offset>=0,"the paint drawer remains usable")
+ if size.X<760 then assert(find("VehicleStage").Size.Y.Offset<=64,"compact paint layouts use a thumbnail")
+ else assert(find("VehicleStage").Size.Y.Offset>64,"wide paint layouts have a large tank preview") end
 end
 local before=requestCount
 find("Bus").Activated:Fire()
@@ -159,12 +179,39 @@ end
 firstButton.Activated:Fire()
 local scene=previewCalls[#previewCalls]
 scene.onSelect("Equipment","Weapon")
+assert(find("Installed_Chassis").Text:find("Chassis",1,true) and find("Installed_sensor0"))
+local activeTabs=0
+for _,underline in made do
+ if underline.Name=="SelectedUnderline" and underline.Parent and underline.Parent.Parent==find("InspectionActions") and underline.Visible then
+  activeTabs+=1
+  assert(underline.Parent==find("Equipment"))
+ end
+end
+assert(activeTabs==1)
+assert(not find("VehicleStage").Visible and not find("ApplyTankConfiguration").Active)
+local root=find("MotorPoolTestContent")
+root.AbsoluteSize=Vector2.new(420,620)
+root:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+assert(not find("MasterList").Visible and find("DetailList").Visible)
+find("EquipmentCategories").Activated:Fire()
+assert(find("MasterList").Visible and not find("DetailList").Visible)
+find("Installed_Weapon").Activated:Fire()
+root.AbsoluteSize=Vector2.new(1050,720)
+root:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+assert(find("MasterList").Visible and find("DetailList").Visible)
 find("Equipment_spare").Activated:Fire()
-assert(record.first.equipment.Weapon=="owned_Weapon","Equipment selection only stages a draft")
+assert(not find("ApplyTankConfiguration").Active,"Selecting is read-only")
+find("EquipSelected").Activated:Fire()
+assert(find("Installed_Weapon").Text:find("Gatling",1,true) and find("ApplyTankConfiguration").Active)
+assert(record.first.equipment.Weapon=="owned_Weapon","Equipping only stages a draft")
 find("CloseTankConfiguration").Activated:Fire()
+find("Discard changes").Activated:Fire()
+assert(not find("EquipmentWorkspace").Visible,"discard and close returns to the tank overview")
 find("ApplyTankConfiguration").Activated:Fire()
-assert(record.first.equipment.Weapon=="owned_Weapon","Cancel leaves saved equipment intact")
+assert(record.first.equipment.Weapon=="owned_Weapon","Close leaves saved equipment intact")
+find("Equipment").Activated:Fire()
 find("Equipment_spare").Activated:Fire()
+find("EquipSelected").Activated:Fire()
 find("Bunny Code").Activated:Fire()
 find("Bunny_alternate").Activated:Fire()
 find("ApplyTankConfiguration").Activated:Fire()
@@ -216,6 +263,7 @@ find("Equipment").Activated:Fire()
 find("ReviewEarlierTankDraft").Activated:Fire()
 assert(find("primary").Text=="#447799","an intervening tank revision keeps the old draft available for deliberate review")
 find("CloseTankConfiguration").Activated:Fire()
+find("Discard changes").Activated:Fire()
 close()
 local oldService=game.GetService
 local heartbeat=signal()
@@ -291,7 +339,13 @@ do
    local count=profile.Computer.threads
    for bus=1,count do assert(find("Bus"..bus),"installed bus is visible in the workbench") end
    for _,item in made do assert(item.Name~="Bus"..(count+1),"workbench does not invent an extra bus") end
-   if count>1 then
+   if count==1 then
+    for _,angle in {45,90,315} do find("ScannerDot"..angle).Activated:Fire() end
+    find("ApplyTankConfiguration").Activated:Fire()
+    local saved=assert(Hardware.fromCategories(record.bus,profile,"Bunny"))
+    assert(saved.allocations.scanners==20 and saved.devices.sensor0.allocation==20 and not saved.devices.sensor45,
+     "Motor Pool stages and saves scanner redistribution at the unchanged allocation")
+   else
     local row=find("Allocation_drivetrain")
     for _,item in made do
      if item.Parent==row and item.Text=="Move to bus ›" then item.Activated:Fire();break end
@@ -307,6 +361,54 @@ do
   end
  end
  print("Motor Pool showed the correct bus count for all ten assemblies and saved independent assignments")
+end
+do
+ table.insert(record.first.inventory,{id="cannon",catalogId="weapon.cannon"})
+ local done=enter()
+ find("Inventory").Activated:Fire()
+ find("Category_Weapons").Activated:Fire()
+ find("InventoryAsset_cannon").Activated:Fire()
+ assert(find("InventoryCategories").ScrollingDirection==Enum.ScrollingDirection.X)
+ assert(find("EquipmentInstance_cannon_spare"),"grouped inventory exposes each owned instance")
+ for _,element in made do assert(element.Name~="InventoryAsset_cannon_spare","identical equipment shares one catalog row") end
+ find("EquipmentInstance_cannon_spare").Activated:Fire()
+ assert(find("Equip_cannon_spare_first"),"equipment handoff preserves the chosen instance")
+ find("EquipmentInstance_cannon").Activated:Fire()
+
+ find("Equip_cannon_first").Activated:Fire()
+ assert(find("EquipmentWorkspace").Visible and find("Equipment_cannon").Text:find("Selected",1,true),"inventory opens the equipment workspace with the chosen instance selected")
+ find("ReturnMotorPoolWorkspace").Activated:Fire()
+ assert(find("MotorPoolWorkspace").Visible,"return preserves the inventory workspace")
+ find("Packages").Activated:Fire()
+ find("CreateCollection").Activated:Fire()
+ find("CollectionName").Text="Training kit"
+ find("Select_first").Activated:Fire()
+ find("Browse_equipment").Activated:Fire()
+ find("Select_cannon").Activated:Fire()
+ find("Browse_programs").Activated:Fire()
+ find("Select_practice").Activated:Fire()
+ find("SaveCollection").Activated:Fire()
+ assert(libraryCollection.name=="Training kit" and libraryCollection.members.tanks[1]=="first"
+  and libraryCollection.members.equipment[1]=="cannon" and libraryCollection.members.programs[1]=="practice")
+ find("Fleet Themes").Activated:Fire()
+ local colorField=find("Fleet_primary")
+ local swatch=find("FleetSwatch_"..require("TankPaint").Swatches[1])
+ local exact=swatch.BackgroundColor3
+ swatch.GuiState=Enum.GuiState.Hover
+ swatch:GetPropertyChangedSignal("GuiState"):Fire()
+ assert(swatch.BackgroundColor3==exact and swatch.AutoButtonColor==false,"fleet swatch stays true to its color on hover")
+ find("FleetCustom_primary").Activated:Fire()
+ assert(find("TankColorPicker").Visible,"Fleet Themes opens the shared custom color picker")
+ local plane=find("SaturationValue")
+ plane.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position=plane.AbsolutePosition})
+ assert(colorField.Text~="" and colorField.Text==find("ColorPreview").Text,"custom color updates the active fleet field")
+ find("Done").Activated:Fire()
+ assert(not find("TankColorPicker").Visible,"Done closes the shared color picker")
+ colorField.Text="#123456"
+ find("SaveFleetTheme").Activated:Fire()
+ assert(fleetSaved.primary=="123456","fleet controls submit only a normalized palette")
+ done()
+ print("Motor Pool workspace navigation, equipment handoff, cross-category package selection, and fleet palette passed")
 end
 game.GetService=oldService
 Instance.new=factory

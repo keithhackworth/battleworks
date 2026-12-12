@@ -60,6 +60,7 @@ function R:resetPool(count,prefix)
  return complete
 end
 function R:canSwitchMode(tank)
+ if tank.specificStart then return false end
  return not tank.arenaTestPossessable and (tank.arenaMatchId~=nil or tank.personality~=nil or self.options.programAutonomy==true)
 end
 function R:reading(member,message)
@@ -175,6 +176,7 @@ function R:enter(player,id,epoch)
  local member=self.members[player.UserId]
  if not member or not member.inBattle or member.tank or member.respawnTank or type(id)~="string" then return false end
  local tank=self.options.tanks[id]
+ if tank and tank.specificStart and (tank.owner~=player.UserId or tank.specificStart.affiliation~="Player") then return false end
  if not tank or not tank.public or tank.occupant or tank.state.publicRetired or tank.state.health<=0 or epoch~=tank.state.controlEpoch then return false end
  local now=os.clock();if now-member.lastAction<Config.ActionInterval then return false end
  if not self.options.characters:alive(player)then return false end
@@ -310,7 +312,7 @@ function R:request(player,action,requestId,id,epoch,draftSource)
   local tank=self:controlled(player,id,epoch)
   if tank and tank.sandbox and tank.owner==player.UserId then
    local target=Battle.sandboxTarget(self.options.tanks,player.UserId,tank,if action=="SandboxNext" then 1 else -1)
-   if target and target.tank~=tank then self:possessTestTank(member,target.tank,true);return true end
+   if target and target.tank~=tank then self:possessTestTank(member,target.tank,not target.tank.arenaAutoOnly);return true end
   end
   self:notify(member);return false
  elseif action=="Auto"or action=="Manual"then

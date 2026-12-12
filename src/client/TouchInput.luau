@@ -1,3 +1,6 @@
+local Style=require(script.Parent.UI.InteractionStyle)
+local Theme=require(script.Parent.UI.Theme)
+local Palette=Theme.palettes.Engineering
 local UIS = game:GetService("UserInputService")
 local Command = require(game.ReplicatedStorage.Shared.InputCommand)
 local Analog = require(script.Parent.Analog)
@@ -8,17 +11,16 @@ local function round(object)
 end
 local function widget(parent, name)
 	local frame = Instance.new("Frame")
-	frame.Name = name; frame.Active = true; frame.BackgroundColor3 = Color3.fromRGB(33, 45, 53)
+	frame.Name = name; frame.Active = true; frame.BackgroundColor3 = Palette.Panel
 	frame.BackgroundTransparency = 0.2; frame.AnchorPoint = Vector2.new(0.5, 1); frame.Parent = parent
 	round(frame)
-	local stroke = Instance.new("UIStroke"); stroke.Color = Color3.fromRGB(157, 188, 163); stroke.Thickness = 2; stroke.Parent = frame
+	local stroke = Instance.new("UIStroke"); stroke.Color = Palette.ControlBorder; stroke.Thickness = 2; stroke.Parent = frame
 	return frame
 end
 local function text(parent, value)
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1; label.Size = UDim2.fromScale(1, 1)
-	label.Text = value; label.TextColor3 = Color3.fromRGB(242, 242, 223)
-	label.TextSize = 14; label.Font = Enum.Font.GothamBold; label.Parent = parent
+	label.Text = value; Style.text(label,"ButtonLabel",Palette.TextPrimary); label.Parent = parent
 	return label
 end
 function Touch.new(gui, options)
@@ -34,7 +36,7 @@ function Touch.new(gui, options)
 		title.Size = UDim2.new(1, 0, 0, 20); title.Position = UDim2.fromOffset(0, -24)
 		local knob = widget(frame, "Knob"); knob.Active = false
 		knob.AnchorPoint = Vector2.new(0.5, 0.5); knob.Size = UDim2.fromScale(0.4, 0.4)
-		knob.Position = UDim2.fromScale(0.5, 0.5); knob.BackgroundColor3 = Color3.fromRGB(124, 159, 123)
+		knob.Position = UDim2.fromScale(0.5, 0.5); knob.BackgroundColor3 = Palette.Focus
 		local stick = { frame = frame, knob = knob, value = Vector2.zero, touch = nil, name = name }
 		self.sticks[name] = stick
 		local function beginStick(input)
@@ -50,20 +52,20 @@ function Touch.new(gui, options)
 		knob.InputBegan:Connect(beginStick)
 	end
 	self.fire = widget(self.root, "Fire")
-	self.fire.BackgroundColor3 = Color3.fromRGB(164, 65, 44)
+	self.fire.BackgroundColor3 = Theme.semantic.DestructiveAction
 	local fireLabel = text(self.fire, "FIRE")
 	local function beginFire(input)
 		if self.active and input.UserInputType == Enum.UserInputType.Touch and not self.fireTouch and not self.captures[input] then
 			self.fireTouch = input; self:capture(input, "Fire")
-			self.fire.BackgroundColor3 = Color3.fromRGB(245, 119, 59)
+			self.fire.BackgroundColor3 = Style.buttonColors(Palette,"Destructive","Pressed")
 		end
 	end
 	self.fire.InputBegan:Connect(beginFire)
 	fireLabel.InputBegan:Connect(beginFire)
 	self.debug = text(self.root, "INPUT: Touch")
 	self.debug.Name = "InputRelay"; self.debug.AnchorPoint = Vector2.new(0.5, 1)
-	self.debug.BackgroundTransparency = 0.2; self.debug.BackgroundColor3 = Color3.fromRGB(20, 28, 33)
-	self.debug.Font = Enum.Font.Code; self.debug.TextXAlignment = Enum.TextXAlignment.Left
+	self.debug.BackgroundTransparency = 0.2; self.debug.BackgroundColor3 = Palette.Window
+	Style.text(self.debug,"Telemetry",Palette.TextPrimary); self.debug.TextXAlignment = Enum.TextXAlignment.Left
 	self.debug.TextYAlignment = Enum.TextYAlignment.Center
 	UIS.InputBegan:Connect(function(input, processed)
 		if (self.active or self.externalOrbit) and not processed and input.UserInputType == Enum.UserInputType.Touch
@@ -132,7 +134,7 @@ function Touch:release(input)
 	if not capture then return end
 	capture.connection:Disconnect(); self.captures[input] = nil
 	if capture.owner == "Fire" then
-		self.fireTouch = nil; self.fire.BackgroundColor3 = Color3.fromRGB(164, 65, 44)
+		self.fireTouch = nil; self.fire.BackgroundColor3 = Theme.semantic.DestructiveAction
 	else
 		local stick = capture.owner
 		stick.touch = nil; stick.value = Vector2.zero; stick.knob.Position = UDim2.fromScale(0.5, 0.5)

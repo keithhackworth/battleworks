@@ -141,6 +141,16 @@ ui.handbook.selectLink.Activated:Fire();ui.handbook:close()
 check(ui.handbook.downloadAddress.releasedFocus,"closing export releases address focus and gameplay input")
 ui.handbook:showSection(1)
 check(not ui.handbook.downloadAddress.Visible and ui.handbook.navigation.Visible,"topic navigation returns from complete export view")
+ui:configureWorkspace(function()return false end,function()end)
+ui.frame.Visible=false
+local priorDiagnostics=ui.diagnostics.Text
+ui:receiveOutput("Rattler",0,1,{kind="print",line=4,timestamp=2,thread=1,text="while closed"})
+ui:update({generation=0,bwRunRequestId=1,bwRequestId=1,bwRunning=true,bwStatus="running"})
+check(ui.scanOutputs.Rattler.text==nil and ui.diagnostics.Text==priorDiagnostics,
+ "closed gameplay workspace retains output without rebuilding its presentation")
+ui.frame.Visible=true
+ui:update({generation=0,bwRunRequestId=1,bwRequestId=1,bwRunning=true,bwStatus="running"})
+check(ui.output.Text:find("while closed",1,true),"reopening displays output received while closed")
 local popup=ui.handbook.frame
 ui:destroy()
 check(popup.destroyed and ui.gui.destroyed,"popup cleaned on IDE destruction")

@@ -10,6 +10,7 @@ local WorldGame=require(Shared.WorldGameConfig)
 local Match=require(script.Parent.ArenaMatch)
 local Host=require(script.Parent.ArenaEditorHost)
 local Examples=require(script.Parent.ArenaExamples)
+local Specific=require(script.Parent.SpecificTankDeployment)
 local Setup={}
 
 function Setup.modes(service,actor,developer)
@@ -146,6 +147,26 @@ function Setup.editor(service,options,actor,developer,input)
  local teams,maxPlayers=format.teams,format.maxPlayers
  local requested=input.participants
  local testRoster=input.testRoster
+ local authored=Specific.compile(world.document,mode.id,Specific.geometry(world.bodies))
+ local authoredSlots,claimed
+ if #authored>0 then
+  local seats={}
+  if testRoster then
+   for _,entry in authored do
+    if entry.affiliation=="Player" then table.insert(seats,{userId=actor,team=entry.team});break end
+   end
+   requested={}
+  else
+   for _,slot in requested or {} do
+    if slot.kind=="Player" then
+     assert(options.authorizeParticipant(actor,slot.userId),"Player has not joined this editor test")
+     table.insert(seats,slot)
+    end
+   end
+  end
+  authoredSlots,claimed=Specific.slots(authored,seats,teams,compatibility.rules)
+  testRoster=nil
+ end
  if testRoster then
   assert(developer,"Arena developer permission required")
   Data.keys(testRoster,{tankId=true,behavior=true})
@@ -177,9 +198,16 @@ function Setup.editor(service,options,actor,developer,input)
   end
  end
  Data.array(requested,1024)
- local participants={}
- local hostPresent=false
+ local participants=authoredSlots or {}
+ local hostPresent=claimed and claimed[actor] or false
+ for _,slot in participants do
+  if runtime.validateTank then
+   local valid,issue=runtime.validateTank(slot.tank,mode,compatibility.rules,slot)
+   assert(valid,slot.id..": "..(issue or "Incompatible tank"))
+  end
+ end
  for _,slot in requested do
+  if claimed and slot.userId and claimed[slot.userId] then continue end
   Data.keys(slot,{id=true,team=true,kind=true,userId=true,tankId=true})
   assert(if format.maxPlayers then slot.team==nil else format.teams[slot.team],"Unknown participant team")
   if slot.kind=="Player" then

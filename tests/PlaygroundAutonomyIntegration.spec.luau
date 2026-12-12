@@ -660,6 +660,47 @@ end)()
 end)()
 
 ;(function()
+ local member=royale.members[101]
+ if member.tank then royale:release(member,"Test same-class independence.") end
+ local assembly=Components.classAssembly("Mantis","mobility.wheels","weapon.gatling")
+ local function spawn(id)
+  local slot={id=id,index=#royale.slots+1,epoch=0,generation=-1,kind=assembly.Id,assembly=assembly}
+  royale:spawn(slot)
+  return assert(slot.tank)
+ end
+ local firstMantis,secondMantis=spawn("public:mantis-first"),spawn("public:mantis-second")
+ local stockBus,stockPaint=secondMantis.hardware.tuning.scanners,secondMantis.state.paint
+ local function enterBay(tank)
+  tank.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
+  require("VehicleMotion").setVelocity(tank.state,Vector3.zero)
+  roots[101].CFrame=CFrame.new(tank.state.position+Vector3.new(0,3,0))
+  wall+=1
+  check(royale:enter(first,tank.id,tank.state.controlEpoch),"enter a distinct Mantis")
+  local response=garage.OnServerInvoke(first,"ReadZone",tank.id,nil,tank.state.controlEpoch)
+  check(response.ok,"read the occupied Mantis configuration")
+  return response.choices[1]
+ end
+ local draft=enterBay(firstMantis).draft
+ local adjusted=if stockBus==.19 then .82 else .19
+ draft.tuning.scanners=adjusted
+ draft.paint={primary="123456",secondary="654321",trim="ABCDEF"}
+ local saved=garage.OnServerInvoke(first,"SaveZone",firstMantis.id,draft,firstMantis.state.controlEpoch)
+ check(saved.ok and firstMantis.state.paint.trim=="ABCDEF","paint applies to the occupied Mantis")
+ check(secondMantis.state.paint==stockPaint and secondMantis.hardware.tuning.scanners==stockBus,
+  "the other Mantis retains its own paint and bus while first is configured")
+ royale:release(member,"Switch to another Mantis.")
+ local untouched=enterBay(secondMantis)
+ check(untouched.paint==stockPaint and untouched.current.tuning.scanners==stockBus,
+  "entering another identical Mantis does not import the first tank's paint or bus")
+ royale:release(member,"Return to configured Mantis.")
+ local restored=enterBay(firstMantis)
+ check(restored.paint.trim=="ABCDEF" and restored.current.tuning.scanners==adjusted,
+  "returning to the same Mantis recovers its applied paint and bus")
+ royale:release(member,"End same-class isolation test.")
+end)()
+
+
+;(function()
  local update=profileMemory.update
  profileMemory.update=function(self,key,transform)
   local result=update(self,key,transform)

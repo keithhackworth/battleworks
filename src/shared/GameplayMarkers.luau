@@ -1,4 +1,5 @@
 local Data=require(script.Parent.ArenaData)
+local Starts=require(script.Parent.SpecificTankStart)
 local Markers={}
 local team={label="Team ID",kind="id",default="alpha"}
 local group={label="Spawn group",kind="id",optional=true}
@@ -10,12 +11,13 @@ end
 
 local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
 
-Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","RaceStart","RaceCheckpoint","RaceFinish","RaceRecovery","ObjectiveZone","ScoringZone","OccupancyZone","GroundLabel","ConfigurationZone"}
+Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","SpecificTankStart","RaceStart","RaceCheckpoint","RaceFinish","RaceRecovery","ObjectiveZone","ScoringZone","OccupancyZone","GroundLabel","ConfigurationZone"}
 Markers.types={
  LegacyStart={label="Numbered start",placement="legacy"},
  TeamSpawn={label="Team spawn",placement="terrain",shape="spawn",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation}},
  TeamSpawnGroup={label="Team spawn group",placement="terrain",shape="group",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation,capacity=number("Spawn capacity",2,1,64,true),spacing=number("Spacing (studs)",16,1,100)}},
  IndividualSpawn={label="Individual spawn",placement="terrain",shape="spawn",color={126,219,207},fields={group=group,modeId=mode,elevation=elevation}},
+ SpecificTankStart={label="Specific Tank Start",placement="terrain",shape="spawn",color={125,210,240},fields={modeId=mode,elevation=elevation,team={label="Team ID (optional)",kind="id",optional=true},tank={label="Tank configuration",kind="tank"}}},
  RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,team={label="Starting team ID (blank for individual races)",kind="id",optional=true},elevation=elevation,width=number("Gate width",16,1,200)}},
  RaceCheckpoint={label="Checkpoint",placement="terrain",shape="checkpoint",color={247,186,59},fields={group={label="Checkpoint sequence ID",kind="id",default="main"},modeId=mode,elevation=elevation,checkpointGroup={label="Equivalent checkpoint group (optional)",kind="id",optional=true},width=number("Checkpoint width",16,1,200),depth={label="Checkpoint depth",kind="number",default=4,min=1,max=200,optional=true},height={label="Checkpoint height",kind="number",default=12,min=1,max=200,optional=true},sequence=number("Checkpoint number",1,1,512,true)}},
  RaceFinish={label="Race finish",placement="terrain",shape="checkpoint",color={242,235,221},fields={group=race,modeId=mode,elevation=elevation,width=number("Gate width",16,1,200),depth={label="Gate depth",kind="number",min=1,max=200,optional=true},height={label="Gate height",kind="number",min=1,max=200,optional=true}}},
@@ -75,7 +77,7 @@ function Markers.new(kind,id,x,z)
  local marker={kind=kind,id=id,heading=0,position={x,0,z},properties={}}
  for key,field in assert(definition.fields,"Use legacy start placement") do
   if key=="team" or key=="group" or key=="modeId" or key=="capacity" then marker[key]=field.default
-  else marker.properties[key]=field.default end
+  else marker.properties[key]=if field.kind=="tank" then Starts.default() else field.default end
  end
  return marker
 end
@@ -87,6 +89,7 @@ end
 
 function Markers.set(marker,key,value)
  local field=assert(Markers.types[marker.kind].fields[key],"Unknown marker property")
+ if field.kind=="tank" then Starts.validate(value);marker.properties[key]=value;return end
  if value=="" and field.optional then value=nil end
  if field.kind=="number" and value~=nil then
   value=assert(tonumber(value),"Invalid "..field.label)

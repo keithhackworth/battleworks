@@ -56,7 +56,7 @@ end
 function Battle.sandboxTarget(tanks,owner,previous,direction)
  local roster={}
  for id,tank in tanks do
-  if tank.sandbox and tank.owner==owner and (tank==previous or (tank.state.health>0
+  if tank.sandbox and tank.owner==owner and (not tank.specificStart or tank.specificStart.affiliation=="Player") and (tank==previous or (tank.state.health>0
    and not tank.state.publicRetired and not tank.state.waitingForSpawn and not tank.occupant)) then
    table.insert(roster,{id=id,tank=tank})
   end

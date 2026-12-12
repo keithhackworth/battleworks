@@ -1,3 +1,5 @@
+local Style=require(script.Parent.Parent.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.Parent.Parent.UI.Theme).palettes.Military
 local Players = game:GetService("Players")
 local TextService = game:GetService("TextService")
 local Preview = require(script.Parent.Preview)
@@ -44,16 +46,15 @@ end
 
 local function text(parent, value, size, options)
 	options = options or {}
-	return create("TextLabel", parent, {
+	local label=create("TextLabel", parent, {
 		Text = value,
-		TextSize = size,
-		Font = options.font or Enum.Font.GothamBold,
-		TextColor3 = options.color or ink,
 		BackgroundTransparency = 1,
 		TextXAlignment = options.align or Enum.TextXAlignment.Left,
 		TextWrapped = options.wrap == true,
 		TextTruncate = if options.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
 	})
+	Style.text(label,Style.textRole(size),options.color or ink)
+	return label
 end
 
 local function stamp(parent, value, color, width, x, y, rotation)
@@ -67,12 +68,9 @@ end
 
 local function button(context, parent, caption, color, action)
 	local control = create("TextButton", parent, {
-		Text = caption, Font = Enum.Font.GothamBold, TextScaled = true,
-		TextColor3 = if color == olive then cream else ink,
-		BackgroundColor3 = color, AutoButtonColor = true, BorderSizePixel = 0,
+		Text = caption,TextWrapped=true,
 	})
-	edge(control, 16, brass)
-	create("UITextSizeConstraint", control, { MaxTextSize = 16 })
+	Style.paintAction(control,if color==olive or color==cream then "Secondary" else "Primary",Palette)
 	context.scope:add(control.Activated:Connect(action))
 	return control
 end
@@ -113,7 +111,7 @@ local function mount(context)
 	local player = Players.LocalPlayer
 	local scroll = create("ScrollingFrame", context.content, {
 		Name = "HomeDossier", Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.fromRGB(45, 48, 29), BorderSizePixel = 0,
+		BackgroundColor3 = Palette.Window, BorderSizePixel = 0,
 		ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 4,
 		ScrollBarImageColor3 = brass, CanvasSize = UDim2.fromOffset(0, 0),
 	})
@@ -440,6 +438,7 @@ local function mount(context)
 	context.scope:add(scroll:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize))
 	resize()
 	require(script.Parent.Parent.Parent.TankClassGallery).mount(context)
+	require(script.Parent.Parent.Parent.UI.DesignGallery).mount(context)
 end
 
 return { layout = "standard", mount = mount, unmount = function() end }

@@ -33,8 +33,9 @@ function Preview.new(parent, model, encodedAssembly, paint, thumbnail, onSelect)
  renderer:resetPose(state)
  renderer:update(state, 0)
  renderer:setPaint(paint)
+ local boundsFrame,bounds=renderer.model:GetBoundingBox()
  local self = setmetatable({viewport = viewport, renderer = renderer, camera = camera, yaw = .73, pitch = .33,
-  bounds = select(2, renderer.model:GetBoundingBox()), connections = {}, labels = {}, thumbnail = thumbnail}, Preview)
+  bounds = bounds, center = boundsFrame.Position, connections = {}, labels = {}, thumbnail = thumbnail}, Preview)
  local function connect(event, handler) table.insert(self.connections, event:Connect(handler)) end
 
  if not thumbnail then
@@ -106,15 +107,56 @@ function Preview.new(parent, model, encodedAssembly, paint, thumbnail, onSelect)
  return self
 end
 
+function Preview:focusComponent(kind, angle)
+ local renderer=self.renderer
+ local pieces={}
+ if kind=="Weapon" then
+  for _,piece in renderer.details do
+   if piece.anchor=="barrel" or piece.anchor=="rotor" then pieces[piece.part]=true end
+  end
+ elseif kind=="Sensor" then
+  local lens=(renderer.scannerLenses or {})[(angle or 0)/45+1]
+  if lens then
+   pieces[lens]=true
+   for _,piece in renderer.details do
+    if piece.part.Name=="ScannerSocket" and (piece.part.Position-lens.Position).Magnitude<.5 then pieces[piece.part]=true end
+   end
+  end
+ elseif kind=="Mobility" then
+  if renderer.left then pieces[renderer.left]=true end
+  for _,tread in renderer.treads do
+   if tread.side==-1 then pieces[tread.part]=true;if tread.pad then pieces[tread.pad]=true end end
+  end
+  for _,piece in renderer.details do
+   local part=piece.part
+   if part.Position.X<0 and (piece.anchor:find("wheel") or part.Name=="TrackEnd" or part.Name=="RoadWheel"
+    or part.Name=="Axle" or part.Name=="WheelGreenHub") then pieces[part]=true end
+  end
+ end
+ if not next(pieces) then return end
+ local center,count=Vector3.zero,0
+ for part in pieces do center+=part.Position;count+=1 end
+ center/=count
+ local radius=0
+ for part in pieces do radius=math.max(radius,(part.Position-center).Magnitude+part.Size.Magnitude/2) end
+ for _,part in renderer.model:GetDescendants() do
+  if part:IsA("BasePart") and not pieces[part] then part.Transparency=1 end
+ end
+ self.focusCenter=center
+ self.focusRadius=radius
+ self:layout()
+end
+
 function Preview:layout()
  local width, height = self.viewport.AbsoluteSize.X, self.viewport.AbsoluteSize.Y
  if width <= 0 or height <= 0 then return end
  local tangent = math.tan(math.rad(self.camera.FieldOfView / 2))
  local labelWidth = math.clamp(math.floor(width * .24), 60, 134)
  local centralWidth = if self.thumbnail then width else math.max(width - labelWidth * 1.65, width * .55)
- local radius = self.bounds.Magnitude * .48
- local distance = radius / (tangent * math.min(1, centralWidth / height))
- local center = Vector3.new(0, 2.2, -.55)
+ local radius = self.focusRadius or self.bounds.Magnitude * .5
+ local aperture=math.atan(tangent*math.min(1,centralWidth/height))
+ local distance=math.max(radius/math.sin(aperture)*1.04,.5)
+ local center = self.focusCenter or self.center
  local pitch, yaw = self.pitch, self.yaw
  local direction = Vector3.new(math.sin(yaw)*math.cos(pitch), math.sin(pitch), -math.cos(yaw)*math.cos(pitch))
  local pose = CFrame.lookAt(center + direction * distance, center)

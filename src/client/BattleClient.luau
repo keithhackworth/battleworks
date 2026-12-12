@@ -1,3 +1,5 @@
+local MenuStyle=require(script.Parent.UI.InteractionStyle)
+local Palette=require(script.Parent.UI.Theme).palettes.Engineering
 -- Existing simulator wiring, hosted by the application shell or Royale client.
 local BattleClient={}
 local profileBegin=debug.profilebegin or function()end
@@ -13,6 +15,8 @@ local savedCamera
 local self={}
 local Components=require(game.ReplicatedStorage.Shared.VehicleComponents)
 local Players = game:GetService("Players")
+local GuiService=game:GetService("GuiService")
+local UIS=game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local network = game.ReplicatedStorage:WaitForChild("TankNetwork")
 local input = network:WaitForChild("Input")
@@ -65,9 +69,9 @@ gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
 gui.Name = "TankHUD"; gui.ResetOnSpawn = false; gui.Parent = player:WaitForChild("PlayerGui")
 gui.Enabled=false
 local label = Instance.new("TextLabel")
-label.Size = UDim2.new(1, -260, 0, 44); label.BackgroundColor3 = Color3.fromRGB(24, 31, 35)
-label.BackgroundTransparency = 0.15; label.TextColor3 = Color3.fromRGB(237, 235, 218)
-label.Font = Enum.Font.GothamMedium; label.TextSize = 14; label.TextWrapped = true; label.Parent = gui
+label.Size = UDim2.new(1, -260, 0, 44); label.BackgroundColor3 = Palette.Panel
+label.BackgroundTransparency = 0.15; label.TextColor3 = Palette.TextPrimary
+MenuStyle.text(label,"Telemetry",Palette.TextPrimary); label.TextWrapped = true; label.Parent = gui
 label.Text = "BATTLEWORKS  /  Connecting to tank server…"
 local speedDebug=SpeedDebugHud.new(gui)
 local controller = InputController.new(gui, function(command) if active and driving then input:FireServer(command,selectedId,controlEpoch) end end)
@@ -117,12 +121,22 @@ resetButton.Name="ResetBattle"; resetButton.Text="Reset Battle"
 resetButton.AnchorPoint=Vector2.new(1,0); resetButton.Position=UDim2.new(1,-8,0,204)
 resetButton.Size=UDim2.fromOffset(194,28); resetButton.Font=Enum.Font.GothamMedium; resetButton.TextSize=14
 resetButton.BackgroundColor3=Color3.fromRGB(153,62,39); resetButton.TextColor3=Color3.fromRGB(255,249,222)
+MenuStyle.paintAction(resetButton,"Destructive",Palette)
 resetButton.Selectable=true; resetButton.Parent=gui
 resetButton.Activated:Connect(function() if active and not royale then controller:release(); resetBattle:FireServer() end end)
 local menuButton=Instance.new("TextButton"); menuButton.Name="ReturnToMainMenu"; menuButton.Text=if royale then "Exit Tank (F / B)" else "Main Menu"
-menuButton.AnchorPoint=Vector2.new(.5,0); menuButton.Position=UDim2.new(.5,0,0,50); menuButton.Size=UDim2.fromOffset(120,44)
-menuButton.Font=Enum.Font.GothamMedium; menuButton.TextSize=14; menuButton.TextColor3=Color3.fromRGB(237,239,224)
-menuButton.BackgroundColor3=Color3.fromRGB(32,47,52); menuButton.Selectable=true; menuButton.Parent=gui
+MenuStyle.gameplayMenu(menuButton)
+MenuStyle.paintAction(menuButton,"Secondary",Palette)
+if royale then
+ menuButton.AnchorPoint=Vector2.new(.5,0)
+ menuButton.Position=UDim2.new(.5,0,0,50)
+end
+menuButton.Parent=gui
+local function updateMenuButton()
+ menuButton.Visible=royale or menuButton.Text~="Main Menu" or gui.Parent:GetAttribute("BattleWorksLegacyCaseActive")~=true
+end
+gui.Parent:GetAttributeChangedSignal("BattleWorksLegacyCaseActive"):Connect(updateMenuButton)
+updateMenuButton()
 menuButton.Activated:Connect(function() if active then onMenu() end end)
 local garageRemote=if royale then network:FindFirstChild("GarageConfiguration") else nil
 if garageRemote then ide:enableProgramLibrary(function(operation,payload)
@@ -132,55 +146,70 @@ function self:prepareAuto(callback)
  local library=ide.programLibrary
  if not library or not library.autosave then callback(self:editedProgram());return end
  ide.frame.Visible=true
+ if ide.onWorkspaceVisibility then ide.onWorkspaceVisibility() end
  library:beforeTest(callback)
 end
-local gear,zoneGui,zoneGarage,zoneLease
+local zoneGarage,zoneLease,zoneAvailable
 local function closeConfiguration()
  if not zoneLease then return end
  zoneLease=nil
- zoneGarage:exit();zoneGui.Enabled=false
+ zoneGarage:exit()
 end
 local function updateConfiguration(own)
- local available=active and driving and own~=nil and own.controlEpoch==controlEpoch and own.health>0
+ zoneAvailable=garageRemote~=nil and active and driving and own~=nil and own.controlEpoch==controlEpoch and own.health>0
   and own.controlMode=="Manual" and own.configurationZone~=nil
- if gear then gear.Visible=available end
- controller.providers.KeyboardMouse:setZoneCursor(available==true)
- if zoneLease and not available then closeConfiguration() end
+ if ide.updateBayAvailability then ide.updateBayAvailability(zoneAvailable) end
+ controller.providers.KeyboardMouse:setZoneCursor(zoneAvailable==true)
+ if zoneLease and (not zoneAvailable or zoneLease.id~=selectedId or zoneLease.epoch~=controlEpoch) then
+  local unsaved=zoneGarage:hasPendingConfiguration()
+  if ide.closePrompt then ide.closePrompt:Destroy();ide.closePrompt=nil end
+  closeConfiguration()
+  if unsaved then ide:setOutput("Configuration access ended. Unapplied tank changes were discarded.",true) end
+ end
 end
 local function updateInput(own)
  if not active then return end
  updateConfiguration(own)
  if own then awaitingManualSnapshot=false end
  local manual=if own then own.health>0 and not own.bwRunning and own.controlMode~="Auto" else awaitingManualSnapshot
- controller:setExternalControl(zoneLease~=nil or not manual)
+ controller:setExternalControl(zoneLease~=nil or ide.frame.Visible or not manual)
 end
-if garageRemote then
- gear=Instance.new("TextButton")
- gear.Name="ZoneConfigurationGear";gear.Text="⚙";gear.TextSize=26;gear.AnchorPoint=Vector2.new(1,0)
- gear.Position=UDim2.new(1,-8,0,48);gear.Size=UDim2.fromOffset(44,40)
- gear.BackgroundColor3=Color3.fromRGB(28,65,99);gear.TextColor3=Color3.fromRGB(232,244,255)
- gear.Visible=false;gear.Parent=gui
- gear.Activated:Connect(function()
-  if not gear.Visible or zoneLease or not active then return end
-  if not zoneGarage then
-   zoneGui=Instance.new("ScreenGui");zoneGui.Name="ZoneGarage";zoneGui.ResetOnSpawn=false
-   -- Keep the active bay above the routed BattleWorks menu.
-   zoneGui.DisplayOrder=110;zoneGui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
-   zoneGui.Parent=player:WaitForChild("PlayerGui")
-   zoneGarage=require(script.Parent.shell.ShellGarage).new({parent=zoneGui,inWorld=true,
-    home=function() closeConfiguration();updateInput(states[selectedId]) end,
-    garageRequest=function(action,_,draft)
-     local lease=zoneLease
-     if action=="AcceptAssignment" and ide.tankId==lease.id and ide.dirtyDrafts[lease.id] then
-      draft.source=ide.editor.Text
-     end
-     return garageRemote:InvokeServer(action.."Zone",lease.id,draft,lease.epoch)
-    end})
-  end
+ide:configureWorkspace(function(host,tab,footer)
+ if not zoneAvailable or not active then return false end
+ if not zoneGarage then
+  zoneGarage=require(script.Parent.shell.ShellGarage).new({parent=host,inWorld=true,embedded=true,footer=footer,
+   home=function() ide.closeBayWorkspace();updateInput(states[selectedId]) end,
+   openBus=function() ide.selectConfigurationTab("Bus") end,
+   onFooterChanged=function(visible) ide.setBayFooterVisible(visible) end,
+   garageRequest=function(action,_,draft)
+    local lease=zoneLease
+    if not lease then return {ok=false,message="Return to the configuration zone."} end
+    if action=="AcceptAssignment" and ide.tankId==lease.id and ide.dirtyDrafts[lease.id] then draft.source=ide.editor.Text end
+    return garageRemote:InvokeServer(action.."Zone",lease.id,draft,lease.epoch)
+   end})
+ end
+ if not zoneLease then
   zoneLease={id=selectedId,epoch=controlEpoch}
-  ide:close();controller:setExternalControl(true)
-  zoneGui.Enabled=true;zoneGarage:enter()
- end)
+  controller:setExternalControl(true)
+  zoneGarage:enter()
+ end
+ if not zoneLease then return false end
+ zoneGarage:selectConfigurationTab(tab)
+ return true
+end,function()
+ closeConfiguration()
+ updateInput(states[selectedId])
+end)
+ide.bayCloseState=function()
+ if not zoneLease or not zoneGarage then return false end
+ return zoneGarage:hasPendingConfiguration(),function()
+  if not zoneLease or not zoneAvailable then return false end
+  return zoneGarage:applyPendingConfiguration()
+ end
+end
+ide.onWorkspaceVisibility=function()
+ gui.Parent:SetAttribute("BattleWorksConfigurationOpen",active and ide.frame.Visible)
+ updateInput(states[selectedId])
 end
 snapshot.OnClientEvent:Connect(function(nextStates,battles)
 	states = nextStates
@@ -284,8 +313,10 @@ function self:setActive(enabled)
  if active==enabled then return end
  active=enabled
  player:WaitForChild("PlayerGui"):SetAttribute("BattleWorksGameplayActive",enabled)
+ if not enabled then gui.Parent:SetAttribute("BattleWorksConfigurationOpen",false) end
  if enabled and options.worldPlaytest then
   menuButton.Text=if options.worldPlaytest() then "Back to Editor" else "Main Menu"
+  updateMenuButton()
  end
  if royale then controller:setTankPromptsSuppressed(enabled and driving) end
  gui.Enabled=enabled and driving; ide.gui.Enabled=enabled and driving
@@ -339,6 +370,18 @@ local function restoreCharacterCamera()
  local humanoid=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
  if camera then camera.CameraType=Enum.CameraType.Custom;if humanoid then camera.CameraSubject=humanoid end end
 end
+local function releaseTankFocus()
+ local function belongsToTank(object)
+  while object do
+   if object==gui or object==ide.gui then return true end
+   object=object.Parent
+  end
+  return false
+ end
+ if belongsToTank(GuiService.SelectedObject) then GuiService.SelectedObject=nil end
+ local focused=UIS:GetFocusedTextBox()
+ if belongsToTank(focused) then focused:ReleaseFocus() end
+end
 function self:setControl(reading,reapply)
  if not royale or type(reading)~="table" or type(reading.revision)~="number" or reading.revision~=reading.revision or reading.revision%1~=0 or reading.revision<1 or reading.revision<controlRevision or (reading.revision==controlRevision and not reapply) then return false end
  if reading.mode~="Tank" and reading.mode~="OnFoot" then return false end
@@ -347,7 +390,10 @@ function self:setControl(reading,reapply)
  local nextEpoch=if nextId then reading.epoch else nil
  local sameSeat=controlRevision>=0 and selectedId==nextId and controlEpoch==nextEpoch
  controlRevision=reading.revision
- if sameSeat then return true end
+ if sameSeat then
+  if not nextId then releaseTankFocus() end
+  return true
+ end
  closeConfiguration();updateConfiguration(nil)
  controller:setExternalControl(true);controller:release();controller:takeOrbitDelta(false);ide:close()
  if driving then restoreCharacterCamera()end
@@ -357,7 +403,6 @@ function self:setControl(reading,reapply)
  controlEpoch=nextEpoch;driving=selectedId~=nil
  awaitingManualSnapshot=driving and reading.manualInput==true
  controller:setTankPromptsSuppressed(driving)
- if active then controller:setCharacterControl(not driving) end
  if driving then
   local camera=workspace.CurrentCamera
   if camera then savedCamera={camera=camera,CameraType=camera.CameraType,CameraSubject=camera.CameraSubject,CFrame=camera.CFrame,Focus=camera.Focus,FieldOfView=camera.FieldOfView,FieldOfViewMode=camera.FieldOfViewMode}end
@@ -368,6 +413,8 @@ function self:setControl(reading,reapply)
   restoreCharacterCamera()
  end
  gui.Enabled=active and driving;ide.gui.Enabled=active and driving;battlefieldCamera.gui.Enabled=active and driving
+ if not driving then releaseTankFocus() end
+ if active then controller:setCharacterControl(not driving) end
  if battlefieldCamera.testPanel and battlefieldCamera.testPanel.gui then battlefieldCamera.testPanel.gui.Enabled=active and driving end
  local own=states[selectedId]
  updateInput(if driving and own and own.controlEpoch==controlEpoch then own else nil)

@@ -54,17 +54,20 @@ local twoLenses=Components.copy(require("VehicleAssemblies").Boomer)
 twoLenses.Sensors={[0]="sensor.standard",[180]="sensor.standard"}
 local partial=compile(Components.resolve(twoLenses),0,0,0,40,.5)
 check(partial.devices.sensor0.allocation==20 and partial.devices.sensor180.allocation==20 and partial.devices.sensor45==nil,"scanner budget is divided only among installed physical lenses")
+local oneLens=Components.copy(twoLenses)
+oneLens.Sensors[180]=nil
+local singleScanner=Components.resolve(oneLens)
 for _,anchor in {{5,5},{30,90},{50,110},{100,180}} do
  local master,cone=anchor[1],anchor[2]
  for _,bias in {0,.5,1} do
-  local config=compile(boomer,0,0,0,master,bias)
-  check(Hardware.validate(config) and near(config.devices.sensor0.coneWidth,cone*(1-.25*bias)),"array aperture follows master power and slider position")
-  check(config.devices.sensor315.coneWidth==config.devices.sensor0.coneWidth and config.devices.sensor0.allocation==master/8,"array aperture does not multiply the per-lens bus share")
+  local config=compile(singleScanner,0,0,0,master,bias)
+  check(Hardware.validate(config) and near(config.devices.sensor0.coneWidth,cone*(1-.25*bias)),"single scanner aperture follows its full power and slider position")
+  check(config.devices.sensor0.allocation==master,"one scanner receives the entire array budget")
  end
 end
-local wideAngle=compile(boomer,0,0,0,100,0).devices.sensor0.coneWidth
+local wideAngle=compile(singleScanner,0,0,0,100,0).devices.sensor0.coneWidth
 for _,anchor in {{0,0,40},{30,.5,100},{50,.5,120},{100,1,200}} do
- local config=compile(boomer,0,0,0,anchor[1],anchor[2])
+ local config=compile(singleScanner,0,0,0,anchor[1],anchor[2])
  check(Hardware.validate(config) and near(config.devices.sensor0.range,anchor[3]),"scanner range matches calibration")
 end
 check(Geometry.inCone(0,0,Vector3.new(1,0,-.01),wideAngle) and not Geometry.inCone(0,0,Vector3.new(1,0,.01),wideAngle),"wide cone reaches the sides and excludes targets behind it")
@@ -234,6 +237,32 @@ do
  check(Hardware.placeScanner(draft,original,45,false),"the selected lens can be lifted")
  local parked=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
  check(not parked.devices.sensor45 and parked.scannerAngles["45"]==-1,"removing a lens clears its bearing without changing ownership")
+ local focused=assert(Hardware.fromCategories(Hardware.categoryDraft(parked),bunny,"Bunny"))
+ local focusDraft=Hardware.categoryDraft(focused)
+ for _,angle in {90,315} do
+  check(Hardware.placeScanner(focusDraft,focused,angle,false),"remaining scanner can be lifted")
+  focused=assert(Hardware.fromCategories(focusDraft,bunny,"Bunny"))
+ end
+ local lone=focused.devices.sensor0
+ check(focused.allocations.scanners==original.allocations.scanners and lone.allocation==original.allocations.scanners
+  and lone.range>original.devices.sensor0.range and lone.coneWidth>original.devices.sensor0.coneWidth,
+  "one placed lens gets the entire unchanged shared allocation and improved effective geometry")
+ check(lone.acquisition==original.devices.sensor0.acquisition,"redistribution leaves physical acquisition timing intact")
+ check(Hardware.placeScanner(focusDraft,focused,45,true),"restoring a scanner shares the same power again")
+ local shared=assert(Hardware.fromCategories(focusDraft,bunny,"Bunny"))
+ check(near(shared.devices.sensor0.allocation,lone.allocation/2) and shared.devices.sensor0.range<lone.range,
+  "replacing a scanner divides the unchanged allocation and geometry")
+ local idleDraft=Hardware.categoryDraft(focused)
+ check(Hardware.placeScanner(idleDraft,focused,0,false),"the final scanner can be lifted")
+ local idle=assert(Hardware.fromCategories(idleDraft,bunny,"Bunny"))
+ check(not idle.devices.sensor0 and idle.allocations.scanners==original.allocations.scanners,
+  "parking all scanners keeps the array allocation available for re-placement")
+ check(Hardware.placeScanner(idleDraft,idle,0,true),"a lens can resume on the still-configured bus")
+ local resumed=assert(Hardware.fromCategories(idleDraft,bunny,"Bunny"))
+ check(resumed.devices.sensor0.allocation==lone.allocation and resumed.devices.sensor0.range==lone.range,
+  "a re-placed lens immediately receives the retained allocation")
+
+
  local loadedParked=assert(Hardware.fromCategories(Hardware.categoryDraft(parked),bunny,"Bunny"))
  check(not loadedParked.devices.sensor45 and loadedParked.scannerAngles["45"]==-1,
   "save and reload keep a removed scanner available for placement")
@@ -285,7 +314,8 @@ assert(dot(45)).Activated:Fire()
 check(dot(45).Text=="●","the radar places the available lens")
 assert(dot(45)).Activated:Fire()
 save.Activated:Fire()
-check(saved.scannerAngles["45"]==-1 and not saved.devices.sensor45,"the Bus radar saves a removed lens")
+check(saved.scannerAngles["45"]==-1 and not saved.devices.sensor45 and saved.allocations.scanners==100
+ and saved.devices.sensor0.allocation>100/8,"the Bus radar saves a removed lens and shares the same budget among remaining lenses")
 assert(dot(45)).Activated:Fire()
 save.Activated:Fire()
 check(saved.devices.sensor45~=nil,"placing the lens again restores its scanner device")

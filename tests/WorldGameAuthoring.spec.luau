@@ -322,3 +322,91 @@ local imported=Authoring.load({authoringVersion=1,global=drafts.global,games=mig
 local _,migrated=Authoring.playable(imported,migrationMode.id,function(world) return world end)
 assert(registry:normalize(Config.prepare(migrated),true).rules.duration==143)
 print("Explicit legacy pair migration and authored rules isolation passed")
+
+do
+ local starts=require("SpecificTankStart")
+ drafts.global.settings.terrain=require("WorldEditorDocument").editorFresh().settings.terrain
+ local game=Data.copy(pieces)
+ game.id="authored_tanks"
+ game.name="Authored tanks"
+ game.definition.formats={"one_vs_one"}
+ game.overrides={}
+ game.exclusions={}
+ local markers={}
+ for _,marker in drafts.global.gameplay.markers do
+  if marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" then
+   if marker.team and not markers[marker.team] then
+    local authored=Markers.new("SpecificTankStart","authored_"..marker.team,if marker.team=="alpha" then -40 else 40,0)
+    authored.team=marker.team;authored.heading=marker.heading
+    if marker.team~="alpha" then
+     authored.properties.tank=starts.default("Raptor","mobility.wheels","weapon.cannon")
+     authored.properties.tank.affiliation="Enemy"
+     authored.properties.tank.controller="BW"
+     authored.properties.tank.source="forward(1)"
+     authored.properties.tank.autoStart=true
+    end
+    markers[marker.team]=authored
+   end
+   table.insert(game.exclusions,marker.id)
+  end
+ end
+ assert(markers.alpha and markers.bravo)
+ table.insert(drafts.global.gameplay.markers,markers.alpha)
+ table.insert(pieces.exclusions or (function()pieces.exclusions={};return pieces.exclusions end)(),markers.alpha.id)
+ table.insert(course.exclusions,markers.alpha.id)
+ game.additions={markers={markers.bravo}}
+ local updated=Data.copy(markers.alpha.properties.tank)
+ updated.source="print(42)"
+ game.overrides={{id=markers.alpha.id,properties={{path="properties.tank",op="set",value=updated}}}}
+ table.insert(drafts.games,game)
+ local created=publish(game)
+ assert(created.summary.specificTankStarts)
+ local old=read(created)
+ local ownStart,enemyStart
+ for _,marker in old.document.gameplay.markers do
+  if marker.id==markers.alpha.id then ownStart=marker elseif marker.id==markers.bravo.id then enemyStart=marker end
+ end
+ assert(ownStart.properties.tank.source=="print(42)" and markers.alpha.properties.tank.source=="")
+ assert(enemyStart.properties.tank.autoStart and enemyStart.properties.tank.source=="forward(1)")
+ for _,choice in selection:eligible("one_vs_one") do assert(choice.id~=created.id,"Public rotation excludes authored tank rosters") end
+
+ local authoredRoom={host=1,rules={},bots={},format="one_vs_one",members={[1]={team="alpha"}},grants={},
+  world={kind="Game",id=created.id,version=created.version},mode={id=game.id,version=created.version}}
+ local selected=private:selection(official,authoredRoom,{})
+ local deployment=require("SpecificTankDeployment")
+ local plan=deployment.compile(selected.world.document,selected.mode.id)
+ local slots=deployment.slots(plan,{{userId=1,team="alpha"}},selected.format.teams,selected.checked.rules)
+ for _,slot in slots do
+  if slot.userId then authoredRoom.members[1].ready=private:readiness(1,slot.tank,nil,selected) end
+ end
+ private.options.launch=function(config,runtime,_,keys)
+  assert(not next(keys),"authored equipment does not reserve account inventory")
+  return Match.new(config,runtime,{cleanup=function() end})
+ end
+ private:start(official,authoredRoom)
+ assert(authoredRoom.match.config.world.version==created.version)
+ assert(authoredRoom.match.config.participants[2].tank.hardware.tier=="Dual")
+ markers.bravo.properties.tank.source="back(1)"
+ local republished=publish(game,created.revision)
+ assert(republished.version~=created.version)
+ assert(authoredRoom.match.config.participants[2].tank.source=="forward(1)")
+ local pinned=authoredRoom.match.config
+ local transported={id=pinned.id,phase="Waiting",admissionUntil=30,users={["1"]={connected=true}}}
+ local adapter={options={snapshots={get=function()return pinned end}}}
+ function adapter:read() return transported end
+ function adapter:renew() return true end
+ function adapter:markDeploying()
+  return {id=pinned.id,phase="Deploying",deploymentUntil=30,users=transported.users}
+ end
+ local deployed={}
+ local host=Coordinator.new({transport=adapter,job="specific_reserved",reservedId="specific_fixture",
+  clock=function()return 0 end,player=function()return {} end,register=function()end,
+  host={create=function()
+   return {deploy=function(_,slot)deployed[slot.id]=slot.spawnPose end,cleanup=function()end}
+  end}})
+ host.record=transported;host.admitted[1]=true;host:poll()
+ assert(host.match.config.world.version==created.version)
+ assert(host.match.config.participants[2].tank.source=="forward(1)" and deployed[markers.bravo.id].x==40)
+
+ print("Specific Tank Start inheritance, exclusion, private deployment, and immutable published revisions passed")
+end

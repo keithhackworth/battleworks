@@ -54,7 +54,8 @@ local function checkRequirement(requirement,format,markers,issues)
  local counts={}
  local total=0
  for _,marker in markers do
-  if (marker.kind==requirement.kind or (requirement.includeGroups and marker.kind=="TeamSpawnGroup")) and (not requirement.group or marker.group==requirement.group) then
+  if (marker.kind==requirement.kind or (requirement.includeGroups and marker.kind=="TeamSpawnGroup")
+   or (requirement.kind=="TeamSpawn" and marker.kind=="SpecificTankStart" and marker.team~=nil)) and (not requirement.group or marker.group==requirement.group) then
    local capacity=marker.capacity or 1
    total+=1
    if (not requirement.perTeam or format.teams[marker.team]) and marker.team then counts[marker.team]=(counts[marker.team] or 0)+capacity end
@@ -249,7 +250,9 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  if format.maxPlayers and not rules.raceEnabled then
   local individual={}
   for _,marker in markers do if marker.kind=="IndividualSpawn" then table.insert(individual,marker) end end
-  if #individual<format.maxPlayers then return finish("missingConfiguration","Add "..format.maxPlayers.." individual spawn positions") end
+  local specific=0
+  for _,marker in markers do if marker.kind=="SpecificTankStart" and not marker.team then specific+=1 end end
+  if #individual+specific<format.maxPlayers then return finish("missingConfiguration","Add "..format.maxPlayers.." individual spawn positions") end
   local valid,reason=Geometry.teamSpawns(world.document,individual,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
   if not valid then return finish("incompatible",reason) end
  end

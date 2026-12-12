@@ -8,7 +8,7 @@ print(string.format("[BattleWorks client] serverRevision=%s mode=%s",tostring(ne
 local mode=network:GetAttribute("GameMode")
 if mode=="BattleRoyale" or mode=="InnovationLab" then
  startup("initializing Battle Royale client")
- require(script.RoyaleClient).start(mode=="InnovationLab")
+ require(script.RoyaleClient).start(mode=="InnovationLab",require(script.UI.LegacyCase))
  startup("Battle Royale client ready")
  return
 end
@@ -34,7 +34,7 @@ local invokeWorld=require(script.shell.WorldRequest)
 local function worldRequest(action,payload)
  return invokeWorld(network,action,payload)
 end
-shell=Shell.new(Players.LocalPlayer:WaitForChild("PlayerGui"),workspace:WaitForChild("Arena"),session,gameplay,nil,function() return game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets") end,worldRequest,{garageRequest=garageRequest})
+shell=Shell.new(Players.LocalPlayer:WaitForChild("PlayerGui"),workspace:WaitForChild("Arena"),session,gameplay,nil,function() return game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets") end,worldRequest,{garageRequest=garageRequest,legacyCase=require(script.UI.LegacyCase)})
 startup("main menu ready")
 local function worldMessage(message)
  local editor=shell.manager.screens.WorldEditor

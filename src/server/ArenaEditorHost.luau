@@ -8,6 +8,7 @@ local Validation=require(Shared.ArenaMarkerValidation)
 local Aim=require(Shared.TurretAim)
 local Objectives=require(Shared.ArenaObjectives)
 local DamagePolicy=require(Shared.ArenaDamagePolicy)
+local Specific=require(script.Parent.SpecificTankDeployment)
 local Host={}
 Host.__index=Host
 
@@ -47,6 +48,17 @@ end
 function Host.checkDeployment(world,modeId,teams,vehicles,maxPlayers,rules)
  local racing=rules and rules.raceEnabled
  local points=deployment(world.document,modeId,racing)
+ local ok,authored=pcall(Specific.compile,world.document,modeId,Specific.geometry(world.bodies))
+ if not ok then return false,tostring(authored) end
+ if #authored>0 and racing then return false,"Specific Tank Starts are unavailable in race formats" end
+ for _,entry in authored do
+  local key=entry.team or false
+  if entry.team and not teams[entry.team] or not entry.team and not maxPlayers then
+   return false,entry.markerId..": choose a team for this format"
+  end
+  points[key]=points[key] or {}
+  table.insert(points[key],entry.pose)
+ end
  for team,capacity in teams do
   if #(points[team] or {})<capacity then return false,"Add "..capacity.." deployment positions for "..team end
  end
@@ -116,14 +128,24 @@ function Host:create(config)
   tank.arenaTestBunny=if config.testPossession then config.testBunny else tank.arenaAutoOnly
   run.tanks[slot.id]=tank
   run.lives[slot.id]=life
-  if (slot.kind=="Bunny" or tank.arenaTestBunny) and not adapter.startBunny(tank,slot) then error("The test Bunny program did not start") end
+  if slot.authoredStart then
+   if slot.autoStart then run.startup[slot.id]=slot end
+  elseif (slot.kind=="Bunny" or tank.arenaTestBunny) and not adapter.startBunny(tank,slot) then
+   error("The test Bunny program did not start")
+  end
   return tank
+ end
+ local function startAuthored()
+  for id,slot in run.startup do
+   assert(adapter.startBunny(run.tanks[id],slot),"The authored BW program did not start: "..id)
+   run.startup[id]=nil
+  end
  end
  local function deploy(ctx,slot)
   local group=slot.team or false
   local index=(run.assigned[group] or 0)+1
-  run.assigned[group]=index
-  local pose=assert(points[group] and points[group][index],"Add a deployment position for "..(slot.team or "individual participants"))
+  if not slot.spawnPose then run.assigned[group]=index end
+  local pose=slot.spawnPose or assert(points[group] and points[group][index],"Add a deployment position for "..(slot.team or "individual participants"))
   if adapter.spawnClear then assert(adapter.spawnClear(slot,pose),"Deployment position is obstructed") end
   local tank=assert(spawn(ctx,slot,index,pose),"Could not create the test tank")
   if config.rules.raceEnabled then run.raceStarts[slot.id]={pose=pose,index=index} end
@@ -135,7 +157,8 @@ function Host:create(config)
   if not slot then return false,"Participant unavailable" end
   local group=slot.team or false
   local best,chosen=-math.huge,nil
-  for index,pose in points[group] or {} do
+  local eligible=if slot.spawnPose then {slot.spawnPose} else (points[group] or {})
+  for index,pose in eligible do
    if adapter.spawnClear and not adapter.spawnClear(slot,pose) then continue end
    local distance=math.huge
    for otherId,tank in run.tanks do
@@ -150,13 +173,14 @@ function Host:create(config)
   local previous=run.tanks[id]
   if previous and (previous.arenaDeathUntil or 0)>adapter.clock() then return false,"Death sequence in progress" end
   if previous then adapter.remove(previous);run.tanks[id]=nil end
-  local tank=spawn(ctx,slot,chosen,points[group][chosen])
+  local tank=spawn(ctx,slot,chosen,eligible[chosen])
   if not tank then return false,"Tank creation failed" end
+  startAuthored()
   if not config.testPossession and slot.kind=="Player" then
    if run.players[slot.userId] then adapter.reseat(slot.userId,tank)
    elseif run.awaiting[slot.userId] or run.reconnecting[slot.userId] then run.awaiting[slot.userId]=tank end
   end
-  ctx.note("RespawnSpawnSelected",{participant=id,team=slot.team,position=points[group][chosen],index=chosen})
+  ctx.note("RespawnSpawnSelected",{participant=id,team=slot.team,position=eligible[chosen],index=chosen})
   return true
  end
  local function raceRespawn(ctx,id,checkpoint)
@@ -213,7 +237,7 @@ function Host:create(config)
   prepare=function()
    assert(not self.active,"The local battlefield is already hosting a test")
    adapter.checkAvailable(config)
-   run={config=config,tanks={},awaiting={},players={},assigned={},lives={},raceStarts={},reconnecting={},deadline=adapter.clock()+(adapter.admissionTimeout or 30)}
+   run={config=config,tanks={},startup={},awaiting={},players={},assigned={},lives={},raceStarts={},reconnecting={},deadline=adapter.clock()+(adapter.admissionTimeout or 30)}
    self.active=run
   end,
   load=function()
@@ -224,7 +248,9 @@ function Host:create(config)
   respawn=respawn,raceRespawn=raceRespawn,raceResetWorld=adapter.resetRaceWorld,
   ready=function()
    assert(not next(run.awaiting) or adapter.clock()<run.deadline,"Test participants did not enter in time")
-   return not next(run.awaiting)
+   if next(run.awaiting) then return false end
+   startAuthored()
+   return true
   end,
   deathSequenceActive=function()
    if not config.testPossession then return false end
@@ -235,7 +261,7 @@ function Host:create(config)
   resetRound=function(ctx)
    for user in run.players do adapter.unseat(user) end
    removeTanks()
-   run.assigned={};run.lives={};run.current=nil;run.cursor=nil
+   run.assigned={};run.lives={};run.startup={};run.current=nil;run.cursor=nil
    adapter.load(config.hostUserId,Data.copy(config.world.document),true)
    for _,slot in config.participants do deploy(ctx,slot) end
    for user in run.players do
@@ -246,6 +272,7 @@ function Host:create(config)
     else adapter.reseat(user,assert(run.awaiting[user])) end
     run.awaiting[user]=nil
    end
+   startAuthored()
   end,
   cleanup=function()
    if not run or self.active~=run then return end
