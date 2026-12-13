@@ -12,7 +12,7 @@ local Host=require(script.Parent.ArenaEditorHost)
 local Height=require(Shared.WorldHeightfield)
 local Compatibility={}
 
-local function checkOccupancy(goal,format,targets,volumes,issues)
+local function checkOccupancy(goal,format,targets,volumes,issues,diagnostics)
  local params=goal.parameters
  local ids,seen={},{}
  for _,id in goal.objectives do
@@ -38,12 +38,16 @@ local function checkOccupancy(goal,format,targets,volumes,issues)
   if requested and #teams>1 then capacity=0 end
  elseif goal.scope=="EachParticipant" then capacity=math.min(1,capacity) end
  local minimum=if params.condition=="Any" then 1 elseif params.condition=="DistinctZones" then math.max(params.minimum,#ids) else params.minimum
- if capacity<minimum then table.insert(issues,goal.name..": needs "..minimum.." eligible participants in this format") end
+ if capacity<minimum then
+  table.insert(issues,goal.name..": needs "..minimum.." eligible participants in this format")
+  table.insert(diagnostics,{code="occupancyCapacity",goal=goal.id,current=capacity,required=minimum})
+ end
  if params.condition=="DistinctZones" then
   for index,id in ids do
    for other=index+1,#ids do
     if volumes[id] and volumes[ids[other]] and Checkpoints.overlap(volumes[id],volumes[ids[other]]) then
      table.insert(issues,goal.name..": separate overlapping occupancy markers "..id.." and "..ids[other])
+     table.insert(diagnostics,{code="overlap",entity=id,other=ids[other]})
     end
    end
   end
@@ -79,7 +83,10 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  local private=options.private==true or options.editorTest==true
  local selection=mode.selection
  local assigned=selection.worldId==worldId or (selection.worldIds and table.find(selection.worldIds,worldId)~=nil) or false
- local result={eligible=false,playable=false,assigned=assigned,policyAllowed=options.editorTest==true or (private and selection.policy~="RequiredWorld") or selection.policy=="AnyCompatibleWorld" or assigned,issues={}}
+ local result={eligible=false,playable=false,assigned=assigned,policyAllowed=options.editorTest==true or (private and selection.policy~="RequiredWorld") or selection.policy=="AnyCompatibleWorld" or assigned,issues={},diagnostics={}}
+ local function diagnose(detail)
+  if detail then table.insert(result.diagnostics,detail) end
+ end
  local function finish(status,reason)
   result.status=status
   if reason then table.insert(result.issues,reason) end
@@ -98,6 +105,7 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
  for _,object in world.document.objects do
   local contact=object.contactEffects
   if contact and (contact.points or 0)>0 and not (format.teams and format.teams[contact.scoreTeam]) then
+   diagnose({code="contactTeam",entity=object.id,current=contact.scoreTeam})
    return finish("incompatible","Contact Effects on "..(object.name or object.id).." require a scoring team in this format")
   end
  end
@@ -132,14 +140,17 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
    table.insert(result.issues,goal.name..": zone entry team or recipient is unavailable in this format")
   elseif goal.kind=="ZoneOccupancy" then
    volumes=volumes or Zones.volumes({mode=mode,world=world},{OccupancyZone=true,RaceCheckpoint=true})
-   checkOccupancy(goal,format,result.objectives,volumes,result.issues)
+   checkOccupancy(goal,format,result.objectives,volumes,result.issues,result.diagnostics)
   end
   if goal.kind=="DestroyTargets" and params.condition=="Count" then
    local seen,total={},0
    for _,id in goal.objectives do
     for _,target in result.objectives[id] or {} do if not seen[target] then seen[target]=true;total+=1 end end
    end
-   if total<params.count then table.insert(result.issues,goal.name..": insufficient distinct destruction targets") end
+   if total<params.count then
+    table.insert(result.issues,goal.name..": insufficient distinct destruction targets")
+    diagnose({code="assetCount",goal=goal.id,current=total,required=params.count})
+   end
   end
   if goal.kind~="ReachCheckpoints" then continue end
   if params.points and params.points>0 and params.attribution=="Team" and format.maxPlayers then
@@ -150,17 +161,27 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
    if not targets then continue end
    if #targets<2 and Objectives.checkpointRepetition(params)~="Single" then
     table.insert(result.issues,goal.name..": bind at least two distinct checkpoints per repeatable route")
+    local requirement
+    for _,item in mode.objectiveRequirements do if item.id==id then requirement=item;break end end
+    local available,seen=0,{}
+    for target,candidate in Objectives.candidates(world.document,mode.id) do
+     local stage=Objectives.checkpointKey(target,candidate.checkpointGroup)
+     if candidate.capability=="Checkpoint" and not seen[stage] then available+=1;seen[stage]=true end
+    end
+    diagnose({code="bindingCount",requirement=requirement,current=#targets,required=2,available=available})
    end
    volumes=volumes or Zones.volumes({mode=mode,world=world},{OccupancyZone=true,RaceCheckpoint=true})
    for index=2,#targets do
     local previous,current=volumes[targets[index-1]],volumes[targets[index]]
     if previous and current and Checkpoints.overlap(previous,current) then
      table.insert(result.issues,goal.name..": separate overlapping consecutive checkpoints "..previous.id.." and "..current.id)
+     diagnose({code="overlap",entity=current.id,other=previous.id})
     end
    end
    for _,value in params do
     if value=="ResetTo" and params.resetCheckpoint>#targets then
      table.insert(result.issues,goal.name..": reset checkpoint is outside the bound route")
+     diagnose({code="resetCheckpoint",goal=goal.id,current=params.resetCheckpoint,required=#targets})
      break
     end
    end
@@ -174,6 +195,7 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   for _,capacity in format.teams or {} do entrants+=capacity end
   if entrants*rules.raceLaps*rules.raceAttempts*(#route+1)>4096 then
    table.insert(result.issues,"Reduce the number of gates, laps, attempts, or entrants to fit the race timing history")
+   diagnose({code="raceLimit"})
   end
   local finish=result.objectives[rules.raceFinish] or {}
   if #route<1 or #finish~=1 then table.insert(result.issues,"Bind the ordered race route and one finish line")
@@ -183,10 +205,14 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
    for i,a in volumes do
     for j=i+1,#volumes do
      local b=volumes[j]
-     if a.key~=b.key and Checkpoints.overlap(a,b) then table.insert(result.issues,"Separate overlapping race markers "..a.id.." and "..b.id) end
+     if a.key~=b.key and Checkpoints.overlap(a,b) then
+      table.insert(result.issues,"Separate overlapping race markers "..a.id.." and "..b.id)
+      diagnose({code="overlap",entity=b.id,other=a.id})
+     end
     end
    end
    local recoveries={}
+   local stages=Checkpoints.routes(config)[rules.raceRoute]
    for _,marker in Markers.list(world.document) do
     if marker.modeId and marker.modeId~=mode.id then continue end
     if marker.kind=="RaceStart" then
@@ -194,7 +220,10 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
      local x,z=marker.position[1],marker.position[3]
      local y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
      for _,volume in volumes do
-      if Checkpoints.contains(volume,Vector3.new(x,y+.5,z),0) then table.insert(result.issues,marker.id..": start overlaps "..volume.id) end
+      if Checkpoints.contains(volume,Vector3.new(x,y+.5,z),0) then
+       table.insert(result.issues,marker.id..": start overlaps "..volume.id)
+       diagnose({code="overlap",entity=marker.id,other=volume.id})
+      end
      end
     elseif marker.kind=="RaceRecovery" then
      local checkpoint=marker.properties.checkpointId
@@ -202,19 +231,21 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
      for _,candidate in volumes do if candidate.id==checkpoint then volume=candidate;break end end
      local x,z=marker.position[1],marker.position[3]
      local delta=volume and Vector3.new(x-volume.center.X,0,z-volume.center.Z)
-     if not volume or not table.find(route,volume.key) or recoveries[volume.key] or delta.Magnitude>25
+     if not volume or not table.find(stages,volume.key) or recoveries[volume.key] or delta.Magnitude>Markers.raceRecoveryDistance
       or delta.X*volume.sine-delta.Z*volume.cosine>=0 then
       table.insert(result.issues,marker.id..": recovery must be near and behind a unique bound checkpoint")
+      diagnose({code="recovery",entity=marker.id,other=volume and volume.id,required=Markers.raceRecoveryDistance,
+       key=if not volume or not table.find(stages,volume.key) then "checkpoint" elseif recoveries[volume.key] then "duplicate" else "position"})
      else
       recoveries[volume.key]=true
-      local safe,issue=Geometry.teamSpawns(world.document,{marker},impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
-      if not safe then table.insert(result.issues,issue) end
+      local safe,issue,detail=Geometry.teamSpawns(world.document,{marker},impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
+      if not safe then table.insert(result.issues,issue);diagnose(detail) end
      end
     end
    end
   end
-  local safe,issue=Host.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,rules)
-  if not safe then table.insert(result.issues,issue) end
+  local safe,issue,detail=Host.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,rules)
+  if not safe then table.insert(result.issues,issue);diagnose(detail) end
  end
  local markers={}
  local authored=world.document.gameplay and world.document.gameplay.markers
@@ -253,20 +284,23 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   local specific=0
   for _,marker in markers do if marker.kind=="SpecificTankStart" and not marker.team then specific+=1 end end
   if #individual+specific<format.maxPlayers then return finish("missingConfiguration","Add "..format.maxPlayers.." individual spawn positions") end
-  local valid,reason=Geometry.teamSpawns(world.document,individual,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
-  if not valid then return finish("incompatible",reason) end
+  local valid,reason,detail=Geometry.teamSpawns(world.document,individual,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
+  if not valid then diagnose(detail);return finish("incompatible",reason) end
  end
  if impl.validateTeamSpawns and not format.maxPlayers and not rules.raceEnabled then
   local allowed={}
   for _,marker in markers do
    if marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" then
     if format.teams[marker.team] then table.insert(allowed,marker)
-    else table.insert(result.issues,marker.id..": use a team declared by this format") end
+    else
+      table.insert(result.issues,marker.id..": use a team declared by this format")
+      diagnose({code="team",entity=marker.id,current=marker.team})
+     end
    end
   end
   if #result.issues==0 then
-   local valid,reason=Geometry.teamSpawns(world.document,allowed,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
-   if not valid then table.insert(result.issues,reason) end
+   local valid,reason,detail=Geometry.teamSpawns(world.document,allowed,impl.spawnVehicles and impl.spawnVehicles(formatId),world.bodies)
+   if not valid then table.insert(result.issues,reason);diagnose(detail) end
   end
   if #result.issues>0 then return finish("incompatible") end
  end

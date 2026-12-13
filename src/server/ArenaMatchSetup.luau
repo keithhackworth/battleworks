@@ -88,10 +88,14 @@ end
 
 local function verifyDeployment(options,world,mode,format,check)
  if not check.eligible or not options.checkDeployment then return end
- local eligible,reason=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,check.rules)
+ local eligible,reason,detail=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,check.rules)
  if not eligible then
   check.eligible=false
   table.insert(check.issues,reason)
+  if detail then
+   check.diagnostics=check.diagnostics or {}
+   table.insert(check.diagnostics,detail)
+  end
  end
 end
 
@@ -121,7 +125,7 @@ function Setup.options(service,options,actor,developer,input)
       :gsub("%f[%a](bravo)%f[%A]",function()return entry.teamNames.bravo or "Team B" end)
     end
    end
-   result.formats[format]={eligible=check.eligible,issues=check.issues,teams=shape.teams,minPlayers=shape.minPlayers,maxPlayers=shape.maxPlayers,defaults=check.rules}
+   result.formats[format]={eligible=check.eligible,issues=check.issues,diagnostics=check.diagnostics,teams=shape.teams,minPlayers=shape.minPlayers,maxPlayers=shape.maxPlayers,defaults=check.rules}
   end
   for id,rule in descriptor.rules do
    if not input.authoring and rule.privateOverride and mode.privateOverrides and table.find(mode.privateOverrides,id) then result.rules[id]=rule end

@@ -99,22 +99,28 @@ function Lobby:world(service,lobby)
  return {document=document,bodies=bodies,metadata=Metadata.normalize(draft and draft.value.metadata,document)},nil,identity
 end
 
-function Lobby:choices(service,lobby)
+function Lobby:worldChoices(service,actor,developer)
  local worlds={}
- for _,item in self.options.worlds.store:list(lobby.host) do
-  table.insert(worlds,{kind="Saved",id=item.id,revision=item.revision,name=item.name})
- end
- for _,item in service:listPublished("world") do
-  if item.active then table.insert(worlds,{kind="Published",id=item.id,version=item.version,name=item.summary.name}) end
+ if developer then
+  for _,item in self.options.worlds.store:list(actor) do
+   table.insert(worlds,{kind="Saved",id=item.id,revision=item.revision,name=item.name})
+  end
+  for _,item in service:listPublished("world") do
+   if item.active then table.insert(worlds,{kind="Published",id=item.id,version=item.version,name=item.summary.name}) end
+  end
  end
  if service.authoredRotation==true then
   for _,item in service:listPublished("game") do
    if item.active and item.summary.privateCompetition~=false then
     table.insert(worlds,{kind="Game",id=item.id,version=item.version,name=item.summary.name,
-     worldName=item.summary.worldName,category=item.summary.category})
+     worldName=item.summary.worldName,category=item.summary.category,thumbnail=item.summary.thumbnail})
    end
   end
  end
+ return worlds
+end
+
+function Lobby:modeChoices(service,lobby)
  local modes={}
  if lobby.world then
   local world=self:world(service,lobby)
@@ -134,6 +140,63 @@ function Lobby:choices(service,lobby)
     if lobby.world.kind~="Game" and rule.privateOverride and table.find(mode.privateOverrides or {},id) then result.rules[id]=rule end
    end
    table.insert(modes,result)
+  end
+ end
+ return modes
+end
+
+function Lobby:catalog(service,actor,developer)
+ local games,seen={},{}
+ for _,choice in self:worldChoices(service,actor,false) do
+  if seen[choice.id] then continue end
+  seen[choice.id]=true
+  local ok,modes=pcall(self.modeChoices,self,service,{host=actor,world=choice})
+  local mode=ok and modes[1]
+  if not mode then continue end
+  local available={}
+  for format,info in mode.formats do if info.eligible then table.insert(available,format) end end
+  if #available==0 then continue end
+  table.sort(available)
+  choice.formats=available
+  if #available==1 and not next(mode.rules) then
+   choice.format={id=mode.id,version=mode.version,format=available[1]}
+  end
+  table.insert(games,choice)
+ end
+ table.sort(games,function(a,b) return if a.name==b.name then a.id<b.id else a.name<b.name end)
+ return {games=games,developer=developer==true}
+end
+
+function Lobby:savedCatalog(service,actor)
+ local games={}
+ for _,item in self.options.worlds.store:list(actor) do
+  local world={kind="Saved",id=item.id,revision=item.revision,name=item.name}
+  local ok,modes=pcall(self.modeChoices,self,service,{host=actor,world=world})
+  if not ok then continue end
+  for _,mode in modes do
+   for id,info in mode.formats do
+    if info.eligible then
+     table.insert(games,{id=world.id..":"..mode.id..":"..tostring(mode.version)..":"..id,
+      name=mode.name,worldName=world.name,formats={id},world={kind="Saved",id=world.id,revision=world.revision},
+      format={id=mode.id,version=mode.version,format=id}})
+    end
+   end
+  end
+ end
+ table.sort(games,function(a,b)
+  if a.worldName~=b.worldName then return a.worldName<b.worldName end
+  if a.name~=b.name then return a.name<b.name end
+  return a.id<b.id
+ end)
+ return {games=games,saved=true}
+end
+
+function Lobby:choices(service,lobby,developer)
+ local worlds=if developer then self:worldChoices(service,lobby.host,true) else self:catalog(service,lobby.host,false).games
+ local modes=self:modeChoices(service,lobby)
+ if not developer then
+  for _,mode in modes do
+   for id,format in mode.formats do if not format.eligible then mode.formats[id]=nil end end
   end
  end
  return {worlds=worlds,modes=modes}
@@ -327,7 +390,32 @@ local function capacity(lobby)
  return count
 end
 
-function Lobby:request(service,actor,action,args)
+function Lobby:setFormat(service,lobby,args)
+  local mode
+  for _,choice in self:modeChoices(service,lobby) do if args.id==choice.id and args.version==choice.version then mode=choice;break end end
+  local format=mode and mode.formats[args.format]
+  assert(format and format.eligible,if format then table.concat(format.issues,"; ") else "Format unavailable")
+  lobby.mode={id=mode.id,version=mode.version,name=mode.name}
+  lobby.format=args.format;lobby.shape=format;lobby.rules={};lobby.bots={}
+  lobby.ruleLabels={}
+  for id,rule in mode.rules do lobby.ruleLabels[id]=rule.label or id end
+  local remaining=Data.copy(format.teams)
+  local teams={}
+  for team in remaining do table.insert(teams,team) end
+  table.sort(teams)
+  for _,entry in lobby.members do
+   entry.team=nil
+   for _,team in teams do if remaining[team]>0 then entry.team=team;remaining[team]-=1;break end end
+  end
+  reset(lobby)
+end
+
+function Lobby:request(service,actor,action,args,developer)
+ if action=="Catalog" then return self:catalog(service,actor,developer) end
+ if action=="SavedCatalog" then
+  assert(developer,"Arena developer permission required")
+  return self:savedCatalog(service,actor)
+ end
  local lobby=self.members[actor]
  local coordinator=self.options.coordinator
  if coordinator then
@@ -348,20 +436,31 @@ function Lobby:request(service,actor,action,args)
   end
   return {lobby=lobby and self:view(actor,lobby),tanks=tanks,
    players=self.options.players(actor),invited=self:incoming(actor),crossServer=coordinator~=nil,
-   canResume=coordinator and not lobby and self.options.transport:assigned(actor)~=nil}
+   developer=developer==true,canResume=coordinator and not lobby and self.options.transport:assigned(actor)~=nil}
  end
  if (action=="Create" or action=="Join") and self.options.checkQueue then self.options.checkQueue(actor) end
  if action=="Create" then
   assert(not lobby,"Leave your current lobby first")
+  assert(not args.editor or developer,"Arena developer permission required")
   lobby={host=actor,members={[actor]={}},invites={},bots={},rules={},editor=args.editor==true}
   if args.world then
-   Data.keys(args.world,{kind=true,id=true,revision=true})
-   assert(args.world.kind=="Saved" and type(args.world.id)=="string" and #args.world.id<=64 and type(args.world.revision)=="number","Select a saved world revision")
-   lobby.world=Data.copy(args.world)
-   local world,_,identity=self:world(service,lobby)
-   lobby.world.name=world.document.name
-   lobby.sourceIdentity=identity
+   if args.world.kind=="Game" then
+    Data.keys(args.world,{kind=true,id=true,version=true})
+    for _,game in self:catalog(service,actor,false).games do
+     if game.id==args.world.id and game.version==args.world.version then lobby.world=game;break end
+    end
+    assert(lobby.world,"This game is unavailable. Choose another game.")
+   else
+    assert(developer,"Arena developer permission required")
+    Data.keys(args.world,{kind=true,id=true,revision=true})
+    assert(args.world.kind=="Saved" and type(args.world.id)=="string" and #args.world.id<=64 and type(args.world.revision)=="number","Select a saved world revision")
+    lobby.world=Data.copy(args.world)
+    local world,_,identity=self:world(service,lobby)
+    lobby.world.name=world.document.name
+    lobby.sourceIdentity=identity
+   end
   end
+  if args.format then self:setFormat(service,lobby,args.format) end
   if self.options.transport then
    lobby.id=self.options.id()
    assert(self.options.transport:advertise(lobby.id,self.options.job,self.options.place),"Lobby unavailable")
@@ -413,7 +512,7 @@ function Lobby:request(service,actor,action,args)
  local member=lobby.members[actor]
  lobby.busy=true
  local ok,result=pcall(function()
-  if action=="Choices" then assert(actor==lobby.host,"Only the host selects the world");return self:choices(service,lobby) end
+  if action=="Choices" then assert(actor==lobby.host,"Only the host selects the world");return self:choices(service,lobby,developer) end
   if action=="Tank" then
    assert(type(args.id)=="string" and #args.id<=100,"Select a tank")
    member.tankId=args.id;member.ready=nil
@@ -451,7 +550,7 @@ function Lobby:request(service,actor,action,args)
     lobby.invites[args.userId]=nil
    elseif action=="World" then
     local choice
-    for _,world in self:choices(service,{host=actor}).worlds do
+    for _,world in self:choices(service,{host=actor},developer).worlds do
      if args.kind==world.kind and args.id==world.id and (world.kind~="Game" or args.version==world.version) then choice=world;break end
     end
     assert(choice,"World unavailable")
@@ -460,23 +559,7 @@ function Lobby:request(service,actor,action,args)
     lobby.mode=nil;lobby.format=nil;lobby.shape=nil;lobby.rules={};lobby.ruleLabels=nil;lobby.bots={}
     reset(lobby)
    elseif action=="Format" then
-    local mode
-    for _,choice in self:choices(service,lobby).modes do if args.id==choice.id and args.version==choice.version then mode=choice;break end end
-    local format=mode and mode.formats[args.format]
-    assert(format and format.eligible,if format then table.concat(format.issues,"; ") else "Format unavailable")
-    lobby.mode={id=mode.id,version=mode.version,name=mode.name}
-    lobby.format=args.format;lobby.shape=format;lobby.rules={};lobby.bots={}
-    lobby.ruleLabels={}
-    for id,rule in mode.rules do lobby.ruleLabels[id]=rule.label or id end
-    local remaining=Data.copy(format.teams)
-    local teams={}
-    for team in remaining do table.insert(teams,team) end
-    table.sort(teams)
-    for _,entry in lobby.members do
-     entry.team=nil
-     for _,team in teams do if remaining[team]>0 then entry.team=team;remaining[team]-=1;break end end
-    end
-    reset(lobby)
+    self:setFormat(service,lobby,args)
    elseif action=="Team" then
     assert(lobby.shape and lobby.shape.teams[args.team],"Unknown team")
     assert(lobby.members[args.userId],"Unknown participant").team=args.team

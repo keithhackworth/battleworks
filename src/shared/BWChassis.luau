@@ -222,8 +222,11 @@ function C.fromCategories(draft,vehicle,tier)
    used[angle]=true
   end
  end
- local count=0
- for mount in vehicle.Sensors do if not angles or angles[tostring(mount)]~=UnplacedScanner then count+=1 end end
+ local installedCount, count=0,0
+ for mount in vehicle.Sensors do
+  installedCount+=1
+  if not angles or angles[tostring(mount)]~=UnplacedScanner then count+=1 end
+ end
  if not next(vehicle.Sensors) and allocations.scanners>0 then return nil,"noScanners" end
  if requested then
   allocations.scanners=0
@@ -251,7 +254,10 @@ function C.fromCategories(draft,vehicle,tier)
    if angle==UnplacedScanner then continue end
    local name="sensor"..angle
    local lensAllocation=if requested then (if requested[name] then requested[name].allocation else 0) else allocation
-   local range,coneWidth=C.scannerGeometry(sensor,lensAllocation,tuning.scanners)
+   -- Preserve the shared array's calibrated coverage when every lens is
+   -- placed, then boost coverage as the same budget is shared by fewer lenses.
+   local coveragePower=if multi then lensAllocation else math.min(100,lensAllocation*installedCount)
+   local range,coneWidth=C.scannerGeometry(sensor,coveragePower,tuning.scanners)
    config.devices[name]={bus=bus(name),allocation=lensAllocation,acquisition=sensor.Acquisition,
     range=range,distancePercent=sensor.DistancePercent,coneWidth=coneWidth,
     cooldown=sensor.Cooldown,originHeight=sensor.OriginHeight}

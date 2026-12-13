@@ -12,6 +12,16 @@ Before handoff, revalidate eligibility, tank/equipment readiness, world and game
 
 Start with `ArenaQueue`, `ArenaVoting`, `ArenaPublicMatchmaking`, `ArenaPrivateLobby`, `ArenaTransport`, and `ArenaRobloxTransport`. Target `ArenaTransport.spec.luau` and the Arena phase groups.
 
+The public pre-match screen can request aggregate waiting counts by format. Counts exclude expired entries and participants already assigned to offers. Reads are shared and throttled per origin server. Arena has no open public match browser. Maps become available after the server forms a roster and resolves the game policy.
+
+## Timed public fill
+
+Start Battle adds the selected owned tank to its format queue. Players see the oldest open group’s 30-second deadline. A full group can proceed sooner. At expiry, formation atomically seals the waiting roster. Players who joined at or after the deadline stay queued for a later match. Public formation never adds a participant to an existing offer, allocation or active match.
+
+Empty seats are filled at deployment with randomly selected compatible stock tanks and BW programs. Only human players vote, need readiness snapshots or receive admission grants. Start Battle authorizes the initial entry and the server checks the selected tank automatically after selection. A tank that fails those checks requires manual confirmation after configuration. Existing ballots still run when the content policy calls for them.
+
+Studio uses a session-local queue and the existing local Arena runtime. The review catalog includes Iron Yard Team Battle for 1v1, 2v2 and 3v3.
+
 ## Ballot and queue transitions
 
 1. Queue admission records participant identity, queue priority, playlist, supported format, selected tank, readiness, and the origin job. Duplicate requests are idempotent.

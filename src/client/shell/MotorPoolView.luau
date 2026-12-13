@@ -73,6 +73,8 @@ local function mount(context)
  local tankTabs={}
  local categoriesBack
  local arena=context.params and context.params.arenaLobby and context.params
+ local arenaFormat=context.params and context.params.arenaFormat
+ local arenaOrigin=arena~=nil or arenaFormat~=nil or (context.params and context.params.arenaPrivate==true)
  local lobbyEnded=false
  local panelConnections={}
  local showSection,checkDraft,draftPayload,applySavedPackage,restoreDraft,updateFooter
@@ -83,12 +85,12 @@ local function mount(context)
  Style.setTheme(root,"Military")
  local resume=trainingReturnTank
  trainingReturnTank=nil
- local workspace=if arena or resume then "Tank" else "My Tanks"
+ local workspace=if arenaOrigin or resume then "Tank" else "My Tanks"
  local galleryColumns=1
  local navigation,workspaceFrame,heading,openWorkspace
  local masthead,sectionPlate,menuExit
  local previousWorkspace="My Tanks"
- local backToWorkspace
+ local backToWorkspace,returnFromConfiguration
  local function connect(event, handler) return context.scope:add(event:Connect(handler)) end
  local network = game.ReplicatedStorage:FindFirstChild("TankNetwork")
  local remote = network and network:FindFirstChild("GarageConfiguration")
@@ -124,7 +126,11 @@ local function mount(context)
  sectionPlate.ZIndex=2
  backToWorkspace=control(root,"TextButton","ReturnMotorPoolWorkspace","‹ Back")
  backToWorkspace.ZIndex=3
- connect(backToWorkspace.Activated,function()if openWorkspace then openWorkspace(previousWorkspace) end end)
+ connect(backToWorkspace.Activated,function()
+  if arenaOrigin then
+   if returnFromConfiguration and not confirmation then returnFromConfiguration() end
+  elseif openWorkspace then openWorkspace(previousWorkspace) end
+ end)
  workspaceFrame=make(root,"Frame","MotorPoolWorkspace",{BackgroundColor3=recess,BorderSizePixel=0})
  local inventory = scroll(root, "OwnedTanks",true)
  local grid=make(inventory,"UIGridLayout","TankGallery",{CellPadding=UDim2.fromOffset(8,8),CellSize=UDim2.new(1,-8,0,150),SortOrder=Enum.SortOrder.LayoutOrder})
@@ -336,11 +342,11 @@ local function mount(context)
   sectionPlate.Visible=true
   navigation.Visible=true
   if context.setNavigationPreference then
-   context.setNavigationPreference(if workspace=="Tank" then "Retracted" else "Expanded")
+   context.setNavigationPreference(if arenaOrigin or workspace=="Tank" then "Retracted" else "Expanded")
   end
-  backToWorkspace.Visible=not arena and workspace=="Tank"
+  backToWorkspace.Visible=arenaOrigin==true or workspace=="Tank"
   backToWorkspace.Position=UDim2.new(1,-112,0,55);backToWorkspace.Size=UDim2.fromOffset(75,25)
-  heading.Size=UDim2.new(1,-(if workspace=="Tank" then 124 else 42),1,0)
+  heading.Size=UDim2.new(1,-(if backToWorkspace.Visible then 124 else 42),1,0)
   heading.Text=if workspace=="Tank" then "MY TANKS  /  "..(tank and tank.name or "") else workspace:upper()
   inventory.Visible=workspace=="My Tanks"
   right.Visible=workspace=="Tank"
@@ -398,7 +404,7 @@ local function mount(context)
   primary.Visible=ready
   apply.Visible=ready and (confirmation~=nil or section~=nil or dirty()==true)
   cancel.Visible=ready and (confirmation~=nil or section~=nil or dirty()==true)
-  primary.Text=if confirmation then confirmation.label elseif arena then "Return to Arena" else "Test on the Training Grounds"
+  primary.Text=if confirmation then confirmation.label elseif arenaOrigin then "Return to Arena" else "Test on the Training Grounds"
   apply.Text=if confirmation then "Save first" else "Apply"
   cancel.Text=if confirmation then "Cancel" else "Close"
   local canApply=ready and (confirmation~=nil or hasConfigurationEdits())==true
@@ -1124,8 +1130,16 @@ local function mount(context)
   return true
  end
  local function deploy()
+  if arenaFormat then
+   context.router:navigate("competitions",{arenaFormat=arenaFormat,tankId=selectedId})
+   return
+  end
   if arena then
    context.router:navigate("competitions",{arenaLobby=arena.arenaLobby,tankId=selectedId})
+   return
+  end
+  if arenaOrigin then
+   context.router:navigate("competitions",{tankId=selectedId})
    return
   end
   local result=request("ValidateOwnedTank",selectedId)
@@ -1199,6 +1213,7 @@ local function mount(context)
  connect(cancel.Activated,function()
   if busy then return end
   if confirmation then confirmation=nil;feedback.Text="";updateFooter()
+  elseif arenaOrigin then returnFromConfiguration()
   elseif dirty() then
    if discardPrompt then return end
    discardPrompt=Confirm.show(right,"DiscardTankDraft","Discard unapplied changes to "..tank.name.."?",{
@@ -1207,13 +1222,14 @@ local function mount(context)
    },function()discardPrompt=nil end)
   elseif section then showSection(nil) end
  end)
- connect(primary.Activated,function()
-  if busy or not tank then return end
-  if not confirmation and dirty() then ask(if arena then "Return with Draft" else "Test Saved Build",deploy);return end
+ returnFromConfiguration=function()
+  if busy or discardPrompt or (not tank and not arenaOrigin) then return end
+  if not confirmation and dirty() then ask(if arenaOrigin then "Return with Draft" else "Test Saved Build",deploy);return end
   busy=true
   if confirmation then finish(false) else deploy() end
   busy=false
- end)
+ end
+ connect(primary.Activated,returnFromConfiguration)
 
  if arena then
   local nextPoll,lastSecond=0,nil
@@ -1265,7 +1281,7 @@ local function mount(context)
   end
   empty:Destroy()
   local initial=roster.tanks[1].id
-  local preferred=arena and arena.tankId or resume or lastId
+  local preferred=arenaOrigin and context.params.tankId or resume or lastId
   for index,entry in ipairs(roster.tanks) do
    if entry.id==preferred then initial=entry.id end
    local button=control(inventory,"TextButton","OwnedTank","")

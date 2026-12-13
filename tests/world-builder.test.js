@@ -9,6 +9,7 @@ test('sculpted terrain survives offline serialization, compilation, and migratio
  const heights=Array(37*37).fill(0);heights[102]=4000;heights[233]=-156;
  d.settings.terrain={version:1,columns:36,rows:36,heights};
  d.settings.terrain.paint=Array(36*36).fill(5);
+ d.settings.terrain.markings={"0:0":0,"-1:0":0xffffff};
  d.settings.terrain.water=Array(36*36).fill(0);d.settings.terrain.water[5]=5024;
  d.settings.terrain.traction={Ice:5.25,Mud:0,Grass:55,Snow:100};
  d.settings.terrain.paint[0]=3;
@@ -16,11 +17,18 @@ test('sculpted terrain survives offline serialization, compilation, and migratio
  d.settings.terrain.tractionCells=Array(36*36).fill(-1);
  d.settings.terrain.tractionCells[0]=0;
  d.settings.terrain.tractionCells[1]=42.5;
+ d.settings.terrain.speed={Grass:35,Mud:20};
+ d.settings.terrain.speedCells=Array(36*36).fill(-1);
+ d.settings.terrain.speedCells[2]=120;
  const built=compileDocument(JSON.parse(serialize(d)),items);
  assert.deepEqual(built.manifest.builderSettings.terrain,d.settings.terrain);
  assert.deepEqual(migrate(built.manifest,items,'terrain_copy').settings.terrain,d.settings.terrain);
+ const invalidMark=structuredClone(d);invalidMark.settings.terrain.markings["4000:0"]=0;
+ assert.throws(()=>compileDocument(invalidMark,items),/invalid paint cell/);
  const invalid=structuredClone(d);invalid.settings.terrain.traction.Ice=101;
  assert.throws(()=>compileDocument(invalid,items),/traction/);
+ const invalidSpeed=structuredClone(d);invalidSpeed.settings.terrain.speedCells[2]=201;
+ assert.throws(()=>compileDocument(invalidSpeed,items),/speedCells/);
  const invalidPaint=structuredClone(d);invalidPaint.settings.terrain.tractionCells[2]=12;
  assert.throws(()=>compileDocument(invalidPaint,items),/tractionCells/);
  d.settings.terrain.heights[102]=4001;

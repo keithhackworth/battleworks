@@ -11,7 +11,7 @@ local Read=require("BWSelfState")
 local Value=require("BWValue")
 local registry=Definitions.new()
 local runtime=registry:runtime("team_deathmatch",1)
-local function fixture(index,options,team)
+local function fixture(index,options,team,alternateRecovery)
  local catalog=Document.catalog({{id="builtin.block",model="Builtin/BW_block",stretchable=true,
   collider={widthFraction=1,heightFraction=1,depthFraction=1}}})
  local worldDocument=Document.export(Data.copy(examples[index]),catalog)
@@ -21,6 +21,19 @@ local function fixture(index,options,team)
   mode.formats={"one_vs_one"}
   worldDocument.gameplay.markers[1].team="alpha"
   worldDocument.gameplay.markers[2].team="bravo"
+ end
+ if alternateRecovery then
+  local markers=worldDocument.gameplay.markers
+  local first, recovery
+  for _,marker in markers do
+   if marker.id=="gate_1" then first=marker end
+   if marker.kind=="RaceRecovery" then recovery=marker end
+  end
+  first.properties.checkpointGroup="first_stage"
+  local alternate=Data.copy(first)
+  alternate.id="alternate_gate"
+  recovery.properties.checkpointId=alternate.id
+  table.insert(markers,alternate)
  end
  mode=registry:normalize(mode)
  local world=Setup.world({}, {validateWorld=function()return worldDocument end},1,{document=worldDocument})
@@ -146,6 +159,37 @@ do
  assert(match.race.byId.first.status=="Between attempts")
  local outcome=match.race:outcome(20,match.contextValue)
  assert(outcome and #outcome.result.race.rows[1].attempts==1)
+end
+
+do
+ local match,gate,_,_,event,respawns=fixture(2,{raceOnFailure="Recover"},false,true)
+ match:step(3)
+ gate("first","group:first_stage")
+ event("ZoneEntered","first",{goal="race_failure"})
+ match:step(.5)
+ assert(respawns[1].checkpoint=="group:first_stage","an alternate gate can supply recovery for its bound stage")
+end
+
+do
+ local _,_,_,_,_,_,document=fixture(1)
+ local mode=registry:normalize(Data.copy(Examples.modes[3]))
+ local first,second
+ for _,marker in document.gameplay.markers do
+  if marker.id=="gate_1" then first=marker end
+  if marker.id=="gate_2" then second=marker end
+ end
+ local before=second.position
+ second.position=Data.copy(first.position)
+ local world=Setup.world({}, {validateWorld=function()return document end},1,{document=document})
+ local report=Compatibility.evaluate(registry,mode,document.id,world,"individual_1_2",{editorTest=true})
+ local overlap
+ for _,issue in report.diagnostics do
+  if issue.code=="overlap" and issue.entity==second.id and issue.other==first.id then overlap=issue end
+ end
+ assert(not report.eligible and overlap,"the launch validator identifies both overlapping course gates")
+ second.position=before
+ assert(Compatibility.evaluate(registry,mode,document.id,world,"individual_1_2",{editorTest=true}).eligible,
+  "separating the named gates clears their launch validation issue")
 end
 
 print("Phase 7C authored circuit and downhill race scenarios passed")

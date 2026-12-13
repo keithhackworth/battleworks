@@ -50,12 +50,29 @@ lobby=Lobby.new({worlds={store=store},id=id,clock=function()return clock end,
   return match
  end})
 local function request(user,action,args)
- return lobby:request(service,user,action,args or {})
+ return lobby:request(service,user,action,args or {},user==101)
 end
 local function rejects(user,action,args)
  assert(not pcall(request,user,action,args),"Expected rejection: "..action)
 end
 rejects(102,"Create",{world={kind="Saved",id="course",revision=1}})
+rejects(102,"Create",{editor=true})
+rejects(102,"SavedCatalog")
+local savedChoices=request(101,"SavedCatalog")
+assert(savedChoices.saved)
+local savedChoice
+for _,choice in savedChoices.games do
+ if choice.format.format=="one_vs_one" then savedChoice=choice;break end
+end
+assert(savedChoice and savedChoice.worldName==doc.name)
+local configured=request(101,"Create",{world=savedChoice.world,format=savedChoice.format})
+assert(configured.lobby.format=="one_vs_one")
+request(101,"Leave")
+assert(request(102,"State").developer==false and request(101,"State").developer==true)
+request(102,"Create")
+rejects(102,"World",{kind="Saved",id="course",revision=1})
+assert(#request(102,"Choices").worlds==0)
+request(102,"Leave")
 assert(request(101,"Create",{world={kind="Saved",id="course",revision=1}}).lobby.host==101)
 local choices=request(101,"Choices")
 local mode=choices.modes[1]

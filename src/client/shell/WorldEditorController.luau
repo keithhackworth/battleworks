@@ -46,7 +46,7 @@ function Controller.new(context)
  self.state.snap=false;self.assetScales={};self.cameraSensitivity=1;self.recentAssets={}
  self.toolWorkspaces={}
  self.catalogWorkspace={expanded={},browse={},search={},recent={}}
- self.brush={traction={},operation="Raise",sculpt="Raise",radius=26,strength=24,falloff=.65,elevation=0,depth=4}
+ self.brush={traction={},speed={},operation="Raise",sculpt="Raise",radius=26,strength=24,falloff=.65,elevation=0,depth=4}
  self.gameContexts=require(script.Parent.WorldEditorGameContexts).new(self)
  self.library=require(script.Parent.WorldLibrary).new(view.frame,context.worldRequest,function(document,authoring)
   self:replaceDocument(document,authoring)
@@ -94,9 +94,9 @@ function Controller.new(context)
   action(control.Activated,function()
    if kind=="Finish" then self:finishShape();return end
    self:cancel()
-   self.drawingShape={kind=kind,points={}}
+   self.drawingShape={kind=if kind=="PaintRectangle" then "Rectangle" else kind,paint=kind=="PaintRectangle",points={}}
    self.view:showShapeColor(Color3.fromRGB(table.unpack(self.drawColor)))
-   self.view:message(if kind=="Polygon" then "Click outline corners, then click Finish." else "Click two opposite corners to draw the shape.")
+   self.view:message(if kind=="Polygon" then "Click outline corners, then click Finish." else "Drag from one corner to the opposite corner, or click two opposite corners.")
   end)
  end
  self.drawColor={118,126,82}
@@ -176,6 +176,27 @@ function Controller.new(context)
    else view:message("Drag to paint "..operation..". Radius sets the width.") end
   end)
  end
+ self.worldPaintColor=0xFFFFFF
+ self.brush.paintRadius=1
+ action(view.worldPaint.Activated,function()
+  self:finishTerrain(false)
+  self.brush.operation="WorldPaint"
+  self:setMode("Terrain")
+ end)
+ action(view.worldPaintColor.Activated,function()
+  self:finishTerrain(false)
+  local color=self.worldPaintColor
+  view:openShapeColor(Color3.fromRGB(math.floor(color/65536),math.floor(color/256)%256,color%256),function(hex)
+   self.worldPaintColor=tonumber(hex,16) or self.worldPaintColor
+   self.brush.operation="WorldPaint"
+   self:setMode("Terrain")
+  end,"World Paint Color")
+ end)
+ action(view.eraseWorldPaint.Activated,function()
+  self:finishTerrain(false)
+  self.brush.operation="EraseWorldPaint"
+  self:setMode("Terrain")
+ end)
  action(view.tunnelNew.Activated,function()
   self.tunnelIndex=nil;self.tunnelStart=nil;self:refreshTunnel()
   view:message("Click or tap two portal positions.")
@@ -253,7 +274,40 @@ function Controller.new(context)
    settings.terrain=field
   end,string.format("%s traction set to %.4g%% of pavement.",kind,percent))
  end) end
- local bounds={radius={2,160},strength={.5,96},falloff={0,1},elevation={Heightfield.MinHeight,Heightfield.MaxHeight},depth={.25,32}}
+ local function editSpeed(control,apply)
+  local raw=control.Text
+  local value=tonumber(raw)
+  if not raw:match("^%s*$") and (not value or not (value>=0 and value<=Heightfield.MaxSpeedPercent)) then
+   self:refreshTraction()
+   view:message("Enter a max speed from 0 to 200%, or clear the field to inherit.",true)
+   return
+  end
+  apply(value)
+ end
+ for material,control in view.worldSpeed do
+  action(control.FocusLost,function()
+   editSpeed(control,function(value)
+    self:perform(function()
+     local settings=self.state.document.settings
+     if not settings.terrain and value==nil then return end
+     local terrain=if settings.terrain then table.clone(settings.terrain) else Heightfield.new(settings.width,settings.depth)
+     local defaults=table.clone(terrain.speed or {})
+     defaults[material]=value
+     terrain.speed=if next(defaults) then defaults else nil
+     settings.terrain=terrain
+    end,material.." max speed updated.")
+   end)
+  end)
+ end
+ action(view.brushSpeed.FocusLost,function()
+  local material=self.brush.operation
+  if not table.find(Heightfield.Paint,material) then return end
+  editSpeed(view.brushSpeed,function(value)
+   self.brush.speed[material]=value
+   self:refreshTraction()
+  end)
+ end)
+ local bounds={radius={2,160},paintRadius={1,12},strength={.5,96},falloff={0,1},elevation={Heightfield.MinHeight,Heightfield.MaxHeight},depth={.25,32}}
  for key,field in view.brushFields do
   action(field.FocusLost,function()
    local value=tonumber(field.Text);local range=bounds[key]
@@ -359,12 +413,13 @@ function Controller.new(context)
  action(view.delete.Activated,function() self:deleteSelection() end)
  action(view.deleteCommand.Activated,function() self:deleteSelection() end)
  self.markerKind="LegacyStart"
- for kind,button in view.markerTypes do
-  view:setControlSelected(button,kind==self.markerKind)
-  action(button.Activated,function()
+ for _,choice in view.markerChoices do
+  local kind=choice.kind
+  choice.variant(if kind==self.markerKind then "Selection" else "Secondary")
+  action(choice.button.Activated,function()
    self:cancel()
    self.markerKind=kind
-   for id,choice in view.markerTypes do view:setControlSelected(choice,id==kind) end
+   for _,entry in view.markerChoices do entry.variant(if entry.kind==kind then "Selection" else "Secondary") end
    view.startPlacement.Text=if kind=="LegacyStart" then "Place Next Start Zone" else "Place "..Markers.types[kind].label
   end)
  end
@@ -440,9 +495,7 @@ function Controller.new(context)
  action(view.removeObjective.Activated,function() editObjective(true) end)
  local function placeStart()
   if self.markerKind~="LegacyStart" then
-   self:cancel();self.markersHidden=false;self.placingMarker=self.markerKind;self:refresh()
-   local surface=if Markers.types[self.markerKind].fields.elevation then "terrain or a solid asset top" else "terrain"
-   view:message("Click "..surface.." to place "..Markers.types[self.markerKind].label..".")
+   self:armMarkerPlacement(self.markerKind)
    return
   end
   if #self.state.document.spawns>=5 then view:message("All five starts are placed. Select a marked area to move or delete it.");return end
@@ -1123,14 +1176,38 @@ end
 function Controller:selected()
  for id in self.state.selection do return self.state:find(id) end
 end
+function Controller:markingBrush()
+ return self.brush.operation=="WorldPaint" or self.brush.operation=="EraseWorldPaint"
+end
+
 function Controller:refreshTraction()
  local kind=self.brush.operation
  local visible=self.mode=="Terrain" and Materials.TunableTraction[kind]==true
  local view=self.view
+ local marking=self:markingBrush()
+ view.worldPaintColor.Text=string.format("Paint Color #%06X",self.worldPaintColor)
+ view:setControlSelected(view.worldPaint,kind=="WorldPaint")
+ view:setControlSelected(view.eraseWorldPaint,kind=="EraseWorldPaint")
+ view.brushFields.paintRadius.Visible=marking
+ view.brushLabels.paintRadius.Visible=marking
+ for _,key in {"radius","strength","falloff"} do
+  view.brushFields[key].Visible=not marking
+  view.brushLabels[key].Visible=not marking
+ end
  local field=self.state.document.settings.terrain
  local values=field and field.traction or {}
  for material, control in view.worldTraction do
   if UIS:GetFocusedTextBox()~=control then control.Text=tostring(values[material] or Materials.defaultTraction(material)) end
+ end
+ local defaults=field and field.speed or {}
+ for material,control in view.worldSpeed do
+  if UIS:GetFocusedTextBox()~=control then control.Text=if defaults[material]~=nil then tostring(defaults[material]) else "" end
+ end
+ local speedVisible=self.mode=="Terrain" and table.find(Heightfield.Paint,kind)~=nil
+ view.brushSpeed.Visible=speedVisible
+ view.brushSpeedLabel.Visible=speedVisible
+ if speedVisible and UIS:GetFocusedTextBox()~=view.brushSpeed then
+  view.brushSpeed.Text=if self.brush.speed[kind]~=nil then tostring(self.brush.speed[kind]) else ""
  end
  view.paintEntireWorld.Visible=self.mode=="Terrain" and table.find(Heightfield.Paint,kind)~=nil
  view.paintEntireWorld.Text=if self.brush.paintEntireWorld then "[x] Paint entire world" else "[ ] Paint entire world"
@@ -1642,7 +1719,9 @@ function Controller:setMode(mode)
  local nextTool=assert(tools[mode],"Unknown World Editor tool")
  if tools[self.mode].fit then self.toolWorkspaces[self.mode]={edgeSnap=self.edgeSnap} end
  local workspace=self.toolWorkspaces[mode]
+ local anchor=if self.mode=="Terrain" and mode=="Terrain" and self.brush.operation=="WorldPaint" then self.paintLineAnchor else nil
  self:cancel()
+ self.paintLineAnchor=anchor
  self.mode=mode
  self.fitMode=nextTool.fit
  self.edgeSnap=nextTool.fit~=nil and workspace~=nil and workspace.edgeSnap==true
@@ -1660,8 +1739,10 @@ function Controller:setMode(mode)
  self:updateSnap()
  self:refreshSound(self:selected())
  self.view:message(if mode=="Terrain" and self.brush.operation=="None" then "Terrain editing is idle. Choose a material or terrain operation."
+  elseif mode=="Terrain" and self.brush.operation=="WorldPaint" then "Drag to paint terrain, or click then Shift-click for a straight line."
+  elseif mode=="Terrain" and self.brush.operation=="EraseWorldPaint" then "Drag to remove painted color. The ground and its material stay in place."
   elseif mode=="Terrain" and self.brush.operation=="Clear" then "Drag to clear material, water, and local traction under the brush."
-  elseif mode=="Terrain" then self.brush.operation.." Terrain · hold and drag on the ground. Escape cancels the stroke." elseif mode=="Move" then "Move • red X / blue Z slides; green Y raises or lowers." elseif mode=="Rotate" then "Rotate • choose a local axis, then drag the ring." elseif mode=="Select" then "Select an object or navigate the scene." elseif mode=="Resize" then "Resize • drag an enabled local axis. Red is width, green is height, and blue is length." elseif mode=="Scale" then "Scale • drag the green anchor to resize uniformly." else mode)
+  elseif mode=="Terrain" then self.brush.operation.." Terrain · hold and drag on the ground. Escape cancels the stroke." elseif mode=="Move" then "Move • red X / blue Z slides; green Y raises or lowers." elseif mode=="Rotate" then "Rotate • choose a local axis, then drag the ring." elseif mode=="Select" then "Select an object or navigate the scene." elseif mode=="Resize" then "Resize • drag an enabled local axis. Race marker sizes also appear in the inspector. Red is width, green is height, and blue is length." elseif mode=="Scale" then "Scale • drag the green anchor to resize uniformly." else mode)
 end
 function Controller:updateCamera()
  local scene=self.scene
@@ -1700,7 +1781,11 @@ function Controller:pointer(mouse,motion)
  local movingMarker=self.gesture and self.gesture.kind=="StartMove" and self.gesture.surface
  local followsTerrain=movingMarker or self.mode=="Terrain" or motion or self.placingStart or self.placingMarker or self.drawingShape
  local point=if followsTerrain and settings.terrain then Heightfield.pick(settings.terrain,settings.width,settings.depth,origin,direction) else Math.ground(origin,direction)
- if self.placingStart or self.placingMarker then
+ if self.drawingShape and self.drawingShape.paint then
+  -- Reuse fitted world surfaces and ignore editor-only markers when painting.
+  local support,onAsset=self.scene:markerSupport(origin,direction,point,function(value)return value end)
+  if onAsset then point=support end
+ elseif self.placingStart or self.placingMarker then
   local support,onAsset=self.scene:markerSupport(origin,direction,point,function(value)return self.state:snapValue(value) end)
   self.placementElevation=support and support.Y or nil
   self.markerSupportBlocked=onAsset and not support
@@ -1709,6 +1794,17 @@ function Controller:pointer(mouse,motion)
  if followsTerrain and point and (math.abs(point.X)>settings.width/2 or math.abs(point.Z)>settings.depth/2) then point=nil end
  return point,origin,direction,mouse
 end
+function Controller:resizeRaceMarker(entry,gesture,origin,direction)
+ local point=Math.dragPoint(gesture.handle,gesture.frame,origin,direction,self.scene.camera.CFrame,gesture.pivot)
+ if not point then return end
+ local change=(point-gesture.start):Dot(gesture.axis)
+ if math.abs(change)<.00001 and not gesture.changed then return end
+ gesture.changed=true
+ local field=Markers.types[entry.kind].fields[gesture.field]
+ local size=self.state:snapValue(gesture.size+change*(if gesture.field=="height" then 1 else 2))
+ Markers.set(entry,gesture.field,math.clamp(size,field.min,field.max))
+end
+
 function Controller:rotateMarker(entry,gesture,origin,direction)
  local point=Math.ground(origin,direction,gesture.pivot.Y)
  if not point then return end
@@ -1749,14 +1845,20 @@ function Controller:paintTerrain(point,dt)
  local field=settings.terrain or stroke.field
  local brush=self.brush
  local previous=stroke.previous or point
- local spacing=math.max(2,brush.radius*.4)
- local stamps=math.clamp(math.ceil((point-previous).Magnitude/spacing),1,24)
+ local marking=self:markingBrush()
+ local spacing=if marking then Heightfield.MarkingSize/2 else math.max(2,brush.radius*.4)
+ local stamps=math.clamp(math.ceil((point-previous).Magnitude/spacing),1,if marking then 128 else 24)
  local dirty={}
  for i=1,stamps do
   local center=previous+(point-previous)*(i/stamps)
   local code=if brush.operation=="Clear" then 0 else table.find(Heightfield.Paint,brush.operation)
   local updates
-  if code then updates=Heightfield.paint(field,settings.width,settings.depth,center,brush.radius,code,stroke.traction)
+  if marking then
+   local limited
+   updates,limited=Heightfield.mark(field,settings.width,settings.depth,center,brush.paintRadius,
+    if brush.operation=="WorldPaint" then self.worldPaintColor else nil)
+   if limited then self.view:message("World paint limit reached. Erase some paint to add more.",true) end
+  elseif code then updates=Heightfield.paint(field,settings.width,settings.depth,center,brush.radius,code,stroke.traction,stroke.speed)
   else
    local carve=brush.operation=="Carve Ravine"
    updates=Heightfield.brush(field,settings.width,settings.depth,center,if carve then "Carve" else brush.operation,
@@ -1771,13 +1873,32 @@ function Controller:paintTerrain(point,dt)
   self.scene:syncTerrain(settings,dirty)
  end
  stroke.previous=point
+ stroke.lastPoint=point
 end
+
+function Controller:paintStraightLine(point)
+ local anchor=self.paintLineAnchor
+ if not anchor then return false end
+ local ok=self:perform(function()
+  local settings=self.state.document.settings
+  local terrain=if settings.terrain then State.copy(settings.terrain) else Heightfield.new(settings.width,settings.depth)
+  local _,limited=Heightfield.markLine(terrain,settings.width,settings.depth,anchor,point,self.brush.paintRadius,self.worldPaintColor)
+  assert(not limited,"This line would exceed the world paint limit. Erase some paint or use a smaller brush.")
+  settings.terrain=terrain
+ end,"Painted a straight line. Shift-click again to continue from its endpoint.")
+ self.paintLineAnchor=if ok then point else anchor
+ return true
+end
+
 function Controller:finishTerrain(cancel)
  local stroke=self.terrainStroke
  if not stroke then return end
  self.terrainStroke=nil
  if cancel then self.state:restore(stroke.before)
- else self.state:record(stroke.before) end
+ else
+  self.state:record(stroke.before)
+  if self.brush.operation=="WorldPaint" and stroke.lastPoint then self.paintLineAnchor=stroke.lastPoint end
+ end
  self:refresh()
 end
 function Controller:candidate(point)
@@ -1789,7 +1910,12 @@ function Controller:finishShape()
  if not drawing then return end
  local valid,shape,x,z=pcall(function()
   assert(#drawing.points>=(if drawing.kind=="Polygon" then 3 else 2),"Place more outline points first.")
-  local draft,cx,cz=Shapes.draft(drawing.kind,drawing.points,table.clone(self.drawColor),.25)
+  if drawing.kind~="Polygon" then
+   local first,last=drawing.points[1],drawing.points[2]
+   assert(math.abs(first[1]-last[1])>=.1 and math.abs(first[2]-last[2])>=.1,
+    "Choose opposite corners with both width and depth. Turn off Grid Snap for a narrower shape.")
+  end
+  local draft,cx,cz=Shapes.draft(drawing.kind,drawing.points,table.clone(self.drawColor),if drawing.paint then .1 else .25)
   Shapes.compile(draft)
   return draft,cx,cz
  end)
@@ -1805,8 +1931,58 @@ function Controller:finishShape()
   local id=self.state:add(Shapes.item,{x,0,z},Shapes.compile(shape),1,true)
   local entry=self.state:find(id)
   entry.shape=shape
-  entry.position={x,drawing.height,z}
- end,"Shape created. Select it to move, scale, rotate, or change its properties.")
+  entry.position={x,drawing.height+(if drawing.paint then .07 else 0),z}
+  if drawing.kind=="Rectangle" then entry.stretch={1,1,1} end
+  if drawing.paint then entry.solid=false end
+ end,if drawing.paint then "Painted rectangle placed. Tanks can drive over it." else "Shape created. Resize or move it with the editor tools.")
+end
+
+function Controller:beginShapePointer(point,input,mouse)
+ local drawing=self.drawingShape
+ if not point then
+  self.view:message("Choose a spot on the ground or a flat solid track surface.",true)
+  return
+ end
+ if drawing.kind~="Polygon" and #drawing.points==0 then
+  drawing.pointer={input=input,mouse=mouse}
+ end
+ self:place(point)
+end
+
+function Controller:endShapePointer(input)
+ local drawing=self.drawingShape
+ local drag=drawing and drawing.pointer
+ if not drag or (input~=drag.input and input.UserInputType~=Enum.UserInputType.MouseButton1) then return end
+ drawing.pointer=nil
+ local point,_,_,mouse=self:pointer(self:inputPoint(input))
+ if not self.view:isModal() and point and self.view:isScene(mouse) and (mouse-drag.mouse).Magnitude>5 then
+  self:place(point)
+ end
+ return true
+end
+
+function Controller:armMarkerPlacement(kind,properties)
+ self:cancel()
+ if self.mode~="StartZones" then self:setMode("StartZones") end
+ self.markersHidden=false
+ self.markerKind,self.placingMarker,self.markerPlacementProperties=kind,kind,properties
+ for _,entry in self.view.markerChoices do entry.variant(if entry.kind==kind then "Selection" else "Secondary") end
+ self.view.startPlacement.Text="Place "..Markers.types[kind].label
+ self:refresh()
+ self.view:message("Click terrain or a solid asset top to place "..Markers.types[kind].label..".")
+end
+
+function Controller:locateGameSetupEntity(id)
+ local entry=self.state:find(id)
+ if not entry then return end
+ self.markersHidden=false
+ local hidden=self.hiddenZonesByWorld and self.hiddenZonesByWorld[self.state.document.id]
+ if hidden then hidden[id]=nil end
+ self.state:select(id)
+ self:setMode(if entry.kind then "StartZones" else "Move")
+ self.view:showInspector()
+ self:refresh()
+ self:focusSelected()
 end
 
 function Controller:place(point)
@@ -1814,14 +1990,18 @@ function Controller:place(point)
   local drawing=self.drawingShape
   if #drawing.points>=Shapes.maxVertices or (drawing.kind~="Polygon" and #drawing.points>=2) then self:finishShape();return end
   drawing.height=drawing.height or point.Y
-  table.insert(drawing.points,{self.state:snapValue(point.X),self.state:snapValue(point.Z)})
+  table.insert(drawing.points,if drawing.paint then {point.X,point.Z} else {self.state:snapValue(point.X),self.state:snapValue(point.Z)})
   if self.scene then self.scene:shapeOutline(drawing.points,drawing.height) end
   if drawing.kind~="Polygon" and #drawing.points==2 then self:finishShape() end
   return
  end
  if self.placingMarker and point then
-  local kind,elevation=self.placingMarker,self.placementElevation
-  self:perform(function() self.state:addMarker(kind,point,elevation) end,"Marker placed. Drag to move or edit its heading and properties.")
+  local kind,elevation,properties=self.placingMarker,self.placementElevation,self.markerPlacementProperties
+  self:perform(function()
+   local id=self.state:addMarker(kind,point,elevation)
+   local marker=self.state:find(id)
+   for key,value in properties or {} do Markers.set(marker,key,value) end
+  end,"Marker placed. Drag to move or edit its heading and properties.")
   return
  end
  if self.placingStart and point then
@@ -1843,6 +2023,7 @@ function Controller:place(point)
  end
 end
 function Controller:cancel()
+ self.paintLineAnchor=nil
  self.drawingShape=nil
  if self.scene then self.scene:shapeOutline(nil) end
  self.brush.paintEntireWorld=false
@@ -1858,7 +2039,7 @@ function Controller:cancel()
   self.state:restore(self.gesture.before);self.gesture=nil
   if self.scene then self.scene.draggingSnap=false;self.scene:sync(self.state.document,self.catalog) end
  end
- self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.placementElevation=nil;self.markerSupportBlocked=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
+ self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.markerPlacementProperties=nil;self.placementElevation=nil;self.markerSupportBlocked=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
  self.snapPreview=nil
  if self.scene then self.scene:snapFeedback(nil);self.scene:clearEdgeTargets();self.scene:setSnap(self.edgeSnap,self.state.pins,self.snapSide) end
  if self.scene then self.scene:clearGhost();self.scene:startPreview(nil) end
@@ -2083,11 +2264,23 @@ function Controller:begin(input,processed,viewportPoint)
     local width,depth=settings.width,settings.depth
     local field=settings.terrain or Heightfield.new(width,depth)
     local radius=Vector2.new(width,depth).Magnitude/2
-    local dirty=Heightfield.paint(field,width,depth,Vector3.zero,radius,code,self.brush.traction[material])
+    local dirty=Heightfield.paint(field,width,depth,Vector3.zero,radius,code,self.brush.traction[material],self.brush.speed[material])
     settings.terrain=field
     self.scene:syncTerrain(settings,dirty)
    end,"Painted the entire world "..material..". Undo restores the previous surface.")
   end
+  return
+ end
+ if self.drawingShape then
+  self:traceClick(input,"Drawing shape")
+  self:beginShapePointer(point,input,mouse)
+  return
+ end
+ if touch and self.mode=="Terrain" and self:markingBrush() and point and not self.terrainStroke then
+  local settings=self.state.document.settings
+  self.terrainStroke={before=self.state:snapshot(),field=settings.terrain or Heightfield.new(settings.width,settings.depth),
+   elapsed=0,remainder={},touch=input}
+  self:paintTerrain(point,.05)
   return
  end
  if touch then
@@ -2102,6 +2295,8 @@ function Controller:begin(input,processed,viewportPoint)
  end
  if self.mode=="Terrain" then
   if point and not self.terrainStroke and self.brush.operation~="None" then
+   if self.brush.operation=="WorldPaint" and (UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift))
+    and self:paintStraightLine(point) then return end
    local settings=self.state.document.settings
    if self.brush.operation=="Clear" and not settings.terrain then return end
    if self.brush.operation=="Water" then
@@ -2112,7 +2307,7 @@ function Controller:begin(input,processed,viewportPoint)
     end,"Water routed downhill and into connected low ground.")
     return
    end
-   self.terrainStroke={before=self.state:snapshot(),field=settings.terrain or Heightfield.new(settings.width,settings.depth),remainder={},elapsed=0,elevation=point.Y-self.brush.depth,traction=self.brush.traction[self.brush.operation]}
+   self.terrainStroke={before=self.state:snapshot(),field=settings.terrain or Heightfield.new(settings.width,settings.depth),remainder={},elapsed=0,elevation=point.Y-self.brush.depth,traction=self.brush.traction[self.brush.operation],speed=self.brush.speed[self.brush.operation]}
    self:paintTerrain(point,.05)
   end
   return
@@ -2172,6 +2367,32 @@ function Controller:begin(input,processed,viewportPoint)
  end
  local entry=self:selected()
  if entry and (entry.slot or entry.kind) then
+  local index=self.mode=="Resize" and handle and Math.resizeAxis(handle)
+  local field=index and Markers.raceResizeField(entry,index)
+  if field then
+   local pivot=self.scene.anchors[handle].CFrame.Position
+   local frame={position=entry.position,rotation={0,-entry.heading,0}}
+   local start=Math.dragPoint(handle,frame,origin,direction,self.scene.camera.CFrame,pivot)
+   if start then
+    local basis=CFrame.Angles(0,-math.rad(entry.heading),0)
+    local axes={basis.RightVector,basis.UpVector,-basis.LookVector}
+    local size=Markers.checkpointSize(entry)
+    self.gesture={kind="RaceMarkerResize",handle=handle,field=field,frame=frame,axis=axes[index],
+     size=({size.X,size.Y,size.Z})[index],id=entry.id,before=self.state:snapshot(),base=State.copy(entry),start=start,pivot=pivot}
+   end
+   return
+  end
+  if self.mode=="Move" and handle=="MoveY" and Markers.canMoveGateVertically(entry) then
+   local record=self.scene.spawnModels[entry.id]
+   local pivot=self.scene.anchors.MoveY.CFrame.Position
+   local frame={position={entry.position[1],record.height,entry.position[3]},rotation={0,-entry.heading,0}}
+   local start=Math.dragPoint(handle,frame,origin,direction,self.scene.camera.CFrame,pivot)
+   if start then
+    self.gesture={kind="RaceMarkerMoveY",frame=frame,id=entry.id,before=self.state:snapshot(),
+     base=State.copy(entry),start=start,pivot=pivot}
+   end
+   return
+  end
   if self.mode=="Rotate" and handle=="Rotate" then
    local record=self.scene.spawnModels[entry.id]
    if not record then return end
@@ -2254,9 +2475,23 @@ function Controller:step(dt)
    child.model:PivotTo(Attachment.follow(pose,preview.pivot,previewPose(child,preview.time)))
   end
  end
- local mouse=self:mousePosition()
+ local touch=self.terrainStroke and self.terrainStroke.touch
+ local mouse=if touch then self:inputPoint(touch) else self:mousePosition()
  local pixel=mouse-self.view.viewport.AbsolutePosition
  local overScene=self.view:isScene(mouse)
+ local drawing=self.drawingShape
+ if drawing and drawing.kind=="Rectangle" and #drawing.points==1 then
+  local input=drawing.pointer and drawing.pointer.input
+  local drawMouse=if input and input.UserInputType==Enum.UserInputType.Touch then self:inputPoint(input) else mouse
+  local point=self.view:isScene(drawMouse) and self:pointer(drawMouse)
+  local first=drawing.points[1]
+  local x=point and (if drawing.paint then point.X else self.state:snapValue(point.X))
+  local z=point and (if drawing.paint then point.Z else self.state:snapValue(point.Z))
+  if drawing.previewX~=x or drawing.previewZ~=z then
+   drawing.previewX,drawing.previewZ=x,z
+   scene:shapeOutline(if x and z then {first,{x,first[2]},{x,z},{first[1],z},first} else {first},drawing.height)
+  end
+ end
  scene.sourcePixel=if overScene then pixel else nil
  local gesture=self.gesture
  if gesture and gesture.kind=="PaintSoundTrail" and gesture.penDown and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
@@ -2296,7 +2531,7 @@ function Controller:step(dt)
  self:updateCamera()
  if next(scene.soundMarkers) then scene:updateSoundMarkers() end
  if next(scene.markerBadges) then scene:updateMarkerLabels() end
- local point,origin,direction=self:pointer()
+ local point,origin,direction=self:pointer(mouse)
  if self.mode=="Terrain" then
   local brushPoint=if not self.cameraDrag and not self.paused and self.view:isScene(mouse) then point else nil
   if self.brush.operation=="Tunnel" then
@@ -2304,7 +2539,7 @@ function Controller:step(dt)
    if self.tunnelStart then scene:drawMotion(if brushPoint then {self.tunnelStart,brushPoint} else {self.tunnelStart},false,nil) end
    return
   end
-  scene:brushFootprint(if self.brush.operation=="None" or self.brush.paintEntireWorld then nil else brushPoint,self.brush.radius)
+  scene:brushFootprint(if self.brush.operation=="None" or self.brush.paintEntireWorld then nil else brushPoint,if self:markingBrush() then self.brush.paintRadius else self.brush.radius)
   local stroke=self.terrainStroke
   if stroke and brushPoint then
    stroke.elapsed+=math.min(dt,.1)
@@ -2314,6 +2549,7 @@ function Controller:step(dt)
  end
  if self.placingMarker and point and self.view:isScene(mouse) then
   local marker=Markers.new(self.placingMarker,"preview",self.state:snapValue(point.X),self.state:snapValue(point.Z))
+  for key,value in self.markerPlacementProperties or {} do Markers.set(marker,key,value) end
   marker.properties.elevation=self.placementElevation
   scene:startPreview(marker,true)
  elseif self.placingStart and point and self.view:isScene(mouse) then
@@ -2334,6 +2570,18 @@ function Controller:step(dt)
     entry.position={if g.axis=="MoveZ" then g.base.position[1] else self.state:snapValue(g.base.position[1]+point.X-g.start.X),0,
      if g.axis=="MoveX" then g.base.position[3] else self.state:snapValue(g.base.position[3]+point.Z-g.start.Z)}
    end
+  elseif g.kind=="RaceMarkerMoveY" then
+   if overScene and origin and direction then
+    local point=Math.dragPoint("MoveY",g.frame,origin,direction,scene.camera.CFrame,g.pivot)
+    if point then
+     local delta=point.Y-g.start.Y
+     local field=Markers.types[entry.kind].fields.elevation
+     local elevation=math.clamp(self.state:snapValue(g.frame.position[2]+delta),field.min,field.max)
+     entry.properties.elevation=if math.abs(delta)<.001 then g.base.properties.elevation else elevation
+    end
+   end
+  elseif g.kind=="RaceMarkerResize" then
+   if overScene and origin and direction then self:resizeRaceMarker(entry,g,origin,direction) end
   elseif g.kind=="MarkerRotate" then
    if overScene then self:rotateMarker(entry,g,origin,direction) end
   elseif g.kind=="PaintSoundTrail" then
@@ -2409,7 +2657,7 @@ function Controller:step(dt)
  else scene:clearGhost() end
  local selected=self:selected();self:updateSnap()
  if self.gesture and selected then
-  local valid=pcall(Document.checkEntry,self.state.document,self.catalog,selected)
+  local valid=if self.gesture.kind=="RaceMarkerResize" or self.gesture.kind=="RaceMarkerMoveY" then true else pcall(Document.checkEntry,self.state.document,self.catalog,selected)
   for _,p in scene.wire do p.Color=if valid then Color3.fromRGB(255,209,91) else Color3.fromRGB(245,90,75) end
  end
 end
@@ -2528,6 +2776,8 @@ function Controller:enter(playtest)
  end)
  connect(UIS.InputEnded,function(input)
   handled[input]=nil
+  if self.terrainStroke and self.terrainStroke.touch==input then self:finishTerrain(false);return end
+  if self:endShapePointer(input) then return end
   if self.motionDrag and (self.motionDrag.input==input or input.UserInputType==Enum.UserInputType.MouseButton1) then
    local drag=self.motionDrag;self.motionDrag=nil
    if drag.canClose and not drag.moved and self.motionDraft then
@@ -2636,7 +2886,7 @@ function Controller:exit()
  self.view:resetPresentation()
  self:closeSoundPicker()
  self.library:hide()
- self:cancel();self.active=false;self.frame.Visible=false;self.keys={}
+ self.view:closeZoneGuide();self:cancel();self.active=false;self.frame.Visible=false;self.keys={}
  Actions:UnbindAction("BattleWorksEditorCamera")
  for _,connection in self.runtime do connection:Disconnect() end;self.runtime={}
  local focused=UIS:GetFocusedTextBox()

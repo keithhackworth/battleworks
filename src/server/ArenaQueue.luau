@@ -109,9 +109,14 @@ function Queue:form(format,id,teams)
    local first,second=state.entries[a],state.entries[b]
    return first.joined<second.joined or (first.joined==second.joined and tonumber(a)<tonumber(b))
   end)
-  if #candidates<Queue.formats[format] then return end
-  local roster=table.move(candidates,1,#teams,1,{})
-  if self.options.balance then
+  if #candidates==0 then return end
+  local deadline=self.options.fillAfter and state.entries[candidates[1]].joined+self.options.fillAfter
+  if deadline and now>=deadline then
+   while #candidates>0 and state.entries[candidates[#candidates]].joined>=deadline do table.remove(candidates) end
+  elseif #candidates<#teams then return end
+  local humans=math.min(#candidates,#teams)
+  local roster=table.move(candidates,1,humans,1,{})
+  if self.options.balance and humans==#teams then
    -- A future rating policy may reorder this FIFO roster. The callback is
    -- deterministic and cannot yield inside the MemoryStore transaction.
    local balanced=self.options.balance(table.clone(roster),state.entries,teams)
@@ -123,10 +128,14 @@ function Queue:form(format,id,teams)
    end
    roster=balanced
   end
-  state.lobbies[id]={format=format,phase="Accept",deadline=now+self.options.acceptance}
-  for index in teams do
-   local entry=state.entries[roster[index]]
-   entry.slot=index;entry.lobby=id;entry.notice=nil
+  local auto=self.options.fillAfter~=nil
+  state.lobbies[id]={format=format,phase=if auto then "SelectMode" else "Accept",deadline=now+(if auto then 50 else self.options.acceptance),
+   humans=humans}
+  for index,user in roster do
+   local entry=state.entries[user]
+   entry.slot=if auto then math.floor((index-1)/2)+1+(index-1)%2*(#teams/2) else index
+   entry.lobby=id;entry.notice=nil
+   entry.accepted=if auto then true else nil
   end
  end)
 end
@@ -151,7 +160,7 @@ function Queue:vote(user,job,id,phase,ballotId,choice,roll)
    and lobby.ballot.id==ballotId and now<lobby.deadline,"Voting has closed")
   Voting.cast(lobby.ballot,user,choice)
   local _,voted=Voting.tally(lobby.ballot)
-  if voted==Queue.formats[lobby.format] then closeBallot(lobby,now,roll) end
+  if voted==(lobby.humans or Queue.formats[lobby.format]) then closeBallot(lobby,now,roll) end
  end)
 end
 

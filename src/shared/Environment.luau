@@ -107,10 +107,11 @@ function Environment.sample(data,x,z,maxHeight)
   local settings=data.terrainSettings
   height=Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z)
  end
- local supportingSurface,painted
+ local supportingSurface,painted,paintSpeed,paintKind
  if data.terrainSettings then
   local settings=data.terrainSettings
-  local paint,water,paintTraction=Heightfield.surface(settings.terrain,settings.width,settings.depth,x,z)
+  local paint,water,paintTraction,cellSpeed=Heightfield.surface(settings.terrain,settings.width,settings.depth,x,z)
+  paintKind,paintSpeed=paint,cellSpeed
   if paint then kind=paint;painted=Materials.withPaintTraction(Materials.fromMaterial(paint),settings.terrain,paintTraction) end
   if water and water>height+.01 and (not maxHeight or maxHeight>=height) then
    kind="Water";speed=.9;painted=Materials.withTraction(Materials.fromMaterial("Mud"),settings.terrain.traction)
@@ -139,7 +140,14 @@ function Environment.sample(data,x,z,maxHeight)
   local profile=Materials.forGround(settings.ground.material,kind)
   if Materials.TunableTraction[profile.surfaceType] then painted=Materials.withTraction(profile,traction) end
  end
-	return height,kind,speed,supportingSurface,painted
+	local speedLimit
+ if settings and settings.terrain and kind~="Structure" and kind~="Log" then
+  local material=if kind=="Water" or kind=="Rock" or kind=="Mud" then kind
+   else paintKind or Materials.fromMaterial(settings.ground.material).surfaceType
+  local defaults=settings.terrain.speed
+  speedLimit=if paintSpeed~=nil and material==paintKind then paintSpeed else defaults and defaults[material]
+ end
+ return height,kind,speed,supportingSurface,painted,speedLimit
 end
 function Environment.blocked(data,x,z,radius)
 	for _,tree in data.trees do

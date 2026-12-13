@@ -64,6 +64,12 @@ course.definition.goals={{id="bonus",name="Course bonus",description="",kind="Zo
 Config.requirement(course,"bonuses","Bonus zones","ScoringZone","Many")
 local missing=Config.readiness(race.authoring.global,course,schema)
 assert(not missing.ready and #missing.missing>0 and #missing.invalid==0,"missing targets are normal incomplete authoring")
+local unplaced
+for _,detail in missing.details do
+ if detail.code=="bindingCount" and detail.requirement.id=="bonuses" then unplaced=detail end
+end
+assert(unplaced and unplaced.available==0 and unplaced.current==0 and unplaced.required==1,
+ "unplaced scoring zone has a distinct required-versus-available count")
 assert(Authoring.load(race.authoring).games[1].definition.goals[1].id=="bonus","unbound goal is saveable")
 local unavailable=Setup.options(service,options,1,false,race)[1]
 assert(not unavailable.formats.individual_1_2.eligible,"competitive test rejects missing bindings")
@@ -78,6 +84,28 @@ assert(mixed.scores.pilot==3 or mixed.individualScores.pilot==3,"existing scorin
 course.definition.rules.raceLaps=-1
 assert(#Config.readiness(effective,course,schema).invalid>0,"invalid values are distinct from incomplete bindings")
 assert(not pcall(Config.validateValues,course,schema))
+do
+ local game=Data.copy(course)
+ game.definition.rules.raceLaps=1
+ local requirements=game.definition.objectiveRequirements
+ local route
+ for _,requirement in requirements do if requirement.id==game.definition.rules.raceRoute then route=requirement;break end end
+ route.cardinality="Ordered"
+ local document=Data.copy(effective)
+ local firstId=game.bindings[route.id][1]
+ local first
+ for _,marker in Markers.list(document) do if marker.id==firstId then first=marker;break end end
+ first.properties.sequence=8
+ local report=Config.readiness(document,game,schema)
+ local wrong
+ for _,detail in report.details do
+  if detail.code=="sequence" and detail.entity==firstId then wrong=detail;break end
+ end
+ assert(wrong and wrong.current==8 and wrong.required==1)
+ Markers.set(first,"sequence",wrong.required)
+ assert(Config.readiness(document,game,schema).ready,"using the reported checkpoint number clears the ordered-route issue")
+end
+
 print("World game authoring bridge, circuit, mixed gameplay, categories, and incomplete drafts passed")
 
 local Catalog=require("ArenaCatalog")
@@ -179,13 +207,25 @@ assert(official.catalog:getPointer("game",newRace.id).version==newRace.version)
 -- The private workflow resolves the same immutable pair, including historical
 -- versions chosen before republishing.
 local setupOptions={validateWorld=function(document) return document end,checkDeployment=Host.checkDeployment}
-local private=Private.new({setup=setupOptions,worlds={store={list=function() return {} end}}})
+local private=Private.new({name=tostring,setup=setupOptions,worlds={store={list=function() return {} end}}})
 local room={host=1,world={kind="Game",id=firstRace.id,version=firstRace.version},
  mode={id=course.id,version=firstRace.version},format="individual_1_2"}
 local privateConfig=private:selection(official,room,{})
 assert(privateConfig.version==firstRace.version and privateConfig.world.document.name=="Shared arena")
 assert(privateConfig.checked.rules.raceLaps==2 and not privateConfig.checked.rules.weapons)
 assert(#private:choices(official,room).modes==1)
+local catalog=private:catalog(official,2,false)
+local offered={}
+for _,game in catalog.games do
+ assert(game.kind=="Game" and not offered[game.id] and #game.formats>0)
+ offered[game.id]=game.version
+end
+assert(not catalog.developer and offered[newRace.id]==newRace.version and offered[bridges.id]==bridges.version)
+local created=private:request(official,2,"Create",{world={kind="Game",id=newRace.id,version=newRace.version}},false)
+assert(created.lobby.world.id==newRace.id)
+private:request(official,2,"Leave",{},false)
+assert(not pcall(private.request,private,official,2,"Create",{world={kind="Game",id=newRace.id,version=firstRace.version}},false))
+
 
 -- A legacy mode/world pairing stays eligible beside a world-game publication.
 local legacyMode=Data.copy(read(bridges).mode)
@@ -409,4 +449,30 @@ do
  assert(host.match.config.participants[2].tank.source=="forward(1)" and deployed[markers.bravo.id].x==40)
 
  print("Specific Tank Start inheritance, exclusion, private deployment, and immutable published revisions passed")
+end
+
+do
+ local Adapter=require("PlayerWorldDocument")
+ local review=require("ArenaStudioRace").newService({
+  registry=registry,authorize=function()return false end,loadWorld=function()error("No saved world needed")end,
+  validateWorld=function(world)return Adapter.validate(world,{},{})end,
+  checkDeployment=Host.checkDeployment,
+ },id)
+ local catalog=private:catalog(review,2,false)
+ assert(#catalog.games==2 and catalog.games[1].name=="Iron Yard Team Battle")
+ local available=Selection.new({service=function()return review end,setup={
+  validateWorld=function(world)return Adapter.validate(world,{},{})end,checkDeployment=Host.checkDeployment,
+ }}):eligible("two_vs_two")
+ assert(#available==1 and available[1].display.worldName=="Iron Yard" and #available[1].slots==4,
+  "Start Battle finds four compatible deployment positions in Iron Yard")
+ local published=review:getPublished("game",available[1].id,available[1].version)
+ assert(#published.value.document.objects==7,"Iron Yard cover survives validation and publication")
+ local game=catalog.games[2]
+ assert(#game.formats==1 and game.formats[1]=="individual_1_2")
+ local room=private:request(review,2,"Create",{world={kind="Game",id=game.id,version=game.version},format=game.format},false)
+ assert(room.lobby.world.worldName=="Test Track" and room.lobby.format=="individual_1_2")
+ local selected=private:selection(review,private.members[2],{})
+ assert(selected.checked.rules.raceEnabled and selected.checked.rules.raceLaps==1 and not selected.checked.rules.weapons)
+ private:request(review,2,"Leave",{},false)
+ print("Studio review sprint published, appeared in the ordinary private catalog and resolved its race format")
 end

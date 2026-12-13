@@ -237,6 +237,12 @@ function View.new(context)
  self.brushPanel=scrolling(frame,"BrushSettings",UDim2.fromOffset(0,0),UDim2.fromOffset(0,0))
  make("UIPadding",self.brushPanel,{PaddingLeft=UDim.new(0,10),PaddingTop=UDim.new(0,8)})
  make("UIListLayout",self.brushPanel,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+ self.worldPaint=button(self.brushPanel,"WorldPaint","Paint Terrain",UDim2.new(1,-14,0,28))
+ self.worldPaintColor=button(self.brushPanel,"WorldPaintColor","Paint Color",UDim2.new(1,-14,0,28))
+ self.eraseWorldPaint=button(self.brushPanel,"EraseWorldPaint","Erase World Paint",UDim2.new(1,-14,0,28))
+ self.worldPaint.LayoutOrder=-3
+ self.worldPaintColor.LayoutOrder=-2
+ self.eraseWorldPaint.LayoutOrder=-1
  self.brushFields={};self.brushLabels={}
  self.paintEntireWorld=button(self.brushPanel,"PaintEntireWorld","[ ] Paint entire world",UDim2.new(1,-14,0,28))
  self.paintEntireWorld.LayoutOrder=1;self.paintEntireWorld.Visible=false
@@ -248,7 +254,11 @@ function View.new(context)
  self.tractionLabel.LayoutOrder=4;self.tractionLabel.Visible=false
  self.useWorldTraction=button(self.brushPanel,"UseWorldDefault","Use World Default",UDim2.new(1,-14,0,28))
  self.useWorldTraction.LayoutOrder=5;self.useWorldTraction.Visible=false
- for i,spec in {{"radius","Brush Size (studs)",26},{"strength","Heaviness",24},{"falloff","Steepness (0–1)",.65},{"elevation","Flatten elevation (studs)",0},{"depth","Water / ravine depth (studs)",4}} do
+ self.brushSpeedLabel=text(self.brushPanel,"BrushSpeedLabel","Painted area max speed (%)",24)
+ self.brushSpeedLabel.LayoutOrder=18;self.brushSpeedLabel.Visible=false
+ self.brushSpeed=make("TextBox",self.brushPanel,{Name="BrushMaxSpeed",LayoutOrder=19,Size=UDim2.new(1,-14,0,28),
+  Text="",PlaceholderText="Use world terrain speed",ClearTextOnFocus=false,Visible=false})
+ for i,spec in {{"radius","Brush Size (studs)",26},{"paintRadius","Paint brush radius (studs)",1},{"strength","Heaviness",24},{"falloff","Steepness (0–1)",.65},{"elevation","Flatten elevation (studs)",0},{"depth","Water / ravine depth (studs)",4}} do
   local label=text(self.brushPanel,spec[1].."Label",spec[2],22);label.LayoutOrder=i*2+4
   self.brushLabels[spec[1]]=label
   self.brushFields[spec[1]]=make("TextBox",self.brushPanel,{Name=spec[1],LayoutOrder=i*2+5,Size=UDim2.new(1,-14,0,28),
@@ -316,7 +326,7 @@ function View:setJsonOpen(open)
  self.overlay.Visible=open
  self.jsonBackdrop.Visible=open
 end
-function View:isModal() return self.sfxPicker.Visible or self.overlay.Visible or (self.library and self.library.frame.Visible) end
+function View:isModal() return self.zoneGuide~=nil or self.sfxPicker.Visible or self.overlay.Visible or (self.library and self.library.frame.Visible) end
 function View:isScene(point)
  return self.frame.Visible and not self:isModal() and rectContains(self.viewport,point) and not (self.left.Visible and rectContains(self.left,point))
   and not (self.terrainMaterialBar.Visible and rectContains(self.terrainMaterialBar,point))

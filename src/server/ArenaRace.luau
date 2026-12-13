@@ -1,5 +1,6 @@
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
+local Rules=require(Shared.ArenaRules)
 local Markers=require(Shared.GameplayMarkers)
 local Height=require(Shared.WorldHeightfield)
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
@@ -14,29 +15,10 @@ function Race.validate(mode)
   for _,goal in mode.goals or {} do assert(goal.kind~="FinishRace","Enable racing before adding a race finish objective") end
   return
  end
- local requirements={}
- for _,item in mode.objectiveRequirements or {} do requirements[item.id]=item end
- local route,finish=requirements[r.raceRoute],requirements[r.raceFinish]
- assert(route and route.capability=="Checkpoint" and (route.cardinality=="Ordered" or route.cardinality=="Route"),
-  "Race route must name an ordered checkpoint objective requirement")
- assert(finish and finish.capability=="Finish" and finish.cardinality=="One","Race finish must name a single Finish objective requirement")
- if r.raceFailureZone~="" then
-  assert(requirements[r.raceFailureZone] and requirements[r.raceFailureZone].capability=="ScoringZone","Race failure zone must name a Scoring Zone requirement")
- end
- assert(r.raceOutcome~="First" or (r.raceAttempts==1 and r.raceStagger==0),"First finish requires simultaneous starts and one attempt")
- assert(r.raceOutcome~="FirstTeam" or (r.raceAttempts==1 and r.raceStagger==0),"First team finish requires simultaneous starts and one attempt")
- assert(r.raceDuration>=r.raceAttemptDuration or r.raceAttempts==1,"Race time must cover at least one attempt")
- if r.raceResetWorld then
-  assert(r.raceAttempts>1,"World reset requires multiple attempts")
-  for _,format in mode.formats do
-   assert(type(format)=="table" and #format.teamSizes==0 and format.maxPlayers==1,"World reset between attempts requires a solo race format")
-  end
- end
- if r.raceOutcome=="FirstTeam" or r.raceOutcome=="TeamTime" then
-  for _,format in mode.formats do
-   assert(type(format)=="string" or #format.teamSizes>0,"Team race outcome requires a team format")
-  end
- end
+ local targets=Rules.raceTargetIssues(r,mode.objectiveRequirements)
+ assert(#targets==0,targets[1] and targets[1].message)
+ local configuration=Rules.raceIssues(r,mode.formats)
+ assert(#configuration==0,configuration[1] and configuration[1].message)
 end
 
 function Race.new(config)

@@ -52,6 +52,7 @@ end
 function M.forGround(material,zone)
  return if zone=="Mud" then M.fromMaterial("Mud") else M.fromMaterial(material,zone=="Water")
 end
+M.SpeedSurfaces=table.freeze({"Pavement","Dirt","Grass","Rock","Sand","Snow","Ice","Mud","Water"})
 M.TunableTraction=table.freeze({Grass=true,Mud=true,Snow=true,Ice=true})
 M.TreadTractionPoints=10
 function M.defaultTraction(kind)

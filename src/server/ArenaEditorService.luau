@@ -150,7 +150,18 @@ function Editor:request(player,action,payload)
   if action:sub(1,12)=="ArenaPrivate" then
    local lobby=assert(self.privateLobby and self.privateLobby(),"Private Arena is unavailable")
    local verb=action:sub(13)
-   return lobby:request(if verb=="State" or verb=="Join" or verb=="Leave" or verb=="Resume" or verb=="Return" then nil else self.service(),actor,verb,payload or {})
+   if verb=="Catalog" and self.enableReviewRace then
+    if payload and payload.reviewRace==true then
+     assert(not next(lobby.members),"Close private test lobbies before loading the review track.")
+     self.enableReviewRace()
+    end
+    local available,result=pcall(function() return lobby:catalog(self.service(),actor,developer) end)
+    if not available then warn("[BattleWorks Arena] Studio catalog:",result) end
+    if not available then return {games={},developer=developer,studioReview=true,unavailable=true} end
+    result.studioReview=true
+    return result
+   end
+   return lobby:request(if verb=="State" or verb=="Join" or verb=="Leave" or verb=="Resume" or verb=="Return" then nil else self.service(),actor,verb,payload or {},developer)
   end
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
@@ -322,9 +333,11 @@ function Editor.connect(worlds,configuration,studio)
   return policy(actor,action,subject)
  end
  local service
+ local useReviewRace=false
  local function loadWorld(owner,id,revision,identity) return worlds:loadArenaSource(owner,id,revision,identity) end
  local editor=Editor.new({
   authorize=authorize,requireIdentity=true,allocateModeIds=true,
+  enableReviewRace=if studio then function() useReviewRace=true;service=nil end else nil,
   testSessions=function() return if studio then worlds.arenaTests else nil end,
   privateLobby=function() return worlds.arenaPrivate end,
   publicQueue=function() return worlds.arenaPublic end,
@@ -334,7 +347,8 @@ function Editor.connect(worlds,configuration,studio)
   newModeId=function() return "m_"..game:GetService("HttpService"):GenerateGUID(false) end,
   newWorldId=function() return "w_"..game:GetService("HttpService"):GenerateGUID(false) end,
   service=function()
-   service=service or Service.roblox(if studio then "Studio" else "Live",{
+   if service then return service end
+   local options={
     authorize=authorize,loadWorld=loadWorld,registry=Definitions.new(),
     loadGameSource=function(...) return worlds:loadArenaGameSource(...) end,
     validateWorld=function(document) return worlds:validate(document) end,
@@ -347,7 +361,13 @@ function Editor.connect(worlds,configuration,studio)
     filterText=function(actor,value)
      return game:GetService("TextService"):FilterStringAsync(value,actor,Enum.TextFilterContext.PublicChat):GetNonChatStringForBroadcastAsync()
     end,
-   })
+   }
+   local review=studio and configuration and configuration:FindFirstChild("ArenaReviewRace")
+   if useReviewRace or (review and review:IsA("BoolValue") and review.Value) then
+    service=require(script.Parent.ArenaStudioRace).newService(options,function()
+     return game:GetService("HttpService"):GenerateGUID(false)
+    end)
+   else service=Service.roblox(if studio then "Studio" else "Live",options) end
    return service
   end,
  })

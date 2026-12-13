@@ -93,14 +93,17 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
     local up=support.box.up
     return best,-up.X/up.Y,-up.Z/up.Y,true
    end
-   local function fail(reason) return false,(marker.name or marker.id).." / position "..slot..": "..reason end
-   if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary") end
+   local function fail(reason,key,other,required)
+    return false,(marker.name or marker.id).." / position "..slot..": "..reason,
+     {code="clearance",entity=marker.id,slot=slot,key=key,other=other,required=required,x=x,z=z}
+   end
+   if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary","bounds",nil,{settings.width/2-clearance,settings.depth/2-clearance}) end
    local y=supportAt(x,z)
-   if not y then return fail("choose an elevation with fitted solid support") end
+   if not y then return fail("choose an elevation with fitted solid support","elevation") end
    local cx,cz=math.floor(x/cell),math.floor(z/cell)
    for i=cx-1,cx+1 do for j=cz-1,cz+1 do
     for _,previous in positions[i..":"..j] or {} do
-     if math.abs(y-previous.y)<heightClearance and (Vector2.new(x,z)-previous.point).Magnitude<cell then return fail("increase spacing from "..previous.id) end
+     if math.abs(y-previous.y)<heightClearance and (Vector2.new(x,z)-previous.point).Magnitude<cell then return fail("increase spacing from "..previous.id,"spacing",previous.id,cell) end
     end
    end end
    local key=cx..":"..cz
@@ -109,7 +112,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
    for _,offset in {Vector2.zero,Vector2.new(clearance,0),Vector2.new(-clearance,0),Vector2.new(0,clearance),Vector2.new(0,-clearance)} do
     local px,pz=x+offset.X,z+offset.Y
     local elevation,dx,dz,structure=supportAt(px,pz)
-    if not elevation then return fail("provide support under the entire tank footprint") end
+    if not elevation then return fail("provide support under the entire tank footprint","support") end
     local profile
     if structure then profile=Materials.fromMaterial("Concrete")
     elseif field then
@@ -118,8 +121,8 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
     end
     local rating=if profile then Traversal.classify(math.atan(dx),math.atan(dz),profile) else "Easy"
     for _,vehicle in vehicles do
-     if Settings.deepWater(settings,Vector3.new(px,elevation,pz),vehicle.Chassis) then return fail("choose shallower water or dry ground") end
-     if rating=="Impossible" or rating=="Treads" and vehicle.Mobility.Kind~="Tracked" then return fail("choose terrain traversable by the permitted tanks") end
+     if Settings.deepWater(settings,Vector3.new(px,elevation,pz),vehicle.Chassis) then return fail("choose shallower water or dry ground","water") end
+     if rating=="Impossible" or rating=="Treads" and vehicle.Mobility.Kind~="Tracked" then return fail("choose terrain traversable by the permitted tanks","terrain") end
     end
    end
    local position=Vector3.new(x,if anchor then math.max(anchor,y)+.001 else y,z)
@@ -127,7 +130,7 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
     if supporting[body] then continue end
     local blocked=if body.box.points then body.colliderBody and Settings.spawnBlocked(position,body.colliderBody,clearance,anchor~=nil)
      else Geometry.spawnBlocked(body.box,body.heading,{position.X,position.Y,position.Z},clearance)
-    if blocked then return fail("tank spawn needs clearance from solid asset "..(body.name or body.id)) end
+    if blocked then return fail("tank spawn needs clearance from solid asset "..(body.name or body.id),"blocked",body.id) end
    end
   end
  end

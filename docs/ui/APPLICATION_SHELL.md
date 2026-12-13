@@ -29,7 +29,7 @@ Open **Motor Pool → My Tanks**, select an owned tank, then choose **Equipment*
 
 Use **Bunny Code** to compare owned programs and compatibility. **Open in Bunny IDE** edits source, and **New program in Bunny IDE** starts a new owned program. **Use in draft** stages the program name and source for assignment. **Apply** validates and saves pending configuration changes. The **Save** action beside the tank name saves the name separately. **Close** returns to the tank overview and prompts before discarding changes. **Test on the Training Grounds** uses the selected tank’s saved configuration and offers to save pending changes first.
 
-Opening Motor Pool from Battle Arena shows the current preparation context. Use **Return to Arena** to return to the same lobby and confirm readiness separately after saving. A timed-out lobby does not take ownership of the draft or deploy the tank.
+Opening tank configuration from Battle Arena retains the originating match setup or lobby. **Back**, **Close**, and **Return to Arena** use the same return path and protect unapplied changes. The Arena-origin visit prefers retracted dog tags across Motor Pool workspaces, including Inventory. The player can still toggle the case manually. Confirm readiness in the lobby after returning. A timed-out lobby does not take ownership of the draft or deploy the tank.
 
 ## Module boundaries
 
@@ -364,3 +364,16 @@ The routed case replaces generic returns while it is available. Contextual actio
 Studio checks still needed: case hit testing and visibility at desktop and compact sizes, leaving Training Grounds or Arena from an expanded case, continuing BW execution while navigation is open, a dirty Motor Pool route change, blue-pad modal focus, mouse/touch/gamepad controls, and legacy return flows.
 
 When resizing the Studio window interrupts focus, a fresh unhandled WASD press can restore keyboard driving if the focus-return event is missed. Navigation, text focus and automatic control still suspend manual input.
+
+
+## Battle Arena MVP redesign
+
+This is a P0 release gate. The approved sequence is landing and eligible catalog, private setup, private lobby and readiness, public matchmaking and voting, then travel and results. Each stage requires native visual and functional verification with screenshots before starting the next stage.
+
+Stage 1 follows the layout in `references/arena_2.png`. A title banner leads into a public matchmaking panel with large format buttons that carry the selection into the matchmaking screen, where the player can change tanks and start the search, and a private panel with host, join-code and incoming invitation actions. The case and dog tags retain shell ownership. The example in the reference uses fictional invitation metadata and queue incentives that the actual screen does not show. The landing separates the Arena entry from public queue setup. The private entry opens a game catalog with the published thumbnail, world and eligible formats. Selection and Continue preserve the case and use shared Military controls. My Saved Worlds uses a dedicated picker for eligible world, game and format combinations. Choosing one creates the configured lobby directly. Published games with a single fixed format enter the lobby with that format selected. The server restricts saved-world browsing, saved-world selection and editor-origin creation to Arena developers. Invited participants retain the existing join path.
+
+Arena content sits inside the footlocker artwork’s flat interior. The landing and catalog columns have a maximum width and leave room for card outlines inside the scroll area.
+
+Public pre-match setup keeps the selected format in its title, returns through the top Back action, and uses the last queued tank for the current client session or the first available owned tank. Configure Tank returns from Motor Pool to the same format. Start Battle submits the existing queue request. The waiting count updates independently of the tank preview.
+
+Stage 1 Studio gate: capture the landing and selected game catalog at desktop and compact sizes. Verify the case, inline invitation field, Back, unavailable and empty states, eligible games with shared titles, and creation from a selected game. Use developer and ordinary accounts to check My Saved Worlds and Play With Friends, including a non-developer joining an invitation. Native verification and captures remain pending.

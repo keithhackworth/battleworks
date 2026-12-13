@@ -115,7 +115,21 @@ function validate(input,items){
  for(const [k,n] of [['width',width],['depth',depth]]){number(n,25,2000,`settings.${k}`);if(n%1)fail(`settings.${k}`,'expected integer studs');}
  if (input.settings.terrain !== undefined) {
   const terrain=input.settings.terrain;
-  keys(terrain,['version','columns','rows','heights','paint','water','traction','tractionCells'],'settings.terrain');
+  keys(terrain,['version','columns','rows','heights','paint','water','traction','tractionCells','markings','speed','speedCells'],'settings.terrain');
+  if (terrain.markings !== undefined) {
+   const cells=terrain.markings;
+   if (!cells || typeof cells!=='object' || Array.isArray(cells) || Object.keys(cells).length>1024) fail('settings.terrain.markings','invalid paint layer');
+   for (const [key,color] of Object.entries(cells)) {
+    const [x,z]=key.split(':').map(Number);
+    if (!Number.isInteger(x) || !Number.isInteger(z) || key!==`${x}:${z}` ||
+     x*2>=width/2 || (x+1)*2<=-width/2 || z*2>=depth/2 || (z+1)*2<=-depth/2 ||
+     !Number.isInteger(color) || color<0 || color>0xffffff) fail('settings.terrain.markings','invalid paint cell');
+   }
+  }
+  if(terrain.speed!==undefined){
+   keys(terrain.speed,['Pavement','Dirt','Grass','Rock','Sand','Snow','Ice','Mud','Water'],'settings.terrain.speed');
+   for(const percent of Object.values(terrain.speed)) number(percent,0,200,'settings.terrain.speed');
+  }
   if(terrain.traction!==undefined){
    keys(terrain.traction,['Grass','Mud','Snow','Ice'],'settings.terrain.traction');
    for(const percent of Object.values(terrain.traction))if(!Number.isFinite(percent)||percent<0||percent>100)fail('settings.terrain.traction','traction must be between 0 and 100 percent');
@@ -130,6 +144,13 @@ function validate(input,items){
    if (!Array.isArray(values) || values.length!==terrain.columns*terrain.rows) fail(`settings.terrain.${layer}`,'incorrect cell count');
    for (const value of values) if (!Number.isInteger(value) || (value!==0 &&
     (layer==='paint' ? value<1 || value>5 : value<WaterOffset+MinTerrainHeight*TerrainUnit || value>WaterOffset+MaxTerrainHeight*TerrainUnit))) fail(`settings.terrain.${layer}`,'invalid cell');
+  }
+  if (Object.hasOwn(terrain,'speedCells')) {
+   const values=terrain.speedCells;
+   if (!Array.isArray(values)||values.length!==terrain.columns*terrain.rows) fail('settings.terrain.speedCells','incorrect cell count');
+   for (const [index,percent] of values.entries())
+    if (percent!==-1&&(!Number.isFinite(percent)||percent<0||percent>200||!(terrain.paint?.[index]>0)))
+     fail('settings.terrain.speedCells','expected an inherited cell or speed from 0 to 200 on a painted material');
   }
   if (Object.hasOwn(terrain,'tractionCells')) {
    const values=terrain.tractionCells;

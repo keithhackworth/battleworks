@@ -1,6 +1,7 @@
 local Data=require(script.Parent.ArenaData)
 local Starts=require(script.Parent.SpecificTankStart)
 local Markers={}
+Markers.raceRecoveryDistance=25
 local team={label="Team ID",kind="id",default="alpha"}
 local group={label="Spawn group",kind="id",optional=true}
 local race={label="Race group",kind="id",default="main"}
@@ -39,6 +40,17 @@ Markers.types={
 for _,kind in Markers.order do
  local fields=Markers.types[kind].fields
  if fields then fields.elevation=elevation end
+end
+
+function Markers.canMoveGateVertically(marker)
+ return marker.kind=="RaceCheckpoint" or marker.kind=="RaceFinish"
+end
+
+function Markers.raceResizeField(marker,axis)
+ if marker.kind=="RaceStart" then return if axis==1 then "width" else nil end
+ if Markers.canMoveGateVertically(marker) then
+  return ({"width","height","depth"})[axis]
+ end
 end
 
 function Markers.checkpointSize(marker)

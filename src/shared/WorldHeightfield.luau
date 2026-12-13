@@ -4,6 +4,9 @@ local H={MinHeight=-96,MaxHeight=500,Unit=8,Chunk=6}
 local Materials=require(script.Parent.TerrainMaterials)
 H.Paint={"Grass","Mud","Ice","Snow","Pavement"}
 H.WaterOffset=1024
+H.MarkingSize=2
+H.MaxMarkings=1024
+H.MaxSpeedPercent=200
 local function dimensions(width,depth)
  return math.clamp(math.ceil(width/6),4,36),math.clamp(math.ceil(depth/6),4,36)
 end
@@ -11,10 +14,98 @@ function H.new(width,depth)
  local columns,rows=dimensions(width,depth)
  return {version=1,columns=columns,rows=rows,heights=table.create((columns+1)*(rows+1),0)}
 end
+function H.markingCell(key,width,depth)
+ if type(key)~="string" then return end
+ local x,z=key:match("^(-?%d+):(-?%d+)$")
+ x,z=tonumber(x),tonumber(z)
+ if not x or not z or key~=x..":"..z then return end
+ local size=H.MarkingSize
+ if x*size>=width/2 or (x+1)*size<=-width/2 or z*size>=depth/2 or (z+1)*size<=-depth/2 then return end
+ return x,z
+end
+
+local function markAt(field,width,depth,point,radius,color,markings,count,dirty)
+ local limited=false
+ local size=H.MarkingSize
+ local cx,cz=math.floor(point.X/size),math.floor(point.Z/size)
+ for z=math.floor((point.Z-radius)/size),math.floor((point.Z+radius)/size) do
+  for x=math.floor((point.X-radius)/size),math.floor((point.X+radius)/size) do
+   local key=x..":"..z
+   local dx,dz=(x+.5)*size-point.X,(z+.5)*size-point.Z
+   if (x==cx and z==cz or dx*dx+dz*dz<=radius*radius) and H.markingCell(key,width,depth) and markings[key]~=color then
+    if color==nil or markings[key]~=nil or count<H.MaxMarkings then
+     count+=if color==nil then -1 elseif markings[key]==nil then 1 else 0
+     markings[key]=color
+     local x0,z0=H.cell(field,width,depth,x*size,z*size)
+     local x1,z1=H.cell(field,width,depth,(x+1)*size-1e-6,(z+1)*size-1e-6)
+     for iz=math.floor(z0/H.Chunk),math.floor(z1/H.Chunk) do
+      for ix=math.floor(x0/H.Chunk),math.floor(x1/H.Chunk) do dirty[iz*field.columns+ix]={ix,iz} end
+     end
+    else limited=true end
+   end
+  end
+ end
+ return count,limited
+end
+
+function H.markLine(field,width,depth,start,finish,radius,color)
+ local markings=field.markings or {}
+ local count=0
+ for _ in markings do count+=1 end
+ local dirty={}
+ local delta=finish-start
+ local distance=math.sqrt(delta.X*delta.X+delta.Z*delta.Z)
+ local steps=math.ceil(distance/(H.MarkingSize*.5))
+ for step=0,steps do
+  local point=if steps==0 then start else start+delta*(step/steps)
+  local limited
+  count,limited=markAt(field,width,depth,point,radius,color,markings,count,dirty)
+  if limited then
+   field.markings=markings
+   return dirty,true
+  end
+ end
+ field.markings=if next(markings) then markings else nil
+ return dirty,false
+end
+
+function H.mark(field,width,depth,point,radius,color)
+ return H.markLine(field,width,depth,point,point,radius,color)
+end
+
 function H.validate(field,width,depth)
  local columns,rows=dimensions(width,depth)
  assert(type(field)=="table" and field.version==1 and field.columns==columns and field.rows==rows,"Terrain grid does not match the map dimensions")
- for k in field do assert(k=="version" or k=="columns" or k=="rows" or k=="heights" or k=="paint" or k=="water" or k=="traction" or k=="tractionCells","Unknown terrain property") end
+ for k in field do assert(k=="version" or k=="columns" or k=="rows" or k=="heights" or k=="paint" or k=="water" or k=="traction" or k=="tractionCells" or k=="markings" or k=="speed" or k=="speedCells","Unknown terrain property") end
+ local function validSpeed(value)
+  return type(value)=="number" and value>=0 and value<=H.MaxSpeedPercent
+ end
+ if field.speed~=nil then
+  assert(type(field.speed)=="table","Invalid terrain speed defaults")
+  for material,value in field.speed do
+   assert((Materials.Definitions[material] or material=="Water") and validSpeed(value),"Invalid terrain speed percentage")
+  end
+ end
+ if field.speedCells~=nil then
+  local cells,values=columns*rows,field.speedCells
+  assert(type(values)=="table" and #values==cells,"Invalid terrain speed cell count")
+  local count=0
+  for index,value in values do
+   count+=1
+   assert(type(index)=="number" and index%1==0 and index>=1 and index<=cells
+    and (value==-1 or (validSpeed(value) and field.paint and H.Paint[field.paint[index]])),"Invalid terrain speed cell")
+  end
+  assert(count==cells,"Missing terrain speed cell")
+ end
+ if field.markings~=nil then
+  assert(type(field.markings)=="table","Invalid world paint layer")
+  local count=0
+  for key,color in field.markings do
+   count+=1
+   assert(count<=H.MaxMarkings and H.markingCell(key,width,depth),"Invalid world paint location or cell limit")
+   assert(type(color)=="number" and color>=0 and color<=0xFFFFFF and color%1==0,"Invalid world paint color")
+  end
+ end
  if field.traction~=nil then
   assert(type(field.traction)=="table","Invalid terrain traction settings")
   for kind,value in field.traction do
@@ -69,11 +160,15 @@ function H.surface(field,width,depth,x,z)
  local index=j*field.columns+i+1
  local water=field.water and field.water[index]
  local level=if water and water~=0 then (water-H.WaterOffset)/H.Unit else nil
- return field.paint and H.Paint[field.paint[index]],level,H.cellTraction(field,index)
+ return field.paint and H.Paint[field.paint[index]],level,H.cellTraction(field,index),H.cellSpeed(field,index)
 end
 -- A dense layer uses -1 for inherited traction, so zero remains a valid override.
 function H.cellTraction(field,index)
  local value=field.tractionCells and field.tractionCells[index]
+ return if value and value>=0 then value else nil
+end
+function H.cellSpeed(field,index)
+ local value=field.speedCells and field.speedCells[index]
  return if value and value>=0 then value else nil
 end
 local function mark(field,dirty,x,z)
@@ -81,11 +176,13 @@ local function mark(field,dirty,x,z)
  local key=cz*field.columns+cx
  if not dirty[key] then dirty[key]={cx,cz} end
 end
-function H.paint(field,width,depth,point,radius,code,traction)
+function H.paint(field,width,depth,point,radius,code,traction,speed)
  local dirty={}
  if code~=0 and not field.paint then field.paint=table.create(field.columns*field.rows,0) end
  if not Materials.TunableTraction[H.Paint[code]] then traction=nil end
  if traction~=nil and not field.tractionCells then field.tractionCells=table.create(field.columns*field.rows,-1) end
+ if code==0 then speed=nil end
+ if speed~=nil and not field.speedCells then field.speedCells=table.create(field.columns*field.rows,-1) end
  local dx,dz=width/field.columns,depth/field.rows
  local x0,z0=H.cell(field,width,depth,point.X-radius,point.Z-radius)
  local x1,z1=H.cell(field,width,depth,point.X+radius,point.Z+radius)
@@ -93,9 +190,10 @@ function H.paint(field,width,depth,point,radius,code,traction)
  for z=z0,z1 do for x=x0,x1 do
   if (x==px and z==pz) or ((x+.5)*dx-width/2-point.X)^2+((z+.5)*dz-depth/2-point.Z)^2<=radius^2 then
    local index=z*field.columns+x+1
-   if (field.paint and field.paint[index] or 0)~=code or H.cellTraction(field,index)~=traction or (field.water and field.water[index]~=0) then
+   if (field.paint and field.paint[index] or 0)~=code or H.cellTraction(field,index)~=traction or H.cellSpeed(field,index)~=speed or (field.water and field.water[index]~=0) then
     if field.paint then field.paint[index]=code end
     if field.tractionCells then field.tractionCells[index]=traction or -1 end
+    if field.speedCells then field.speedCells[index]=speed or -1 end
     if field.water then field.water[index]=0 end
     mark(field,dirty,x,z)
    end
@@ -169,11 +267,19 @@ end
 function H.resize(field,width,depth,newWidth,newDepth)
  local resized=H.new(newWidth,newDepth)
  resized.traction=field.traction and table.clone(field.traction)
+ resized.speed=field.speed and table.clone(field.speed)
+ for key,color in field.markings or {} do
+  if H.markingCell(key,newWidth,newDepth) then
+   resized.markings=resized.markings or {}
+   resized.markings[key]=color
+  end
+ end
  if resized.columns==field.columns and resized.rows==field.rows then
   resized.heights=table.clone(field.heights)
   resized.paint=field.paint and table.clone(field.paint)
   resized.water=field.water and table.clone(field.water)
   resized.tractionCells=field.tractionCells and table.clone(field.tractionCells)
+  resized.speedCells=field.speedCells and table.clone(field.speedCells)
   return resized
  end
  for z=0,resized.rows do
@@ -182,7 +288,7 @@ function H.resize(field,width,depth,newWidth,newDepth)
    resized.heights[H.index(resized,x,z)]=math.round(height*H.Unit)
   end
  end
- for _,layer in {"paint","water","tractionCells"} do
+ for _,layer in {"paint","water","tractionCells","speedCells"} do
   local values=field[layer]
   if values then
    local result=table.create(resized.columns*resized.rows)

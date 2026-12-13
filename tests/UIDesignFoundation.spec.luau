@@ -10,6 +10,11 @@ function Instance.new(class)
  if class=="TextButton" then
   instance.MouseButton1Down=signal()
   instance.MouseButton1Up=signal()
+ elseif class=="TextBox" then
+  instance.Focused=signal()
+  instance.FocusLost=signal()
+  instance.SelectionGained=signal()
+  instance.SelectionLost=signal()
  end
  table.insert(instances,instance)
  return instance
@@ -128,3 +133,78 @@ mark(true)
 assert(border.Thickness==Style.metrics.focusBorder and swatch.BackgroundColor3==exact)
 mark(false)
 assert(border.Thickness==Style.metrics.border)
+
+do
+ local Landing=require("ArenaLanding")
+ local codeSubmitted,gameSelected,reviewRequested,queuedFormat
+ local started=false
+ local interior=require("Footlocker").interior(root)
+ assert(interior.Position.X.Scale>0 and interior.Position.X.Scale+interior.Size.X.Scale<1)
+ assert(interior.Position.Y.Scale>0 and interior.Position.Y.Scale+interior.Size.Y.Scale<1)
+ local view=Landing.mount(interior,{
+  public=function(format)queuedFormat=format end,catalog=function()end,back=function()end,saved=function()end,reconnect=function()end,
+  reviewRace=function() reviewRequested=true end,
+  start=function()started=true end,
+  join=function(code) codeSubmitted=code end,
+  create=function(game) gameSelected=game.id end,
+ })
+ view.home({invited={}})
+ local format=last("TextButton","2v2")
+ assert(format.Size.Y.Scale==1 and format.Parent.Size.Y.Offset==48)
+ format.Activated:Fire()
+ assert(format.BackgroundColor3==Theme.palettes.Military.Selection)
+ local find=last("TextButton","Find a Match")
+ assert(find.Parent==format.Parent.Parent and find.Size.X.Scale==1 and find.Active)
+ find.Activated:Fire()
+ assert(queuedFormat=="two_vs_two")
+ local public=last("Frame","PublicMatchmakingCard")
+ local private=last("Frame","PrivateMatchesCard")
+ assert(public.Parent.Parent==private.Parent.Parent)
+ assert(last("Frame","IncomingInvitations").Parent==private)
+ local columns=public.Parent.Parent
+ local arrangement
+ for _,item in instances do
+  if item.ClassName=="UIListLayout" and item.Parent==columns then arrangement=item;break end
+ end
+ columns.AbsoluteSize=Vector2.new(760,450)
+ columns:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ assert(arrangement.FillDirection==Enum.FillDirection.Horizontal)
+ columns.AbsoluteSize=Vector2.new(330,450)
+ columns:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+ assert(arrangement.FillDirection==Enum.FillDirection.Vertical)
+ local field=last("TextBox","Invitation code")
+ local join=last("TextButton","Join with Code")
+ assert(field.Parent.Parent==join.Parent and join.Position.X.Scale==1)
+ join.Activated:Fire()
+ assert(codeSubmitted==nil)
+ field.Text=" abc "
+ field:GetPropertyChangedSignal("Text"):Fire()
+ view.home({invited={{host="Alice",code="other"}}})
+ assert(last("TextBox","Invitation code")==field,"invitation updates preserve typed input")
+ join.Activated:Fire()
+ assert(codeSubmitted=="abc")
+
+ view.catalog({developer=false,games={{id="published",name="Course",worldName="Hills",formats={"one_vs_one"}}}})
+ local continue=last("TextButton","Continue")
+ continue.Activated:Fire()
+ assert(gameSelected==nil)
+ last("TextButton","Select").Activated:Fire()
+ continue.Activated:Fire()
+ assert(gameSelected=="published")
+ for _,instance in instances do assert(instance.Name~="My Saved Worlds") end
+ view.catalog({developer=true,games={}})
+ assert(last("TextButton","My Saved Worlds"))
+ view.catalog({studioReview=true,games={},unavailable=true})
+ last("TextButton","Load Test Track Sprint").Activated:Fire()
+ assert(reviewRequested)
+ view.catalog({saved=true,games={{id="saved",name="Mode",worldName="My World",formats={"one_vs_one"}}}})
+ last("TextButton","Select").Activated:Fire()
+ last("TextButton","Continue").Activated:Fire()
+ assert(gameSelected=="saved")
+ local setup=view.prepare({id="owned",name="Scout",format="2v2",waiting=3})
+ local start=last("TextButton","Start Battle")
+ start.Activated:Fire()
+ assert(started and start.Size.X.Scale==1)
+ assert(view.prepare({id="owned",name="Scout",format="2v2",waiting=4})==setup)
+ print("Arena landing preserves code entry during invitation updates and gates catalog actions")
+end

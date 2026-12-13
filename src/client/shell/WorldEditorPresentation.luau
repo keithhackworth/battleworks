@@ -2,6 +2,11 @@ local Markers = require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Layout and presentation for the existing World Editor controls.
 local Skin = require(script.Parent.WorldEditorSkin)
 local WorldSettings = require(game.ReplicatedStorage.Shared.WorldSettings)
+local Controls = require(script.Parent.Parent.UI.Components.Controls)
+local Windows = require(script.Parent.Parent.UI.Components.Windows)
+local Style = require(script.Parent.Parent.UI.InteractionStyle)
+local Input = game:GetService("UserInputService")
+local Guides = require(script.Parent.WorldEditorZoneGuides)
 local Presentation = {}
 local dark, olive, cream, gold = Skin.recess, Skin.olive, Skin.ink, Skin.gold
 
@@ -215,25 +220,101 @@ function Presentation.install(view, context, ui)
 	view.startPlacement = button(view.left, "PlaceStart", "Place start zone")
 	view.startPlacement.TextWrapped = true
 	view.startPlacement.TextSize = 12
-	view.markerTypes = {}
-	quickGroups.Start = {}
+	view.markerTypes, view.markerChoices, view.markerSections = {}, {}, {}
+	local markerList = Controls.scroll(view.left)
+	markerList.Active = true
+	markerList.Name = "GameplayZoneSections"
+	view.markerList = markerList
+	Controls.padding(markerList, Style.spacing.xs, Style.spacing.xs)
+	Controls.stack(markerList, Style.spacing.xs)
+	local function row(parent, caption, order, activate)
+		local control, _, variant = Controls.button(parent, caption, "Secondary", activate,
+			{size = "Large", touch = Input.TouchEnabled})
+		control.AutomaticSize = Enum.AutomaticSize.None
+		control.Size = UDim2.new(1, 0, 0, control.Size.Y.Offset)
+		control.TextWrapped = true
+		control.LayoutOrder = order
+		return control, variant
+	end
 	local hoveredMarker, focusedMarker
 	local function previewMarker()
-		local kind = hoveredMarker or focusedMarker
-		view:previewMessage(kind and markerDescriptions[kind])
+		local choice = hoveredMarker or focusedMarker
+		view:previewMessage(choice and markerDescriptions[choice.kind])
 	end
-	for _, kind in Markers.order do
-		local choice = button(quick, "MarkerType_" .. kind, Markers.types[kind].label)
-		view.markerTypes[kind] = choice
-		table.insert(quickGroups.Start, choice)
-		view:on(choice.MouseEnter, function() hoveredMarker = kind; previewMarker() end)
-		view:on(choice.MouseLeave, function()
-			if hoveredMarker == kind then hoveredMarker = nil; previewMarker() end
+	function view:closeZoneGuide()
+		if not self.zoneGuide then return false end
+		self.zoneGuide:close()
+		return true
+	end
+	local function showGuide(section)
+		if view:isModal() then return end
+		local window = Windows.open(frame, {kind = "Modal", name = "GameplayZoneGuide",
+			title = "Game setup", touch = Input.TouchEnabled, closed = function() view.zoneGuide = nil end})
+		view.zoneGuide = window
+		local body = Controls.scroll(window.content)
+		body.Size = UDim2.fromScale(1, 1)
+		body.Selectable = true
+		Controls.stack(body, Style.spacing.sm)
+		Controls.text(body, section.name, "Heading2").LayoutOrder = 1
+		local paragraphs = table.clone(section.guide)
+		table.insert(paragraphs, Guides.test)
+		for i, paragraph in ipairs(paragraphs) do
+			local card = Controls.card(body, paragraph[1])
+			card.LayoutOrder = i + 1
+			Controls.text(card, paragraph[2]).LayoutOrder = 1
+		end
+	end
+	for index, section in ipairs(Guides.sections) do
+		local group = Controls.column(markerList, Style.spacing.xs)
+		group.LayoutOrder = index
+		local header
+		local entries
+		header = row(group, section.name, 1, function()
+			view.markerSections[section.id].expand(not entries.Visible)
 		end)
-		view:on(choice.SelectionGained, function() focusedMarker = kind; previewMarker() end)
-		view:on(choice.SelectionLost, function()
-			if focusedMarker == kind then focusedMarker = nil; previewMarker() end
-		end)
+		entries = Controls.column(group, Style.spacing.xs)
+		entries.LayoutOrder = 2
+		local function expand(open)
+			entries.Visible = open
+			header.Text = (if open then "▾  " else "▸  ") .. section.name
+			if not open then
+				if hoveredMarker and hoveredMarker.section == section.id then hoveredMarker = nil end
+				if focusedMarker and focusedMarker.section == section.id then focusedMarker = nil end
+				previewMarker()
+			end
+		end
+		local record = {expand = expand, header = header, entries = entries}
+		view.markerSections[section.id] = record
+		expand(section.id == "general")
+		if section.guide then
+			record.instructions = row(entries, "ⓘ  Game Setup Instructions", 1, function() showGuide(section) end)
+		end
+		for i, zone in ipairs(section.zones) do
+			local kind, requirement = zone[1], zone[2]
+			local caption = Markers.types[kind].label
+			if requirement then caption ..= " · " .. requirement end
+			local control, variant = row(entries, caption, i + 1)
+			control.Name = "MarkerType_" .. kind
+			local choice = {kind = kind, button = control, variant = variant, section = section.id}
+			view.markerTypes[kind] = view.markerTypes[kind] or control
+			table.insert(view.markerChoices, choice)
+			view:on(control.MouseEnter, function() hoveredMarker = choice; previewMarker() end)
+			view:on(control.MouseLeave, function()
+				if hoveredMarker == choice then hoveredMarker = nil; previewMarker() end
+			end)
+			view:on(control.SelectionGained, function() focusedMarker = choice; previewMarker() end)
+			view:on(control.SelectionLost, function()
+				if focusedMarker == choice then focusedMarker = nil; previewMarker() end
+			end)
+		end
+	end
+	function view:setZoneGame(mode)
+		local section = Guides.relevant(mode)
+		local gameId = mode and mode.id
+		if section == self.markerSection and gameId == self.markerGameId then return end
+		self.markerSection, self.markerGameId = section, gameId
+		for id, record in self.markerSections do record.expand(id == section) end
+		markerList.CanvasPosition = Vector2.zero
 	end
 
 	local contextPanels, actionGrids, subPanels, subGrids = {}, {}, {}, {}
@@ -262,6 +343,8 @@ function Presentation.install(view, context, ui)
 	for name, controls in pairs(quickGroups) do
 		contextPanels[name], actionGrids[name] = section(name, "Actions", controls)
 	end
+	contextPanels.Start = markerList
+	sectionHeaders[markerList] = Skin.header(view.left, "GAMEPLAY ZONES")
 	for name, controls in pairs(subToolGroups) do
 		subPanels[name], subGrids[name] = section(name, "SubTools", controls)
 	end
@@ -467,6 +550,15 @@ function Presentation.install(view, context, ui)
 			LayoutOrder = 10 + 2 * index, Size = UDim2.new(1,-8,0,28), Text = "", ClearTextOnFocus = false,
 			TextColor3 = cream, BackgroundColor3 = olive, Font = Enum.Font.Code, TextSize = 14})
 	end
+	view.worldSpeed = {}
+	for index, material in ipairs(require(game.ReplicatedStorage.Shared.TerrainMaterials).SpeedSurfaces) do
+		local label = text(settingsList, material .. "SpeedLabel", material .. " max speed (%)", 22)
+		label.LayoutOrder = 20 + 2 * index
+		local field = make("TextBox", settingsList, {Name = material .. "MaxSpeed", LayoutOrder = 21 + 2 * index,
+			Size = UDim2.new(1,-8,0,28), Text = "", PlaceholderText = "Terrain default", ClearTextOnFocus = false})
+		Skin.field(view,field)
+		view.worldSpeed[material] = field
+	end
 	view.worldProfile = button(settingsList, "WorldProfile", "World identity, eligibility & defaults")
 	view.worldProfile.LayoutOrder = 20
 	Skin.button(view,view.worldProfile)
@@ -521,9 +613,14 @@ function Presentation.install(view, context, ui)
   control.Position=UDim2.new((index-1)/4,0,0,0);control.Size=UDim2.new(1/4,-2,0,24)
   Skin.button(view,control,{size=11});view.shapeButtons[kind]=control
  end
+ local paintRectangle=button(view.shapeTools,"PaintRectangle","Paint Rectangle")
+ paintRectangle.Position=UDim2.fromOffset(0,26)
+ paintRectangle.Size=UDim2.new(.5,-2,0,23)
+ Skin.button(view,paintRectangle,{size=11})
+ view.shapeButtons.PaintRectangle=paintRectangle
  view.shapeColor=button(view.shapeTools,"ShapeColor","Shape Color")
- view.shapeColor.Position=UDim2.fromOffset(0,26)
- view.shapeColor.Size=UDim2.new(1,0,0,23)
+ view.shapeColor.Position=UDim2.new(.5,0,0,26)
+ view.shapeColor.Size=UDim2.new(.5,0,0,23)
  Skin.button(view,view.shapeColor,{size=12})
  local swatch=make("Frame",view.shapeColor,{Name="CurrentColor",BorderSizePixel=0,
   Position=UDim2.fromOffset(6,4),Size=UDim2.fromOffset(15,15),BackgroundColor3=Color3.fromRGB(118,126,82)})
@@ -555,10 +652,11 @@ function Presentation.install(view, context, ui)
  end
  view:on(cancelColor.Activated,closeColor)
  view:on(colorOutside.Activated,closeColor)
- function view:openShapeColor(color,apply)
+ function view:openShapeColor(color,apply,title)
   applyColor=apply
-  pickerTitle.Text=if apply then "Asset Color" else "Shape Color"
+  pickerTitle.Text=title or (if apply then "Asset Color" else "Shape Color")
   colorShield.Visible=true
+  picker:close()
   picker:open("shape",color:ToHex())
  end
  function view:showShapeColor(color)
@@ -624,6 +722,7 @@ function Presentation.install(view, context, ui)
 		return colorShield.Visible or (self.arenaDialog and self.arenaDialog.frame.Visible) or leaveShield.Visible or settingsShield.Visible or menuShield.Visible or installedModal(self)
 	end
 	function view:dismissPresentation()
+		if self:closeZoneGuide() then return true end
 		if colorShield.Visible then closeColor();return true end
 		if self.arenaDialog and self.arenaDialog.frame.Visible then self.arenaDialog:hide();return true end
 		if self.library and self.library.picker.Visible then self.library:hide();return true end
@@ -783,7 +882,7 @@ function Presentation.install(view, context, ui)
 	end
 	for _, control in ipairs(extraTerrain) do Skin.button(view, control) end
 	for _, control in ipairs({sound.activation, sound.playback, sound.rollOff, sound.filter,
-		sound.origin, view.regenerates, view.useWorldTraction, view.paintEntireWorld}) do
+		sound.origin, view.regenerates, view.useWorldTraction, view.paintEntireWorld, view.worldPaint, view.worldPaintColor, view.eraseWorldPaint}) do
 		Skin.button(view, control)
 	end
 	Skin.button(view, view.objectActions, {dropdown = true})
@@ -794,7 +893,7 @@ function Presentation.install(view, context, ui)
 	for _, rows in ipairs({view.soundFields, view.spinFields, view.motionFields, view.waypointFields}) do
 		for _, row in pairs(rows) do Skin.field(view, row.field) end
 	end
-	for _, control in ipairs({view.instanceName, view.grid, view.brushTraction, view.assetTraction, view.regenerationDelay, view.cameraSensitivity}) do
+	for _, control in ipairs({view.instanceName, view.grid, view.brushTraction, view.brushSpeed, view.assetTraction, view.regenerationDelay, view.cameraSensitivity}) do
 		Skin.field(view, control)
 	end
 	for _, part in ipairs({shared, brushSettings, assetPreview, view.soundRelationships, view.brushPanel}) do
@@ -850,8 +949,10 @@ function Presentation.install(view, context, ui)
 		self:applyContext()
 	end
 	function view:applyContext()
+		local raceMarkerResize = toolMode == "Resize" and selection
+			and (selection.kind == "RaceStart" or selection.kind == "RaceCheckpoint" or selection.kind == "RaceFinish")
 		local current = if toolMode == "Terrain" then "Terrain"
-			elseif toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select" or toolMode == "Rotate") and selection and (selection.slot or selection.kind)) then "Start"
+			elseif raceMarkerResize or toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select" or toolMode == "Rotate") and selection and (selection.slot or selection.kind)) then "Start"
 			elseif toolMode == "Rotate" then "Rotation"
 			elseif toolMode == "Audio" then "Sound"
 			elseif toolMode == "Physics" or toolMode == "Motion" then toolMode else "Placement"
@@ -870,8 +971,8 @@ function Presentation.install(view, context, ui)
 		catalogHeader.Visible = browsing
 		local selected = selection ~= nil
 		local start = current == "Start"
-		local fitMode = ({Move="Move",Resize="Stretch",Scale="Scale"})[toolMode]
-		local clipboard = toolMode == "Resize" or toolMode == "Scale"
+		local fitMode = if raceMarkerResize then nil else ({Move="Move",Resize="Stretch",Scale="Scale"})[toolMode]
+		local clipboard = not raceMarkerResize and (toolMode == "Resize" or toolMode == "Scale")
 		for name, control in pairs(view.fitButtons) do control.Visible = name == fitMode end
 		view.edgeSnap.Visible = fitMode ~= nil
 		view.pinA.Visible, view.pinB.Visible, view.releasePin.Visible = fitMode ~= nil, fitMode ~= nil, fitMode ~= nil
@@ -890,7 +991,8 @@ function Presentation.install(view, context, ui)
 			if name == "Placement" and fitMode == nil then controls.Visible = false end
 			sectionHeaders[controls].Visible = controls.Visible
 		end
-		self.startPlacement.Visible = contextPanels.Start.Visible
+		self.startPlacement.Visible = contextPanels.Start.Visible and not raceMarkerResize
+		if raceMarkerResize then contextPanels.Start.Visible=false;sectionHeaders[contextPanels.Start].Visible=false end
 		if not self.startPlacement.Visible and (hoveredMarker or focusedMarker) then
 			hoveredMarker, focusedMarker = nil, nil
 			previewMarker()
@@ -921,6 +1023,7 @@ function Presentation.install(view, context, ui)
 		for key, record in self.markerFields do
 			local definition = selection and Markers.types[selection.kind]
 			local visible = start and definition and definition.fields and definition.fields[key] ~= nil
+				and (not raceMarkerResize or key=="width" or key=="depth" or key=="height")
 			record.field.Visible = visible==true
 			record.label.Visible = visible==true
 			if visible then record.label.Text=definition.fields[key].label end
@@ -959,6 +1062,10 @@ function Presentation.install(view, context, ui)
 		self.placeStart.Text = "Markers"
 		self.startDetails.Text = caption .. "\nPlace on clear ground, 40 studs apart."
 	end
+	function view:showInspector()
+		inspectorOverride = true
+		self:layout()
+	end
 	view:on(view.inspect.Activated, function() inspectorOverride = not inspecting; view:layout() end)
 
 	function view:layout()
@@ -967,7 +1074,7 @@ function Presentation.install(view, context, ui)
 		local compact = w < 720
 		inspecting = if inspectorOverride == nil then w >= 360 else inspectorOverride
 		self.inspect.Text = if inspecting then "Hide Inspector" else "Show Inspector"
-		local left = if compact then math.clamp(w * 0.29, 96, 138) else 164
+		local left = if compact and not markerList.Visible then math.clamp(w * 0.29, 96, 138) else 164
 		local right = if inspecting then math.min(if compact then 155 else 248, w * (if compact then 0.34 else 0.26)) else 0
 		local top, status = 38, 39
 
@@ -1033,7 +1140,6 @@ function Presentation.install(view, context, ui)
 			if name == "Start" then
 				local buttonHeight = 36
 				area(self.startPlacement, 5, sectionTop + 20, left - 10, buttonHeight)
-				actionGrids[name].CellSize = UDim2.fromOffset(subWidth, 27)
 				local listTop = sectionTop + 24 + buttonHeight
 				area(controls, 0, listTop, left, available - listTop)
 			elseif name == "Terrain" then

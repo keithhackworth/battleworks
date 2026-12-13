@@ -233,7 +233,15 @@ do
  local assembly=Components.classAssembly("Bunny","mobility.tracks","weapon.cannon")
  local bunny=Components.resolve(assembly)
  local draft=Hardware.categoryDraft(Hardware.forTank(bunny))
+ draft.allocations={drivetrain=25,turret=25,weapon=25,scanners=23}
+ draft.tuning.scanners=0
  local original=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
+ for _,angle in {0,45,90,315} do
+  local lens=original.devices["sensor"..angle]
+  check(near(lens.allocation,5.75) and near(lens.range,79.42857142857143) and near(lens.coneWidth,66.2),
+   "four Bunny scanners at 23% keep the original Wide Scan coverage")
+ end
+
  check(Hardware.placeScanner(draft,original,45,false),"the selected lens can be lifted")
  local parked=assert(Hardware.fromCategories(draft,bunny,"Bunny"))
  check(not parked.devices.sensor45 and parked.scannerAngles["45"]==-1,"removing a lens clears its bearing without changing ownership")

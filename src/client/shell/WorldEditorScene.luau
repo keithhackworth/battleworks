@@ -707,9 +707,12 @@ function Scene:selection(id,distance)
  end
  local size=math.clamp(distance*.012,1,3)
  for _,p in self.gizmos:GetChildren() do
-  local enabled=record~=nil and (not record.spawn or (self.mode=="Move" and p.Name~="MoveY") or self.mode=="Rotate")
+  local enabled=record~=nil and (not record.spawn or (self.mode=="Move" and (p.Name~="MoveY" or Markers.canMoveGateVertically(record.entry))) or self.mode=="Rotate")
   local axis=Math.resizeAxis(p.Name)
-  if axis then enabled=enabled and Document.canResize(record.item,axis,record.entry) end
+  if axis and record then
+   enabled=if record.spawn then Markers.raceResizeField(record.entry,axis)~=nil
+    else Document.canResize(record.item,axis,record.entry)
+  end
   p.Transparency=if enabled then 0 else 1;p.CanQuery=enabled
  end
  for endpoint,p in self.snapEnds do p.Transparency=1;p.CanQuery=false;self.snapLabels[endpoint].Visible=false end
@@ -736,6 +739,10 @@ function Scene:selection(id,distance)
   end
  end
  local box,bounds=Visual.measure(record.model)
+ if self.mode=="Resize" and record.spawn and Markers.raceResizeField(record.entry,1) then
+  local gate=record.model:FindFirstChild(if record.entry.kind=="RaceStart" then "MarkerArea" else "CheckpointVolume")
+  box,bounds=gate.CFrame,gate.Size
+ end
  local center=box.Position
  local reach=math.max(bounds.X,bounds.Y,bounds.Z)/2+size*2
  for code,p in self.anchors do

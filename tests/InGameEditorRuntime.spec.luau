@@ -1322,8 +1322,23 @@ do
  controller:setMode("StartZones")
  local view=controller.view
  view.markerTypes.TeamSpawn.Activated:Fire()
- check(view.startPlacement.Text=="Place Team spawn" and view.markerTypes.RaceStart.Text=="Race start","marker types are directly selectable")
- local markerList=view.markerTypes.TeamSpawn.Parent
+ check(view.startPlacement.Text=="Place Team spawn" and view.markerTypes.RaceStart.Text=="Race start · Required","marker types are directly selectable")
+ local markerList=view.markerList
+ local race=view.markerSections.race
+ check(view.markerSections.general.entries.Visible and not race.entries.Visible,"Global opens General-purpose")
+ view:setZoneGame({id="menu_test",rules={raceEnabled=true}})
+ check(race.entries.Visible and not view.markerSections.general.entries.Visible,"racing game opens its section")
+ local duplicate=view.markerSections.bridges.entries:FindFirstChild("MarkerType_TeamSpawn")
+ duplicate.Activated:Fire()
+ check(controller.markerKind=="TeamSpawn" and view.startPlacement.Text=="Place Team spawn",
+  "a repeated zone uses the same placement action")
+ local selected=controller.markerKind
+ local selection=controller.state.selection
+ race.instructions.Activated:Fire()
+ check(view:isModal() and view.zoneGuide.content:GetChildren()[1]:IsA("ScrollingFrame"),"setup opens in a scrolling modal")
+ view:dismissPresentation()
+ check(not view:isModal() and controller.markerKind==selected and controller.state.selection==selection and race.entries.Visible,"closing instructions preserves the placement choice and section")
+ view:setZoneGame(nil)
  local placePosition=view.startPlacement.Position
  markerList.CanvasPosition=Vector2.new(0,140)
  check(markerList:IsA("ScrollingFrame") and view.startPlacement.Parent==view.left and view.startPlacement.Visible
@@ -1416,6 +1431,69 @@ do
  controller.placementElevation=fitted.Y
  controller:place(fitted)
  check(controller:selected().kind=="RaceStart" and controller:selected().properties.elevation==8,"the start marker saves the picked elevation")
+ local raceMarker=controller:selected().id
+ local width=view.markerFields.width.field
+ controller:setMode("Resize")
+ check(width.Visible and not view.fields.sizeX.Visible,"Resize shows the race start Gate width")
+ check(scene.anchors.ResizeX.CanQuery and not scene.anchors.ResizeY.CanQuery and not scene.anchors.ResizeZ.CanQuery,
+  "race start has one pickable width anchor")
+ local startEntry=controller:selected()
+ local pivot=scene.anchors.ResizeX.CFrame.Position
+ local cameraPose=scene.camera.CFrame
+ scene.camera.CFrame=CFrame.lookAt(pivot+Vector3.new(0,10,35),pivot)
+ local resize={kind="RaceMarkerResize",handle="ResizeX",field="width",frame={position=startEntry.position,rotation={0,0,0}},
+  axis=Vector3.new(1,0,0),size=16,id=raceMarker,before=controller.state:snapshot(),base=require("WorldEditorState").copy(startEntry),
+  start=pivot,pivot=pivot}
+ local target=pivot+Vector3.new(6,0,0)
+ local from=scene.camera.CFrame.Position
+ local snapped=controller.state.snap
+ controller.state.snap=false
+ controller:resizeRaceMarker(startEntry,resize,from,(target-from).Unit)
+ controller.state.snap=snapped
+ controller.gesture=resize
+ check(controller:finishGesture(false) and math.abs(controller:selected().properties.width-28)<.001,
+  "dragging the width anchor resizes the gate while leaving it centered")
+ controller:history(false)
+ scene.camera.CFrame=cameraPose
+
+ width.Text="42";width.FocusLost:Fire()
+ check(controller.state:find(raceMarker).properties.width==42,"race start width saves via marker editing")
+ controller:history(false)
+ check(controller.state:find(raceMarker).properties.width==16,"race start resize supports undo")
+ local finish=controller.state:addMarker("RaceFinish",Vector3.new(35,0,0))
+ controller.state:select(finish);controller:refresh()
+ check(width.Visible and view.markerFields.depth.field.Visible,"Resize shows finish gate dimensions")
+ check(scene.anchors.ResizeX.CanQuery and scene.anchors.ResizeY.CanQuery and scene.anchors.ResizeZ.CanQuery,
+  "finish marker has pickable width, height, and depth anchors")
+ width.Text="48";width.FocusLost:Fire()
+ check(controller.state:find(finish).properties.width==48,"race finish width saves via marker editing")
+ local checkpoint=controller.state:addMarker("RaceCheckpoint",Vector3.new(35,0,0))
+ controller.state:select(checkpoint);controller:setMode("Move");controller:refresh()
+ local moveAnchor=scene.anchors.MoveY
+ check(moveAnchor.CanQuery,"checkpoint exposes the vertical Move handle")
+ local movePivot=moveAnchor.CFrame.Position
+ local originalCamera=scene.camera.CFrame
+ scene.camera.CFrame=CFrame.lookAt(movePivot+Vector3.new(0,10,40),movePivot)
+ local function aimAt(point)
+  local pixel=Math.project(scene.camera.CFrame,view.viewport.AbsoluteSize,point,scene.camera.FieldOfView)
+  mouse=view.viewport.AbsolutePosition+pixel-GuiService.fullRect.Min
+ end
+ aimAt(movePivot)
+ controller:begin(click,false)
+ check(controller.gesture and controller.gesture.kind=="RaceMarkerMoveY","vertical handle begins checkpoint elevation drag")
+ aimAt(movePivot-Vector3.new(0,5,0))
+ controller:step(1/60)
+ check(controller:finishGesture(false),"vertical move commits the checkpoint")
+ local moved=controller.state:find(checkpoint)
+ check(moved.properties.elevation and moved.properties.elevation<0 and moved.position[1]==35 and moved.position[3]==0,
+  "vertical move sinks the gate without moving its X/Z location")
+ controller:history(false)
+ check(controller.state:find(checkpoint).properties.elevation==nil,"undo restores the terrain-relative gate")
+ scene.camera.CFrame=originalCamera
+ controller.state:select(finish);controller:refresh()
+ check(moveAnchor.CanQuery,"finish gate also exposes the vertical Move handle")
+ controller.state:select(raceMarker);controller:refresh()
+ check(not moveAnchor.CanQuery,"race start keeps its support-fitted movement")
  local savedSupport=scene.markerSupport
  local State=require("WorldEditorState")
  local groundMarker=controller.state:find(id)
@@ -1465,6 +1543,9 @@ end
  hexField.Text="#11E795"
  done.Activated:Fire()
  check(not view:isModal(),"confirming the shape color closes the picker")
+ view.shapeColor.Activated:Fire()
+ check(hexField.Text:upper()=="#11E795","reopening the picker restores the chosen drawing color")
+ done.Activated:Fire()
  controller:place(Vector3.new(20,12,20))
  controller:place(Vector3.new(50,12,50))
  local entry=controller:selected()
@@ -1487,8 +1568,91 @@ end
  check(math.abs(resized.stretch[1]*30-42)<.001 and (visual.Size-Vector3.new(42,2,30)).Magnitude<.001,"rectangle redraws at the edited width and thickness")
  controller:history(false)
  check(controller.state:find(shapeId).stretch[2]==1,"rectangle resize is undoable")
+ controller:setMode("Assets")
+ local stripeStart=controller.state:addMarker("RaceStart",Vector3.new(0,0,-39))
+ controller:refresh()
+ view.shapeButtons.PaintRectangle.Activated:Fire()
+ local realSupport=controller.scene.markerSupport
+ local sampled
+ controller.scene.markerSupport=function(_,_,_,_,snap)
+  sampled=snap(2.75)
+  return Vector3.new(0,8,-39),true
+ end
+ local support=controller:pointer(view.viewport.AbsolutePosition+view.viewport.AbsoluteSize*.5)
+ controller.scene.markerSupport=realSupport
+ check(support and support.Y==8 and sampled==2.75,"paint targets fitted track height with unsnapped coordinates")
+ local input={UserInputType=Enum.UserInputType.MouseButton1}
+ local first,last=Vector3.new(-30,0,-40),Vector3.new(30,0,-38.5)
+ local pointer,inputPoint,sceneCheck=controller.pointer,controller.inputPoint,view.isScene
+ controller:beginShapePointer(first,input,Vector2.zero)
+ controller.pointer=function() return last,nil,nil,Vector2.new(80,10) end
+ controller.inputPoint=function() return Vector2.new(80,10) end
+ view.isScene=function() return true end
+ check(controller:endShapePointer(input),"releasing a dragged rectangle commits the shape")
+ controller.pointer,controller.inputPoint,view.isScene=pointer,inputPoint,sceneCheck
+ local stripe=controller:selected()
+ check(stripe and stripe.shape and not stripe.solid and stripe.bounds[1]==60 and stripe.bounds[3]==1.5,
+  "paint rectangles keep narrow widths and use drive-over collision settings")
+ check(controller.state:find(stripeStart) and controller.scene.spawnModels[stripeStart],
+  "paint and a race start can be placed at the same location")
+ local exported=Document.export(controller.state.document,controller.catalog)
+ local exportedStripe
+ for _,object in exported.objects do if object.id==stripe.id then exportedStripe=object;break end end
+ check(exportedStripe and not exportedStripe.solid,"an overlapping stripe stays non-solid when exported")
+ local stripeId=stripe.id
+ controller:setMode("Resize")
+ check(controller:selected().id==stripeId and view.fields.sizeX.TextEditable,"paint rectangles remain selected and resizable")
+ controller:history(false)
+ check(not controller.state:find(stripeId),"undo removes the last placed paint rectangle")
  controller:setMode("Select")
  check(not view.shapeTools.Visible,"shape controls are hidden outside Assets")
+ controller:setMode("Terrain")
+ view.worldSpeed.Grass.Text="35";view.worldSpeed.Grass.FocusLost:Fire()
+ check(controller.state.document.settings.terrain.speed.Grass==35,"World Settings saves terrain speed defaults")
+ view.surfaceTools.Pavement.Activated:Fire()
+ check(view.brushSpeed.Visible,"physical terrain paint shows a separate patch speed")
+ view.brushSpeed.Text="120";view.brushSpeed.FocusLost:Fire()
+ check(controller.brush.speed.Pavement==120,"terrain brush accepts boosts above 100%")
+ view.worldPaintColor.Activated:Fire()
+ hexField.Text="#ABC123";done.Activated:Fire()
+ check(controller.brush.operation=="WorldPaint" and view.brushFields.paintRadius.Visible,"terrain color picker activates the paint brush")
+ check(view.worldPaintColor.Text:find("#ABC123",1,true)~=nil,"the selected color is visible in the terrain inspector")
+ view.eraseWorldPaint.Activated:Fire()
+ view.worldPaint.Activated:Fire()
+ check(controller.brush.operation=="WorldPaint" and controller.worldPaintColor==0xABC123,"returning from erase preserves the chosen color")
+ local terrain=require("WorldHeightfield")
+ local settings=controller.state.document.settings
+ controller.terrainStroke={before=controller.state:snapshot(),field=settings.terrain or terrain.new(settings.width,settings.depth)}
+ controller:paintTerrain(Vector3.new(0,0,0),.05)
+ controller:paintTerrain(Vector3.new(8,0,0),.05)
+ controller:finishTerrain(false)
+ check(controller.state.document.settings.terrain.markings["2:0"]==0xABC123,"custom paint fills intervening cells in a single stroke")
+ local oldPointer,oldIsScene,oldKeys=controller.pointer,view.isScene,UIS.IsKeyDown
+ view.isScene=function() return true end
+ controller.pointer=function() return Vector3.new(28,12,0),Vector3.new(28,30,0),Vector3.new(0,-1,0),Vector2.zero end
+ UIS.IsKeyDown=function(_,key) return key==Enum.KeyCode.LeftShift end
+ controller.brush.paintRadius=3
+ controller:begin({UserInputType=Enum.UserInputType.MouseButton1},false)
+ controller.pointer,view.isScene,UIS.IsKeyDown=oldPointer,oldIsScene,oldKeys
+ local marks=controller.state.document.settings.terrain.markings
+ check(marks["8:1"]==0xABC123 and marks["13:0"]==0xABC123,"Shift-click draws the full line using the current brush radius")
+ check(controller.terrainStroke==nil and controller.paintLineAnchor.X==28,"Shift-click completes a single stroke and chains from its endpoint")
+ controller:history(false)
+ check(controller.state.document.settings.terrain.markings["8:1"]==nil and controller.state.document.settings.terrain.markings["2:0"]==0xABC123,
+  "one Undo removes the straight line and preserves the preceding paint")
+ controller.brush.paintRadius=1
+
+ view.eraseWorldPaint.Activated:Fire()
+ settings=controller.state.document.settings
+ controller.terrainStroke={before=controller.state:snapshot(),field=settings.terrain}
+ controller:paintTerrain(Vector3.new(4,0,0),.05)
+ controller:finishTerrain(false)
+ check(controller.state.document.settings.terrain.markings["2:0"]==nil,"paint eraser clears the selected cell")
+ controller:history(false)
+ check(controller.state.document.settings.terrain.markings["2:0"]==0xABC123,"undo restores the erased custom color")
+ controller:history(false)
+ controller:setMode("Select")
+
 end)()
 do
  local view=controller.view
@@ -1847,6 +2011,28 @@ do
   "cancel returns to advanced settings without changing target bindings")
  local missing=#gameplay.readiness.missing
  check(missing>0 and #gameplay.readiness.invalid==0,"readiness reports an unbound scoring zone without a modal error")
+ do
+  view.arenaDialog:hide()
+  view.gameReadiness.Activated:Fire()
+  check(dialogButton("Choose targets · Zone entry scoring")~=nil,
+   "readiness links to the existing named scoring target picker")
+  gameplay:readinessIssue({code="overlap",entity=zone,other=platformId})
+  dialogButton("Select zone2").Activated:Fire()
+  check(not view.arenaDialog.frame.Visible and controller:selected().id==zone and view.markerFields.width.field.Visible,
+   "the named issue selects the zone and shows its inspector fields")
+  view.gameReadiness.Activated:Fire()
+  dialogButton("Add Zone · Team spawn").Activated:Fire()
+  local assigned=controller.markerPlacementProperties.team
+  check(not view.arenaDialog.frame.Visible and controller.mode=="StartZones" and controller.placingMarker=="TeamSpawn"
+   and (assigned=="alpha" or assigned=="bravo"),"Add Zone arms the existing placement tool for the missing team")
+  controller:place(Vector3.new(45,0,30))
+  local placement=controller:selected()
+  check(placement.kind=="TeamSpawn" and placement.team==assigned and #gameplay.readiness.missing==missing-1,
+   "placing the preconfigured start resolves the named team's deployment issue")
+  controller:history(false)
+  check(not controller.state:find(placement.id) and #gameplay.readiness.missing==missing,
+   "undo restores the missing position and removes the preconfigured start")
+ end
  view.arenaDialog:hide()
  controller.state:select(zone)
  controller:refresh()

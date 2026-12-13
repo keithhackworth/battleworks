@@ -51,7 +51,7 @@ local network={}
 local remote={InvokeServer=function(_,action,id,draft)
  requestCount+=1
  if action=="ReadMotorPool" then return {ok=true,tanks=roster(),
-  inventory={{id="cannon",catalogId="weapon.cannon"},{id="cannon_spare",catalogId="weapon.cannon",assigned={id="second",name="Comet",slot="Weapon"}}},programs={{id="practice",name="Practice"}}} end
+  inventory={{id="gatling",catalogId="weapon.gatling"},{id="cannon",catalogId="weapon.cannon"},{id="cannon_spare",catalogId="weapon.cannon",assigned={id="second",name="Comet",slot="Weapon"}}},programs={{id="practice",name="Practice"}}} end
  if action=="SaveFleetTheme" then fleetSaved=clone(id);return {ok=true,paint=id} end
  if action=="TankPackages" then
   if id=="CollectionList" then return {ok=true,collections=if libraryCollection then {libraryCollection} else {}} end
@@ -97,11 +97,11 @@ function network:FindFirstChild() return remote end
 game.ReplicatedStorage.FindFirstChild=function() return network end
 
 local destination
-local function enter(params)
+local function enter(params,onNavigationPreference)
  local resources={}
  local scope={add=function(_,resource) table.insert(resources,resource) end}
  local content=Instance.new("Frame");content.Name="MotorPoolTestContent"
- Page.mount({content=content,scope=scope,params=params,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}})
+ Page.mount({content=content,scope=scope,params=params,setNavigationPreference=onNavigationPreference,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}})
  return function()
   for index=#resources,1,-1 do
    local resource=resources[index]
@@ -275,8 +275,34 @@ close=enter({arenaLobby="still-preparing",tankId="first",deadline=os.time()-1,
  selection={modeName="Team Deathmatch",worldName="Fixture field",rules={equipment="CannonOnly",duration=300}}})
 assert(find("ArenaPreparation").Text:find("Preparation ended") and find("ArenaPreparation").Text:find("Fixture field"))
 assert(find("TestTrainingGrounds").Text=="Return to Arena" and find("TankName").Text=="Merlin")
-find("TestTrainingGrounds").Activated:Fire()
+find("ReturnMotorPoolWorkspace").Activated:Fire()
 assert(destination.route=="competitions" and destination.params.tankId=="first" and destination.params.arenaLobby=="still-preparing")
+close()
+local preferences={}
+close=enter({arenaFormat="two_vs_two",tankId="first"},function(value) table.insert(preferences,value) end)
+assert(preferences[#preferences]=="Retracted")
+find("Inventory").Activated:Fire()
+assert(find("MotorPoolWorkspace").Visible)
+for _,value in preferences do assert(value=="Retracted","Arena-origin Inventory does not expand the dog tags") end
+for _,button in made do
+ if button.Name=="OwnedTank" and button.LayoutOrder==1 then button.Activated:Fire() end
+end
+destination=nil
+find("Appearance").Activated:Fire()
+find("primary").Text="#887766"
+find("primary"):GetPropertyChangedSignal("Text"):Fire()
+find("ReturnMotorPoolWorkspace").Activated:Fire()
+assert(not destination and find("TestTrainingGrounds").Text=="Return with Draft")
+find("ReturnMotorPoolWorkspace").Activated:Fire()
+assert(not destination,"a second Back cannot bypass draft confirmation")
+find("ApplyTankConfiguration").Activated:Fire()
+assert(destination.route=="competitions" and destination.params.arenaFormat=="two_vs_two"
+ and destination.params.tankId=="first" and record.first.paint.primary=="887766")
+close()
+close=enter({arenaPrivate=true,tankId="first"})
+find("Equipment").Activated:Fire()
+find("CloseTankConfiguration").Activated:Fire()
+assert(destination.route=="competitions" and not destination.params.arenaFormat and destination.params.tankId=="first")
 close()
 local delay=task.delay
 local dismissNotice
@@ -367,12 +393,19 @@ do
  local done=enter()
  find("Inventory").Activated:Fire()
  find("Category_Weapons").Activated:Fire()
+ local manifest=find("InventoryManifestScroll")
+ manifest.CanvasPosition=Vector2.new(0,95)
+ find("InventoryAsset_gatling").Activated:Fire()
+ assert(find("Equip_gatling_first"),"selecting an item updates inspection")
+ assert(find("InventoryManifestScroll")==manifest and manifest.CanvasPosition.Y==95,
+  "selecting an inventory item keeps the mounted list and its scroll offset")
  find("InventoryAsset_cannon").Activated:Fire()
  assert(find("InventoryCategories").ScrollingDirection==Enum.ScrollingDirection.X)
  assert(find("EquipmentInstance_cannon_spare"),"grouped inventory exposes each owned instance")
  for _,element in made do assert(element.Name~="InventoryAsset_cannon_spare","identical equipment shares one catalog row") end
  find("EquipmentInstance_cannon_spare").Activated:Fire()
  assert(find("Equip_cannon_spare_first"),"equipment handoff preserves the chosen instance")
+ assert(find("InventoryManifestScroll")==manifest and manifest.CanvasPosition.Y==95,"choosing an owned instance also preserves the results scroll")
  find("EquipmentInstance_cannon").Activated:Fire()
 
  find("Equip_cannon_first").Activated:Fire()

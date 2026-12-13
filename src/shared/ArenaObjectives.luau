@@ -95,14 +95,18 @@ function Objectives.candidates(document,mode)
  return candidates
 end
 
-function Objectives.validate(requirements,bindings,candidates,issues)
+function Objectives.validate(requirements,bindings,candidates,issues,report)
+ local function issue(text,code,item,target,current,required)
+  table.insert(issues,text)
+  if report then report({code=code,requirement=item,entity=target,current=current,required=required}) end
+ end
  local resolved={}
  for _,item in requirements do
   local targets=bindings[item.id] or {}
   local count=#targets
   local kind=Objectives.targetKind(item)
   if count<(item.minimum or 1) or (kind=="One" and count~=1) then
-   table.insert(issues,item.name..": bind "..(if kind=="One" then "one target" else "at least "..(item.minimum or 1).." targets"))
+   issue(item.name..": bind "..(if kind=="One" then "one target" else "at least "..(item.minimum or 1).." targets"),"bindingCount",item,nil,count,if kind=="One" then 1 else item.minimum or 1)
    continue
   end
   local group,previous
@@ -110,20 +114,20 @@ function Objectives.validate(requirements,bindings,candidates,issues)
   for _,id in targets do
    local target=candidates[id]
    if not target or target.capability~=item.capability then
-    table.insert(issues,item.name..": replace missing or incompatible target ("..id..")")
+    issue(item.name..": replace missing or incompatible target ("..id..")","wrongTarget",item,id)
    else
     if item.capability=="Checkpoint" then
      local stage=Objectives.checkpointKey(id,target.checkpointGroup)
-     if stages[stage] then table.insert(issues,item.name..": select each checkpoint group only once") end
+     if stages[stage] then issue(item.name..": select each checkpoint group only once","duplicateStage",item,id,target.checkpointGroup) end
      stages[stage]=true
     end
     if item.cardinality~="Group" and item.cardinality~="Ordered" then continue end
     if not target.group or (group and target.group~=group) then
-     table.insert(issues,item.name..": all targets must share a group ("..id..")")
+     issue(item.name..": all targets must share a group ("..id..")","group",item,id,target.group,group)
     end
     if item.cardinality=="Ordered" and (not target.sequence or (previous and target.sequence~=previous+1)
       or (previous==nil and target.sequence~=1)) then
-     table.insert(issues,item.name..": bind sequential checkpoints starting at 1 ("..id..")")
+     issue(item.name..": bind sequential checkpoints starting at 1 ("..id..")","sequence",item,id,target.sequence,(previous or 0)+1)
     end
     group=target.group or group
     previous=target.sequence or previous

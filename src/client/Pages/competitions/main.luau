@@ -2,7 +2,14 @@ local UI=script.Parent.Parent.Parent.UI
 local Shell=script.Parent.Parent.Parent.shell
 local Style=require(UI.InteractionStyle)
 local Controls=require(UI.Components.Controls)
+local Footlocker=require(UI.Components.Footlocker)
 local Palette=require(UI.Theme).palettes.Military
+local Landing=require(Shell.ArenaLanding)
+local Preview=require(Shell.TankInspectionPreview)
+local Shared=game.ReplicatedStorage.Shared
+local Vehicles=require(Shared.VehicleComponents)
+local Catalog=require(Shared.ComponentCatalog)
+local lastPublicTank
 local Grounds=require(UI.TrainingGrounds)
 local MatchView=require(Shell.ArenaMatchView)
 local Format=require(game.ReplicatedStorage.Shared.ArenaFormats)
@@ -12,9 +19,11 @@ local LocalPlayer=Players.LocalPlayer
 local function mount(context)
  local network=game.ReplicatedStorage:FindFirstChild("TankNetwork")
  local remote=network and network:FindFirstChild("PlayerWorlds")
+ local garage=network and network:FindFirstChild("GarageConfiguration")
+ local interior=Footlocker.interior(context.content)
  local header=Instance.new("Frame")
  header.Name="ArenaHeader";header.Size=UDim2.new(1,0,0,48)
- Style.surface(header,Palette.Panel,Palette.Border,Style.metrics.cardRadius);header.Parent=context.content
+ Style.surface(header,Palette.Panel,Palette.Border,Style.metrics.cardRadius);header.Parent=interior
  local title=Instance.new("TextLabel")
  title.Text="BATTLE ARENA";title.Font=Enum.Font.GothamBold;title.TextSize=17
  Style.text(title,"WindowTitle",Palette.TextPrimary);title.BackgroundTransparency=1;title.TextXAlignment=Enum.TextXAlignment.Left
@@ -33,15 +42,18 @@ local function mount(context)
  panel.ScrollBarThickness=Style.metrics.scrollbar
  panel.ScrollBarImageColor3=Palette.ControlBorder
  panel.ScrollingDirection=Enum.ScrollingDirection.Y
- panel.Parent=context.content
+ panel.Parent=interior
  local layout=Instance.new("UIListLayout")
  layout.Padding=UDim.new(0,6);layout.Parent=panel
  local inset=Instance.new("UIPadding");inset.PaddingLeft=UDim.new(0,9);inset.PaddingTop=UDim.new(0,9);inset.Parent=panel
  local state,choices,public
- local publicFormat,publicTank="one_vs_one",context.params and context.params.tankId
+ local publicFormat,publicTank=(context.params and context.params.arenaFormat) or "one_vs_one",(context.params and context.params.tankId) or lastPublicTank
  local queueAgainAttempt,diagnostics,showPublicRules
  local ballotPage,displayedBallot=1,nil
  local invitationPage=false
+ local entryView,catalogResult,catalogLoaded=if context.params and context.params.arenaFormat then "Public" else "Home",nil,false
+ local pickLoaded=false
+ local entryBusy=false
  local backRoute="home"
  local playerGui=LocalPlayer:FindFirstChild("PlayerGui")
  local hud=Instance.new("ScreenGui")
@@ -232,10 +244,9 @@ local function mount(context)
  end
  local waitLabel
  local function drawPublic()
-  if not public or not public.available then return end
-  local entry,lobby=public.entry,public.lobby
+  local entry,lobby=public and public.entry,public and public.lobby
   text("PUBLIC MATCHMAKING")
-  if public.developer then
+  if public and public.developer then
    button(if diagnostics then "Hide Queue Diagnostics" else "Queue Diagnostics",function()
     if diagnostics then diagnostics=nil;draw();return end
     local result,message=publicRequest("Diagnostics")
@@ -251,26 +262,6 @@ local function mount(context)
      row.TextWrapped=true;row.AutomaticSize=Enum.AutomaticSize.Y
     end
    end
-  end
-  if not entry then
-   if public.notice then text(public.notice) end
-   text("Format  /  "..Format.label(publicFormat))
-   for _,id in {"one_vs_one","two_vs_two","three_vs_three"} do
-    button((if publicFormat==id then "Selected  /  " else "")..Format.label(id),function() publicFormat=id;draw() end)
-   end
-   if not publicTank or tankName(publicTank)=="Select an owned tank" then
-    for _,tank in state.tanks or {} do if tank.kind=="Player" then publicTank=tank.tankId;break end end
-   end
-   text("Tank  /  "..tankName(publicTank))
-   for _,tank in state.tanks or {} do
-    if tank.kind=="Player" and tank.tankId~=publicTank then
-     button("Select "..tank.name,function() publicTank=tank.tankId;draw() end)
-    end
-   end
-   if publicTank and tankName(publicTank)~="Select an owned tank" then
-    button("Find Match",function() publicAct("Join",{format=publicFormat,tankId=publicTank}) end)
-   end
-   return
   end
   text(Format.label(entry.format).."  /  "..tankName(entry.tankId))
   waitLabel=text(if lobby then "Match found" else "Waiting for players")
@@ -371,29 +362,153 @@ local function mount(context)
    button("Leave Match",function() publicAct("Cancel") end)
   end
  end
+ local landing
+ local function openEntry(nextView)
+  entryView=nextView
+  pickLoaded=false
+  if nextView~="Catalog" then catalogLoaded=false end
+  draw()
+ end
+ local function entryAction(verb,payload,errorMessage)
+  if entryBusy then return end
+  entryBusy=true
+  status.Text=if verb=="Create" then "Creating private match…" else "Connecting to match…"
+  local response=send(verb,payload)
+  entryBusy=false
+  if not active then return end
+  if response then
+   if response.traveling then status.Text="Traveling to match…";return end
+   entryView="Home"
+   if verb=="Create" then
+    choices=if payload and payload.format then nil else send("Choices")
+    if not active then return end
+   end
+   refresh()
+  else status.Text=errorMessage end
+ end
+ local function loadCatalog(verb,payload)
+  if entryBusy then return end
+  entryBusy=true
+  status.Text=if verb=="SavedCatalog" then "Loading saved worlds…" else "Loading published games…"
+  catalogResult=send(verb,payload)
+  entryBusy=false
+  if not active then return end
+  if not catalogResult and verb=="SavedCatalog" then catalogResult={saved=true,unavailable=true,games={}} end
+  catalogLoaded=false
+  openEntry("Catalog")
+ end
+ local back=Controls.button(header,"Back","Secondary",function()
+  if not entryBusy then openEntry(if entryView=="PickTank" then "Public" else "Home") end
+ end)
+ back.AnchorPoint=Vector2.new(1,.5)
+ back.Position=UDim2.new(1,-Style.spacing.sm,.5,0)
+ back.Visible=false
+ local function ownedTanks()
+  local tanks={}
+  for _,tank in state.tanks or {} do if tank.kind=="Player" then table.insert(tanks,tank) end end
+  table.sort(tanks,function(a,b) return if a.name==b.name then a.tankId<b.tankId else a.name<b.name end)
+  if tankName(publicTank)=="Select an owned tank" then publicTank=tanks[1] and tanks[1].tankId end
+  return tanks
+ end
+ landing=Landing.mount(interior,{
+  pick=function() openEntry("PickTank") end,
+  selectTank=function(id)
+   publicTank=id
+   openEntry("Public")
+  end,
+  configure=function()
+   context.router:navigate("motor_pool",{arenaFormat=publicFormat,tankId=publicTank})
+  end,
+  start=function()
+   if entryBusy or not publicTank then return end
+   entryBusy=true
+   status.Text="Joining "..Format.label(publicFormat).." matchmaking…"
+   publicAct("Join",{format=publicFormat,tankId=publicTank})
+   if public and public.entry then lastPublicTank=publicTank end
+   entryBusy=false
+  end,
+  preview=function(stage,details,id)
+   if not garage then return end
+   task.spawn(function()
+    local ok,result=pcall(garage.InvokeServer,garage,"ReadOwnedTank",id)
+    if not active or not stage:IsDescendantOf(interior) then return end
+    if not ok or not result or not result.ok or not result.tank.assembly then stage:Destroy();return end
+    local tank=result.tank
+    local vehicle=Vehicles.resolve(Vehicles.decodeAssembly(tank.assembly))
+    details.Text=tank.name.."\n"..(vehicle.Chassis.VisualClass or tank.model).." · "..vehicle.Mobility.Kind
+     .." · "..Catalog[vehicle.Installed.Weapon].DisplayName
+    local preview=Preview.new(stage,tank.model,tank.assembly,tank.paint,true)
+    stage.Destroying:Once(function() preview:destroy() end)
+   end)
+  end,
+  public=function(format)
+   if entryBusy then return end
+   publicFormat=format
+   openEntry("Public")
+   task.spawn(function()
+    local snapshot=publicRequest("State",{queueSummary=true})
+    if active and entryView=="Public" and not entryBusy and snapshot then public=snapshot;draw() end
+   end)
+  end,
+  back=function() if not entryBusy then openEntry("Home") end end,
+  catalog=function() loadCatalog("Catalog") end,
+  reviewRace=function() loadCatalog("Catalog",{reviewRace=true}) end,
+  create=function(game)
+   if not game then return end
+   local world=game.world or {kind="Game",id=game.id,version=game.version}
+   entryAction("Create",{world=world,format=game.format},
+    "This match couldn’t be created. Refresh the picker and try again.")
+  end,
+  saved=function() loadCatalog("SavedCatalog") end,
+  join=function(code)
+   entryAction("Join",{code=code},"Couldn’t join. Check the code or ask the host for a new invitation.")
+  end,
+  reconnect=function()
+   entryAction("Resume",nil,"Couldn’t reconnect to the match. Try again.")
+  end,
+ })
+ context.scope:add(landing.deactivate)
+ landing.root.Visible=false
  draw=function()
   if not active then return end
-  local position=panel.CanvasPosition
-  for _,child in panel:GetChildren() do if child~=layout and child~=inset then child:Destroy() end end
-  waitLabel=nil
-
-  status=text(LocalPlayer:GetAttribute("ArenaTravelStatus") or "")
   local lobby=state.lobby
   if lobby then backRoute=if lobby.editor then "world_editor" else "home" end
   editorBack.Visible=backRoute=="world_editor"
+  local entry=not lobby and not (public and public.entry)
+  local prepare=entry and (entryView=="Public" or entryView=="PickTank")
+  back.Visible=prepare
+  title.Size=UDim2.new(1,if prepare then -85 else -172,1,0)
+  title.Text=if prepare then "Battle Arena - "..Format.label(publicFormat).." Match" else "BATTLE ARENA"
+  local home=entry and entryView=="Home"
+  header.Visible=not home
+  landing.root.Visible=entry
+  landing.root.Position=if home then UDim2.fromOffset(0,0) else panel.Position
+  landing.root.Size=if home then UDim2.fromScale(1,1) else panel.Size
+  panel.Visible=not entry
+  if not entry then landing.deactivate() end
+  if entry then
+   waitLabel=nil
+   if entryView=="Catalog" then
+    if not catalogLoaded then status=landing.catalog(catalogResult);catalogLoaded=true end
+   elseif entryView=="Public" then
+    ownedTanks()
+    local counts=public and public.waiting
+    status=landing.prepare({id=publicTank,name=tankName(publicTank),format=Format.label(publicFormat),
+     waiting=if counts then counts[publicFormat] or 0 else nil})
+   elseif entryView=="PickTank" then
+    if not pickLoaded then status=landing.pickTank(ownedTanks(),publicTank);pickLoaded=true end
+   else status=landing.home(state) end
+   return
+  end
+
+  local position=panel.CanvasPosition
+  for _,child in panel:GetChildren() do if child~=layout and child~=inset then child:Destroy() end end
+  waitLabel=nil
+  status=text(LocalPlayer:GetAttribute("ArenaTravelStatus") or "")
   if not lobby then
    invitationPage=false
-   if state.canResume then button("Reconnect to Match",function() act("Resume") end) end
    drawPublic()
-   if public and public.entry then panel.CanvasPosition=position;return end
-   text("PRIVATE MATCHES")
-   button("Create Private Match",function() act("Create") end,"primary")
-   for _,invite in state.invited do
-    button("Join "..invite.host.."'s private match",function() act("Join",{code=invite.code}) end)
-   end
-   local code=text("","TextBox")
-   code.PlaceholderText="Invitation code";code.ClearTextOnFocus=false
-   button("Join With Code",function() act("Join",{code=code.Text}) end)
+   panel.CanvasPosition=position
    return
   end
   local host=lobby.host==LocalPlayer.UserId
@@ -519,7 +634,11 @@ local function mount(context)
    for _,choice in state.tanks do
     if choice.kind=="Player" then button("Select "..choice.name,function() act("Tank",{id=choice.tankId}) end) end
    end
-   button("Configure in Motor Pool",function() context.router:navigate("motor_pool") end)
+   button("Configure in Motor Pool",function()
+    local tankId
+    for _,member in lobby.members do if member.userId==LocalPlayer.UserId then tankId=member.tankId;break end end
+    context.router:navigate("motor_pool",{arenaPrivate=true,tankId=tankId})
+   end)
    button("Confirm Readiness",function() act("Ready") end,"primary")
   end
   if host then
@@ -549,7 +668,7 @@ local function mount(context)
   if not active then return end
   if response then
    state=response
-   if not state.lobby then public=publicRequest("State") or public end
+   if not state.lobby then public=publicRequest("State",{queueSummary=entryView=="Public"}) or public end
    draw()
   else
    if not status then status=text(message or "Private Arena is unavailable.") else status.Text=message end
@@ -558,6 +677,20 @@ local function mount(context)
  refresh()
  context.scope:add(LocalPlayer:GetAttributeChangedSignal("ArenaTravelStatus"):Connect(function()
   if status then status.Text=LocalPlayer:GetAttribute("ArenaTravelStatus") or "" end
+ end))
+ context.scope:add(game:GetService("RunService").Heartbeat:Connect(function()
+  if not waitLabel or not public or not public.entry then return end
+  local lobby,entry=public.lobby,public.entry
+  local now=os.time()
+  local phase=if lobby then ({Accept="Match found / Accept",VoteMode="Vote for game",VoteWorld="Vote for world",
+   SelectMode="Checking game modes",SelectWorld="Checking worlds",Pin="Finalizing selection",Prepare="Preparing tanks",
+   Allocating="Allocating server",Travel="Traveling to match"})[lobby.phase] else "Waiting for players"
+  local countdown=if lobby then lobby.deadline elseif entry.fillDeadline then entry.fillDeadline else nil
+  local message=phase or "Match found"
+  if countdown and not (lobby and (lobby.phase=="Allocating" or lobby.phase=="Travel")) then
+   message..=" · "..math.max(0,countdown-now).."s"
+  end
+  if waitLabel.Text~=message then waitLabel.Text=message end
  end))
  if remote then
   task.spawn(function()
@@ -591,15 +724,10 @@ local function mount(context)
       end
       return http:JSONEncode(data)
      end
-     local publicState=if not response.lobby then publicRequest("State") else nil
+     local publicState=if not response.lobby then publicRequest("State",{queueSummary=entryView=="Public"}) else nil
      local publicChanged=publicState and key(public)~=key(publicState)
-     if (publicChanged or key(state)~=key(response)) and not game:GetService("UserInputService"):GetFocusedTextBox() then state=response;public=publicState or public;draw() end
-     if waitLabel and public and public.entry then
-      local lobby=public.lobby
-      local timing=if lobby then math.max(0,lobby.deadline-os.time()) else math.max(0,os.time()-public.entry.joined)
-      local phase=if lobby then ({Accept="Match found  /  Accept",VoteMode="Vote for game",VoteWorld="Vote for world",SelectMode="Checking game modes",SelectWorld="Checking worlds",Pin="Finalizing selection",Prepare="Prepare your tank",Allocating="Allocating server",Travel="Traveling to match"})[lobby.phase] else "Waiting for players"
-      waitLabel.Text=(phase or "Match found")..(if lobby and (lobby.phase=="Allocating" or lobby.phase=="Travel") then "" else "  /  "..timing.."s")
-     end
+     if not entryBusy and (publicChanged or key(state)~=key(response)) and not game:GetService("UserInputService"):GetFocusedTextBox() then state=response;public=publicState or public;draw() end
+
     end
    end
   end)

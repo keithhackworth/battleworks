@@ -117,10 +117,14 @@ publication=false
 assert(not pcall(join,west,1),"unpublished catalog content cannot form a match")
 publication=true;west.cache={}
 assert(not pcall(west.request,west,1,"Join",{format="one_vs_one",tankId="foreign"}),"tank ownership is validated before entering")
-assert(join(west,1).entry and join(east,2).entry)
+assert(join(west,1).entry)
+local summary=east:request(2,"State",{queueSummary=true})
+assert(summary.waiting.one_vs_one==1 and not summary.entry and not summary.developer)
+assert(join(east,2).entry)
 west:poll();east:poll()
 local offer=west:view(1).lobby
 assert(offer and offer.phase=="Accept" and east:view(2).lobby.id==offer.id)
+assert(not west:view(1).waiting.one_vs_one,"players with offers are excluded from the waiting count")
 west:request(1,"Accept",{lobby=offer.id})
 east:request(2,"Accept",{lobby=offer.id})
 west:poll();east:poll()
@@ -265,7 +269,10 @@ local function vote(host,user,lobby,choice)
  return host:request(user,"Vote",{lobby=lobby.id,phase=lobby.phase,ballot=lobby.ballot.id,choice=choice})
 end
 
-assert(join(west,1).entry and join(east,2).entry)
+assert(join(west,1).entry)
+local summary=east:request(2,"State",{queueSummary=true})
+assert(summary.waiting.one_vs_one==1 and not summary.entry and not summary.developer)
+assert(join(east,2).entry)
 local votingId,ballotLobby=acceptOffer()
 assert(ballotLobby.phase=="VoteMode" and #ballotLobby.ballot.candidates==3 and ballotLobby.deadline==now+15)
 assert(not pcall(vote,east,1,ballotLobby,2),"Only the authenticated participant's origin can vote")
@@ -328,7 +335,10 @@ west,east=origin("west"),origin("east")
 local previous=assert(transport:assigned(1))
 transport:close(previous.id,previous.token,"Fixture reset")
 worlds.field_3.active=true
-assert(join(west,1).entry and join(east,2).entry)
+assert(join(west,1).entry)
+local summary=east:request(2,"State",{queueSummary=true})
+assert(summary.waiting.one_vs_one==1 and not summary.entry and not summary.developer)
+assert(join(east,2).entry)
 votingId,ballotLobby=acceptOffer()
 modes.required.active=false
 vote(west,1,ballotLobby,3)
@@ -415,3 +425,51 @@ bounded:join("1","west","one_vs_one","owned","One")
 bounded:join("2","east","one_vs_one","owned","Two")
 local joined,reason=pcall(bounded.join,bounded,"3","west","one_vs_one","owned","Three")
 assert(not joined and tostring(reason):find("at capacity"))
+
+-- Timed fill claims the oldest open roster atomically and keeps late arrivals out.
+values.public_queue_v2=nil
+local timed=Queue.new(transport,{fillAfter=30,presence=50,acceptance=20})
+timed:join("1","west","two_vs_two","owned","One")
+now+=13
+timed:join("2","east","two_vs_two","owned","Two")
+assert(not timed:form("two_vs_two","early",teams).lobbies.early)
+now+=17
+timed:join("3","east","two_vs_two","owned","Late")
+local formed=timed:form("two_vs_two","filled",teams)
+assert(formed.lobbies.filled.phase=="SelectMode" and formed.lobbies.filled.humans==2)
+assert(formed.entries["1"].slot==1 and formed.entries["2"].slot==3 and not formed.entries["3"].lobby)
+timed:claimSelection("filled","SelectMode","worker")
+timed:advance("filled","SelectMode","worker",{phase="VoteMode",duration=15,ballot={id="timed_ballot",count=2,votes={}}})
+timed:vote("1","west","filled","VoteMode","timed_ballot",1,0)
+local final=timed:vote("2","east","filled","VoteMode","timed_ballot",1,0)
+assert(final.lobbies.filled.phase=="SelectWorld" and not final.entries["3"].lobby)
+
+-- Provision a timed public match with one human and a server-selected BW opponent.
+values.public_queue_v2=nil
+local solo=origin("west")
+solo.options.fillAfter=30
+solo.options.bot=function(_,team)
+ assert(team=="bravo")
+ return {name="BW Opponent",assembly={Weapon="weapon.cannon"},source="forward(1)"}
+end
+solo.resolvePinned=function()
+ return {mode=mode,world=world,teamNames={},teams={alpha=1,bravo=1},slots={"alpha","bravo"},
+  order={"alpha","bravo"},checked={rules=mode.rules,objectives={}},runtime={}}
+end
+solo.queue:join("99","west","one_vs_one","owned","Solo")
+solo.cached=solo.queue:read()
+assert(solo:view(99).entry.fillDeadline==now+30,"deadline missing")
+now+=30
+solo.queue:form("one_vs_one","solo_bots",{"alpha","bravo"})
+solo.queue:claimSelection("solo_bots","SelectMode","solo_worker")
+solo.queue:advance("solo_bots","SelectMode","solo_worker",{phase="Prepare",duration=90,
+ teams={"alpha","bravo"},selection={game="solo_game",modeVersion="revision_1",worldVersion="revision_1"}})
+snapshots:put("solo_snapshot",{userId=99,tankId="owned",revision=7,tank={name="Solo",assembly={Weapon="weapon.cannon"}}})
+solo.queue:ready("99","west","solo_bots","owned","solo_snapshot",7)
+local allocation=solo.queue:claim("solo_bots","solo_allocator")
+solo:deploy(allocation,"solo_bots",allocation.lobbies.solo_bots)
+local assignment=assert(transport:assigned(99),solo.history[#solo.history].message)
+local envelope=assert(transport:read("m:"..assignment.id))
+local matchSnapshot=snapshots:get(envelope.id)
+assert(#matchSnapshot.participants==2 and matchSnapshot.hostUserId==99,"incorrect pinned roster")
+assert(matchSnapshot.participants[1].kind=="Bunny" and matchSnapshot.participants[1].tank.source=="forward(1)","BW opponent missing")

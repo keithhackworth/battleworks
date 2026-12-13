@@ -1,5 +1,6 @@
 local Shared=game.ReplicatedStorage.Shared
 local Contexts=require(Shared.WorldEditorContexts)
+local Config=require(Shared.WorldGameConfig)
 local State=require(Shared.WorldEditorState)
 local Http=game:GetService("HttpService")
 local UIS=game:GetService("UserInputService")
@@ -160,6 +161,7 @@ function Games:display()
  local view=self.editor.view
  local game=self:current()
  view.activeGame=self.active~=nil
+ view:setZoneGame(game and Config.makeMode(game,self.defaults))
  view.authoringContext.Text=if game then game.name else "Global"
  view.authoringContext.Visible=true
 end

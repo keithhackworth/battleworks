@@ -41,7 +41,7 @@ function Surface:chunk(cx,cz)
  local used=0
  local color=Color3.fromRGB(table.unpack(settings.ground.color))
  local material=Enum.Material[settings.ground.material]
- local cellMaterial,cellColor,waterLevel
+ local cellMaterial,cellColor,waterLevel,markingColor
  local profile=if self.overlay then Materials.withTraction(Materials.fromMaterial(settings.ground.material),field.traction) else nil
  local function draw(shape,size,frame,tint)
   if self.overlay and not tint then return end
@@ -55,9 +55,10 @@ function Surface:chunk(cx,cz)
   end
   p.Shape=shape;p.Size=size;p.CFrame=frame
   if p.Name~="TerrainSurface" then p.Name="TerrainSurface" end
-  p.Color=tint or cellColor or color;p.Material=if self.overlay then Enum.Material.Neon else cellMaterial or material
+  p.Color=markingColor or tint or cellColor or color;p.Material=if markingColor then Enum.Material.SmoothPlastic elseif self.overlay then Enum.Material.Neon else cellMaterial or material
   p.Transparency=if self.overlay then .43 else 0
-  p.CanCollide=self.physical;p.CanQuery=not self.overlay
+  p.CanCollide=self.physical and not markingColor;p.CanQuery=not self.overlay and not markingColor
+  if markingColor then p.Name="WorldPaint" end
   if p.Parent~=self.folder then p.Parent=self.folder end
  end
  local function triangle(a,b,c)
@@ -167,6 +168,53 @@ function Surface:chunk(cx,cz)
     end
    end
   end end
+ end
+ if not self.overlay then
+  local size=H.MarkingSize
+  for key,rgb in field.markings or {} do
+   local x,z=H.markingCell(key,settings.width,settings.depth)
+   local left,right=math.max(chunkA.X,x*size),math.min(chunkB.X,(x+1)*size)
+   local top,bottom=math.max(chunkA.Z,z*size),math.min(chunkB.Z,(z+1)*size)
+   if left>=right or top>=bottom then continue end
+   markingColor=Color3.fromRGB(math.floor(rgb/65536),math.floor(rgb/256)%256,rgb%256)
+   local firstX,firstZ=H.cell(field,settings.width,settings.depth,left,top)
+   local function raised(px,pz)
+    return Vector3.new(px,H.sample(field,settings.width,settings.depth,px,pz)+.06,pz)
+   end
+   for iz=firstZ,z1-1 do
+    local cellZ=iz*dz-settings.depth/2
+    if cellZ>=bottom then break end
+    for ix=firstX,x1-1 do
+     local cellX=ix*dx-settings.width/2
+     if cellX>=right then break end
+     local a,b=math.max(left,cellX),math.min(right,cellX+dx)
+     local c,d=math.max(top,cellZ),math.min(bottom,cellZ+dz)
+     if b-a<1e-6 or d-c<1e-6 then continue end
+     local corners={Vector2.new(a,c),Vector2.new(b,c),Vector2.new(b,d),Vector2.new(a,d)}
+     local p,q=raised(a,c),raised(b,d)
+     if #cuts==0 and p.Y==q.Y and p.Y==raised(a,d).Y and p.Y==raised(b,c).Y then
+      draw(Enum.PartType.Block,Vector3.new(b-a,.035,d-c),CFrame.new((p+q)/2))
+     else
+      -- Clip each paint pixel to both terrain triangles before sampling height.
+      for _,sign in {-1,1} do
+       local polygon={}
+       local prior=corners[#corners]
+       local priorSide=sign*((prior.X-cellX)/dx+(prior.Y-cellZ)/dz-1)
+       for _,corner in corners do
+        local side=sign*((corner.X-cellX)/dx+(corner.Y-cellZ)/dz-1)
+        if (side>=0)~=(priorSide>=0) then
+         local edge=prior+(corner-prior)*(priorSide/(priorSide-side))
+         table.insert(polygon,raised(edge.X,edge.Y))
+        end
+        if side>=0 then table.insert(polygon,raised(corner.X,corner.Y)) end
+        prior,priorSide=corner,side
+       end
+       for i=2,#polygon-1 do ground(polygon[1],polygon[i],polygon[i+1]) end
+      end
+     end
+    end
+   end
+  end
  end
  for i=used+1,#parts do parts[i].Parent=nil end
 end

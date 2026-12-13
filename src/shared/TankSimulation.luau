@@ -101,8 +101,8 @@ function Simulation.stepDeepWater(state,terrain,dt,environment)
 end
 function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  local c=Components.get(state)
- local ground,pitch,roll,_,_,material,platform=0,0,0,nil,nil,nil,nil
- if environment then ground,pitch,roll,_,_,material,platform=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
+ local ground,pitch,roll,surfaceKind,_,material,platform=0,0,0,nil,nil,nil,nil
+ if environment then ground,pitch,roll,surfaceKind,_,material,platform=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
  local support=ground+(state.groundPlaneY or 0)
  Environment.applyForces(environment,state)
  local supported=state.position.Y<=support+0.001 and Motion.ensure(state).Y<=0 and (state.lift or 0)<=0.001
@@ -114,19 +114,18 @@ function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  end
  if state.position.Y>support+0.001 then state.lift=math.max(state.lift or 0,state.position.Y-support) end
  local airborne=Recoil.airborne(state)
- local speedScale,painted=1,nil
+ local speedScale,painted,speedLimit=1,nil,nil
  if environment then
-  local _,_,scale,_,profile=Environment.sample(environment,state.position.X,state.position.Z,state.position.Y+1.5)
-  speedScale=scale;painted=profile
+  local _,_,scale,_,profile,limit=Environment.sample(environment,state.position.X,state.position.Z,state.position.Y+1.5)
+  speedScale=scale;painted=profile;speedLimit=limit
  end
  local base=(if material and material.assetTraction then material else painted) or (if material and material.authoredTraction~=nil then material
   elseif environment and environment.weather~="IceWind" and math.abs(pitch)+math.abs(roll)>.0001 then material else nil)
  local static,kinetic,resistance,passiveGrip,terrainScale=Surface.contact(if base then nil else environment and environment.physicsSurfaces,state.position,state.yaw,c.Chassis,c.Mobility.Kind,base)
- if environment and environment.materialTerrain then
-  -- Apply the approved tracked base factor ONCE, after footprint blending.
-  terrainScale*=if c.Mobility.Kind=="Tracked"then Materials.TrackedBaseSpeed else 1
- end
- speedScale*=terrainScale;state.terrainSpeedScale=speedScale
+ local normalScale=if environment and environment.materialTerrain and c.Mobility.Kind=="Tracked" then Materials.TrackedBaseSpeed else 1
+ speedScale=if speedLimit~=nil and surfaceKind~="Structure" and surfaceKind~="Tunnel" then speedLimit/100*normalScale
+  else speedScale*terrainScale*normalScale
+ state.terrainSpeedScale=speedScale
  if not airborne then
   local traction=base and (if c.Mobility.Kind=="Tracked" then base.trackedTraction or base.authoredTraction else base.authoredTraction)
   state.terrainSpeedScale=Drive.ground(state,command,dt,speedScale,static,kinetic,resistance,passiveGrip,pitch,roll,traction)

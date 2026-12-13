@@ -58,3 +58,38 @@ do
 end
 controller:destroy()
 print("Terrain resize integration passed")
+
+do
+ local H=require("WorldHeightfield")
+ local Surface=require("WorldTerrainSurface")
+ local terrain=H.new(36,36)
+ for z=0,terrain.rows do
+  for x=0,terrain.columns do terrain.heights[H.index(terrain,x,z)]=math.min(x,terrain.columns-x)*16 end
+ end
+ assert(next((H.mark(terrain,36,36,Vector3.new(-1,0,-1),1,0xFFFFFF))))
+ assert(next((H.mark(terrain,36,36,Vector3.new(1,0,-1),1,0x000000))))
+ assert(terrain.markings["-1:-1"]==0xFFFFFF and terrain.markings["0:-1"]==0)
+ assert(next((H.markLine(terrain,36,36,Vector3.new(-12,0,3),Vector3.new(12,0,3),1,0x3355EE))))
+ for x=-6,6 do assert(terrain.markings[x..":1"]==0x3355EE,"line covers every cell across the hill") end
+
+ assert(not terrain.paint and not terrain.tractionCells)
+ H.validate(terrain,36,36)
+ local parent=Instance.new("Folder")
+ local renderer=Surface.new(parent,{width=36,depth=36,terrain=terrain,ground={material="Concrete",color={110,110,110}}},true)
+ renderer:all()
+ local found=0
+ for _,part in renderer.folder:GetChildren() do
+  if part.Name=="WorldPaint" then
+   found+=1
+   assert(not part.CanCollide and not part.CanQuery)
+   assert(math.abs(part.CFrame.Position.Y-H.sample(terrain,36,36,part.CFrame.Position.X,part.CFrame.Position.Z)-.06)<.001)
+  end
+ end
+ assert(found>=2,"both colors render on the slope at terrain height")
+ assert(next((H.mark(terrain,36,36,Vector3.new(1,0,-1),1,nil))))
+ assert(terrain.markings["0:-1"]==nil and terrain.markings["-1:-1"]==0xFFFFFF)
+ assert(H.resize(terrain,36,36,48,48).markings["-1:-1"]==0xFFFFFF)
+ renderer:destroy()
+ parent:Destroy()
+ print("World paint keeps arbitrary colors on sloped terrain without adding collision")
+end

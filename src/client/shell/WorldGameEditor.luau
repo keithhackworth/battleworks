@@ -2,6 +2,7 @@
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Config=require(Shared.WorldGameConfig)
+local Markers=require(Shared.GameplayMarkers)
 local Objectives=require(Shared.ArenaObjectives)
 local Formats=require(Shared.ArenaFormats)
 local Components=require(Shared.ComponentCatalog)
@@ -76,12 +77,12 @@ function Editor:refresh(entry)
  view.gameRules.Visible=game~=nil
  view.hint.Visible=game==nil
  view.gameObjectRules.Visible=game~=nil and entry~=nil
-  and (self:canBindAsset(entry) or Config.markerCapabilities[entry.kind]~=nil or entry.kind=="RaceStart" or entry.kind=="TeamSpawn" or entry.kind=="TeamSpawnGroup")
+  and (self:canBindAsset(entry) or Config.markerCapabilities[entry.kind]~=nil or entry.kind=="RaceStart" or entry.kind=="RaceRecovery" or entry.kind=="TeamSpawn" or entry.kind=="TeamSpawnGroup")
  if not game then return end
  local world=self.owner.state.document
  self.readiness=Config.readiness(world,game,self.schema,self.contexts.defaults)
  local count=#self.readiness.missing+#self.readiness.invalid
- view.gameReadiness.Text=if count==0 then  "Ready · Setup" else "Setup · "..count.." to review"
+ view.gameReadiness.Text=if count==0 then "Setup checklist" else "Setup · "..count.." to review"
 end
 
 function Editor:testInput()
@@ -1417,6 +1418,167 @@ function Editor:publication()
  end)
 end
 
+function Editor:readinessIssue(issue)
+ local dialog,owner=self.dialog,self.owner
+ local requirement=issue.requirement
+ local targetKind=issue.kind
+ if requirement then
+  for _,kind in Markers.order do
+   if Config.markerCapabilities[kind]==requirement.capability then targetKind=kind;break end
+  end
+ end
+ local markerType=targetKind and Markers.types[targetKind]
+ local entry=issue.entity and owner.state:find(issue.entity)
+ local name=entry and (entry.name or (entry.kind and Markers.types[entry.kind].label) or "Selected asset")
+ local title=if entry and entry.kind then Markers.types[entry.kind].label elseif markerType then markerType.label
+  elseif entry then "Asset properties" elseif requirement then "Asset targets" else "Game Rules"
+ local related=issue.other and owner.state:find(issue.other)
+ local other=related and (related.name or (related.kind and Markers.types[related.kind].label) or "a nearby solid asset")
+ local function goalAction()
+  local goal=find(self:mode().goals,issue.goal)
+  if goal then compactAction(dialog,"Open "..goal.name,function() self:goal(goal.id) end) end
+ end
+ local function locate()
+  if dialog:hide() then owner:locateGameSetupEntity(entry.id) end
+ end
+ local function add(kind,properties)
+  compactAction(dialog,"Add Zone · "..Markers.types[kind].label,function()
+   if dialog:hide() then owner:armMarkerPlacement(kind,properties) end
+  end)
+ end
+ local function targets()
+  compactAction(dialog,"Choose targets · "..requirement.name,function()
+   self:targets(requirement.id,function() self:page("Readiness") end)
+  end)
+ end
+ local function display(value)
+  if value==nil or value=="" then return "Blank" end
+  if type(value)=="boolean" then return if value then "On" else "Off" end
+  if type(value)~="string" and type(value)~="number" then return "Invalid value" end
+  return Sections.options[value] or tostring(value)
+ end
+ section(dialog,title,function()
+  if issue.format and issue.code~="deployment" then dialog:label(issue.format) end
+  if name then compactAction(dialog,"Select "..name,locate) end
+  if issue.code=="deployment" then
+   local team=if issue.team then Config.teamName(self:active(),issue.team) else "No Teams"
+   local field=markerType.fields.team.label
+   local value=if issue.team then team.." ("..issue.team..")" else "blank"
+   dialog:label(string.format("%s · %s\nDeployment positions: %d present, at least %d required. Add %d starting positions. Set %s to %s.",
+    issue.format,team,issue.current,issue.required,issue.required-issue.current,field,value))
+   add(targetKind,issue.team and {team=issue.team})
+   if targetKind=="TeamSpawn" and issue.required-issue.current>1 then
+    add("TeamSpawnGroup",{team=issue.team,capacity=issue.required-issue.current})
+   end
+  elseif issue.code=="overlap" then
+   local position=entry and string.format(" (%.2f, %.2f)",entry.position[1],entry.position[3]) or ""
+   dialog:label("Position X / Position Z"..position..": this zone overlaps "..(other or "another zone")..". Move it until the zones are separated. Keep course gates across the drivable route.")
+  elseif issue.code=="recovery" then
+   if issue.key=="checkpoint" then
+    dialog:label("Recovery checkpoint is "..(issue.other and "outside the ordered course" or "blank or unavailable")..". In Object actions → Gameplay rules, choose a checkpoint bound to Ordered checkpoint course.")
+   elseif issue.key=="duplicate" then
+    dialog:label("Recovery checkpoint: "..(other or "the selected checkpoint").." already has a recovery point for its stage. Remove this recovery point or choose another stage and move the point behind its checkpoint.")
+   else
+    dialog:label("Position X / Position Z: move this recovery point behind "..(other or "its checkpoint").." on the approach side, within "..issue.required.." studs.")
+   end
+  elseif issue.code=="clearance" and entry then
+   local axis="Position X / Position Z"
+   local guidance={
+    elevation="Set Support elevation (blank for terrain) to the fitted top of solid support, or clear it to follow the terrain.",
+    support="Move the start onto a surface that supports the whole tank footprint.",
+    water="Move the start to shallower water or dry ground.",
+    terrain="Move the start to level, traversable ground suitable for the permitted tanks.",
+    blocked="Move the start away from "..(other or "the blocking solid asset").." until there is room for the tank.",
+   }
+   if issue.key=="bounds" then
+    guidance.bounds=string.format("Move the tank footprint inside the world. This position must be within ±%.2f studs on X and ±%.2f studs on Z.",math.floor(issue.required[1]*100)/100,math.floor(issue.required[2]*100)/100)
+   elseif issue.key=="spacing" then
+    local same=issue.entity==issue.other
+    if same then axis=Markers.types[entry.kind].fields.spacing.label end
+    guidance.spacing=string.format(if same then "Increase spacing to at least %.2f studs." else "Separate the starting positions by at least %.2f studs at the same elevation.",math.ceil(issue.required*100)/100)
+    if other and not same then guidance.spacing..=" The other position belongs to "..other.."." end
+   end
+   local current=if issue.key=="elevation" then display(Markers.get(entry,"elevation"))
+    elseif issue.key=="spacing" and issue.entity==issue.other then display(Markers.get(entry,"spacing"))
+    else string.format("X %.2f, Z %.2f",issue.x,issue.z)
+   if issue.key=="elevation" then axis=Markers.types[entry.kind].fields.elevation.label end
+   dialog:label(string.format("Deployment position %d · %s\nCurrent value: %s. %s",issue.slot,axis,current,guidance[issue.key]))
+  elseif issue.code=="team" and entry then
+   dialog:label(Markers.types[entry.kind].fields.team.label.." · Current value: "..display(issue.current)..". Assign this start to Team A (alpha) or Team B (bravo).")
+  elseif issue.code=="contactTeam" then
+   dialog:label("Contact Effects → Team to award points to: "..display(issue.current)..". Choose a team in this format, or set the contact points to 0.")
+  elseif issue.code=="specificRace" then
+   dialog:label("Racing requires Race start zones. Delete this Specific Tank Start from the game and add a Race start with the correct team, or leave the team blank for No Teams.")
+   add("RaceStart",issue.team and {team=issue.team})
+  elseif issue.code=="occupancyCapacity" then
+   dialog:label(string.format("Eligible participants: %d available, %d required. Review Applies to and Eligible team. Reduce Minimum distinct participants, choose an occupancy requirement that fits this roster, or increase the format capacity.",issue.current,issue.required))
+   goalAction()
+  elseif issue.code=="resetCheckpoint" then
+   dialog:label(string.format("Reset checkpoint: %d. Choose a checkpoint number from 1 to %d, or change the incident setting so it no longer resets to that checkpoint.",issue.current,issue.required))
+   goalAction()
+  elseif issue.code=="assetCount" then
+   dialog:label(string.format("Destruction targets: %d distinct assets selected, %d required. Bind additional destructible assets or reduce the required count under Completion requirements.",issue.current,issue.required))
+   goalAction()
+  elseif issue.code=="raceLimit" then
+   dialog:label("Reduce Laps to finish, Attempts per racer, the number of course gates or the format capacity until the timing history fits.")
+   compactAction(dialog,"Open Objectives",function() self:page("Objectives") end)
+  elseif issue.code=="bindingCount" then
+   local typeName=markerType and markerType.label or "eligible destructible asset"
+   local missingZones=math.max(0,issue.required-issue.available)
+   local amount=if Objectives.targetKind(requirement)=="One" then "exactly one" else "at least "..issue.required
+   dialog:label(string.format("%s\nTargets: %d selected. Select %s %s. %s",requirement.name,
+    issue.current,amount,typeName,if missingZones>0 and targetKind then "Add "..missingZones.." before choosing targets." elseif missingZones>0 then "Choose an existing asset that can be made destructible, or place a new destructible asset." else "Choose from the existing targets."))
+   if missingZones>0 and targetKind then
+    add(targetKind,issue.properties)
+   end
+   targets()
+  elseif issue.code=="wrongTarget" then
+   if entry and entry.kind==targetKind and entry.modeId then
+    dialog:label(Markers.types[entry.kind].fields.modeId.label.." assigns this zone to another game. Clear the field for a shared zone or select a target available in this game.")
+   elseif entry and entry.asset and requirement.capability=="Destructible" then
+    dialog:label((Objectives.destructibleIssue(entry) or "Choose a supported solid asset.").." Then check the target selection.")
+   else
+    dialog:label(if entry then "This selection has the wrong type for "..requirement.name..". Remove it from the targets and choose a "..(markerType and markerType.label or "destructible asset").."."
+    else "A target for "..requirement.name.." is missing. Remove the missing target and select an existing "..(markerType and markerType.label or "destructible asset")..".")
+   end
+   if targetKind and issue.available==0 then add(targetKind) end
+   targets()
+  elseif issue.code=="group" or issue.code=="sequence" or issue.code=="duplicateStage" then
+   local key=if issue.code=="duplicateStage" then "checkpointGroup" else issue.code
+   local field=markerType.fields[key].label
+   local guidance=if issue.code=="duplicateStage" then "In Choose targets, keep one checkpoint from this group for this stage."
+    elseif issue.required~=nil then "Set it to "..display(issue.required).." to match the selected route order or group."
+    else "Enter the same sequence name on all selected checkpoints, for example main."
+   dialog:label(field.." · Current value: "..display(issue.current)..". "..guidance)
+   targets()
+  else
+   local text=issue.message
+   if issue.spec then
+    local field=issue.spec
+    local values={}
+    for _,value in field.values or {} do table.insert(values,display(value)) end
+    local acceptable=if field.min then string.format("%s to %s%s",field.min,field.max,if field.kind=="integer" then " (whole numbers)" else "")
+     elseif field.values then table.concat(values,", ") elseif field.kind=="boolean" then "On or Off" else "an available selection"
+    text=((if issue.goal then Sections.objectiveLabels[issue.key] else Sections.labels[issue.key]) or field.label).." · Current value: "..display(issue.current)..". Choose "..acceptable.."."
+   elseif issue.current then text..=" Current values: "..display(issue.current).."." end
+   dialog:label(text)
+   if issue.add then add(issue.kind) end
+   compactAction(dialog,"Open Game Rules",function()
+    if issue.goal then self:goal(issue.goal)
+    else
+     local tab=if issue.code=="raceRules" then "Objectives" else "Match"
+     for _,group in Sections.list do
+      for _,key in group.ids do
+       if issue.key==key or issue.key==key.."TeamA" or issue.key==key.."TeamB" then tab=group.tab;break end
+      end
+     end
+     self:page(tab)
+    end
+   end)
+  end
+ end)
+end
+
 function Editor:page(page,selectedId)
  if page=="Scoring & objectives" or page=="Racing" then page="Objectives" end
  local dialog=self.dialog
@@ -1431,11 +1593,35 @@ function Editor:page(page,selectedId)
  if page=="Readiness" then
   self:detail("SETUP CHECKLIST · "..game.name,function() self:page("Match") end,"Game Rules")
   self:refresh(self.owner:selected())
-  section(dialog,"Readiness",function()
-   for _,item in self.readiness.invalid do dialog:label("Review · "..item) end
-   for _,item in self.readiness.missing do dialog:label(item) end
-   if self.readiness.ready then dialog:label("Ready for a competitive test. The server checks deployment and course geometry at launch.") end
-  end)
+  for _,issue in self.readiness.details do self:readinessIssue(issue) end
+  if self.readiness.ready then
+   local status=dialog:label("Checking deployment and zone layout for the enabled match formats…")
+   dialog:send("ArenaTestOptions",self:testInput(),function(response)
+    if not status:IsDescendantOf(dialog.list) or self.contexts.active~=game.id then return end
+    local mode=response.modes and response.modes[1]
+    if not mode then status.Text="Use Test → Test this game to check deployment and zone layout when Arena testing is available.";return end
+    local passed=true
+    for _,id in Formats.ids(self:mode().formats) do
+     local format=mode.formats[id]
+     if not format then passed=false;continue end
+     if format.eligible then continue end
+     passed=false
+     for _,detail in format.diagnostics or {} do
+      detail.format=Formats.label(id)
+      self:readinessIssue(detail)
+     end
+     if #(format.diagnostics or {})<#format.issues then
+      dialog:label(Formats.label(id).." needs further review. Open Game Rules and check the format, objectives, and zone assignments before testing.")
+     end
+    end
+    status.Text=if passed then "Setup checks passed for the enabled formats." else "Review the format checks below."
+   end,nil,function()
+    if status.Parent then
+     status.Text="The draft checklist passed. Review the Race course, match format and objectives if Arena cannot check the draft, then run Test this game."
+     dialog.status.Text=""
+    end
+   end)
+  end
   self:detailAction("Publish game",function() self:publication() end)
   return
  end
@@ -1681,6 +1867,18 @@ function Editor:goal(id,advanced,redraw,position)
       self:targets(targetId,function() self:goal(id,advanced) end)
      end)
     end
+    local compatible=target and spec.objectives and table.find(spec.objectives.capabilities,target.capability)
+     and (not spec.objectives.cardinalities or table.find(spec.objectives.cardinalities,target.cardinality))
+    if not compatible or #(goal.objectives or {})>(spec.objectives and spec.objectives.max or 0) then
+     compactAction(dialog,if target then "Remove target group · "..target.name else "Remove unavailable target group",function()
+      self:change(function(_,draft)
+       local current=find(draft.goals,id)
+       local position=table.find(current.objectives,targetId)
+       if position then table.remove(current.objectives,position) end
+      end)
+      reload()
+     end)
+    end
    end
    if spec.objectives and #(goal.objectives or {})<spec.objectives.max then
     compactAction(dialog,"Add target group",function() self:targetKinds(id,spec.objectives.capabilities,advanced) end)
@@ -1701,8 +1899,21 @@ function Editor:goal(id,advanced,redraw,position)
    end
    if #visible>0 then section(dialog,group,function() for _,key in visible do parameter(key,true) end end) end
   end
-  if index>1 then
+  if index>1 or #(goal.dependsOn or {})>0 then
    section(dialog,"Prerequisites",function()
+    for _,dependency in goal.dependsOn or {} do
+     local prerequisite,position=find(definition.goals,dependency)
+     if not position or position>=index then
+      compactAction(dialog,if prerequisite then "Remove prerequisite · "..prerequisite.name else "Remove unavailable prerequisite",function()
+       self:change(function(_,draft)
+        local current=find(draft.goals,id)
+        local at=table.find(current.dependsOn,dependency)
+        if at then table.remove(current.dependsOn,at) end
+       end)
+       reload()
+      end)
+     end
+    end
     for n=1,index-1 do
      local prerequisite=definition.goals[n]
      self:valueRow("After "..prerequisite.name,"Requires the earlier objective to complete before this objective becomes eligible.",{kind="boolean"},
@@ -1793,6 +2004,7 @@ function Editor:targets(id,back)
   end
  end
  for _,marker in (self.owner.state.document.gameplay or {}).markers or {} do
+  if marker.modeId and marker.modeId~=game.id then continue end
   local capability=Config.markerCapabilities[marker.kind]
   if capability==requirement.capability then
    table.insert(entries,{id=marker.id,name=marker.name or targetType,sequence=marker.properties.sequence,position=marker.position})
@@ -1978,6 +2190,34 @@ function Editor:selection(id)
      end
     end)
    end,{caption=function(team) return if team=="Individual" then "Individual" else Config.teamName(self:active(),team) end})
+  end
+  if entry.kind=="RaceRecovery" then
+   local route=self:mode().rules.raceRoute
+   local bound=route and (game.bindings or {})[route] or {}
+   local markers=Markers.list(self.owner.state.document)
+   local stages={}
+   for _,marker in markers do
+    if marker.kind=="RaceCheckpoint" and table.find(bound,marker.id) then
+     stages[Objectives.checkpointKey(marker.id,marker.properties.checkpointGroup)]=true
+    end
+   end
+   local options,labels={""},{[""]="Choose a checkpoint"}
+   for _,marker in markers do
+    if marker.kind=="RaceCheckpoint" and (not marker.modeId or marker.modeId==game.id)
+     and stages[Objectives.checkpointKey(marker.id,marker.properties.checkpointGroup)] then
+     table.insert(options,marker.id)
+     labels[marker.id]=Markers.label(marker)
+    end
+   end
+   local checkpoint=entry.properties.checkpointId or ""
+   self:valueRow("Recovery checkpoint","Choose a checkpoint already bound to the ordered race course.",
+    {kind="enum",values=options},checkpoint,function(value)
+     self:change(function() end,function(document)
+      for _,marker in Markers.list(document) do
+       if marker.id==id then Markers.set(marker,"checkpointId",value);break end
+      end
+     end)
+    end,{caption=function(value) return labels[value] or "Unavailable checkpoint" end})
   end
   local suggested=markerGoal[entry.kind] or (self:canBindAsset(entry) and "DestroyTargets")
   if suggested then

@@ -20,6 +20,8 @@ This is private saving, not public world publishing or multiplayer invitations.
    **World Editor → My Worlds → Save** should say **Saved to world service**,
    with a revision. Stop Play, restart, and Open the world to verify persistence.
 
+Terrain paint is saved in the optional `settings.terrain.markings` map. The HTTP validator accepts up to 1,024 in-bounds 2-stud cells with packed RGB values from 0 to 16,777,215. Terrain speed preferences are stored in optional `settings.terrain.speed` and `settings.terrain.speedCells`. The HTTP validator accepts 0–200% and uses −1 for inherited painted cells. Deploy the updated API validator before saving painted worlds or terrain speed settings.
+
 Keys belong only in Roblox's secret settings and the API's environment, not game
 scripts, replicated storage, world exports or Git. Missing credentials/disabled
 HTTP produce an actionable error and leave the draft available; there is no

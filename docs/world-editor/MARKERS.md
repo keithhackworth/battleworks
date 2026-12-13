@@ -6,11 +6,19 @@ Gameplay markers are editor metadata. They have no physical collision and are au
 
 ## Placement and ownership
 
-The Gameplay Markers tool lists marker types directly. Hover or focus a marker type to preview its purpose in the bottom status bar. The status bar restores the latest editor message when the preview ends. The Place button stays visible above the independently scrolling marker list. Numbered starts retain their count and placement semantics; five starts remain the legacy play-test acceptance minimum, with three tanks per start. Every marker can be placed on terrain or on a solid asset. Placement stores fitted support height, and spawn/recovery validation checks support under the full tank footprint. Unsupported snap previews retain the last valid position. Duplicate and Delete use normal world history; View can hide marker geometry and labels.
+The Gameplay Markers tool groups placement choices under Racing, Falling Bridges, King of the Hill, Team Deathmatch, Ravine Top/Bottom and General-purpose. It opens the relevant section when the effective game configuration changes, or General-purpose in Global. An author can expand any section. Repeated marker types share placement, selection and history. Required options are interchangeable ways to supply team deployment capacity. The first item of each game section opens a scrollable setup guide while preserving the editor context and placement selection. Hover or focus a marker type to preview its purpose in the bottom status bar. The status bar restores the latest editor message when the preview ends. The Place button stays visible above the independently scrolling marker list. Numbered starts retain their count and placement semantics; five starts remain the legacy play-test acceptance minimum, with three tanks per start. Every marker can be placed on terrain or on a solid asset. Placement stores fitted support height, and spawn/recovery validation checks support under the full tank footprint. Unsupported snap previews retain the last valid position. Duplicate and Delete use normal world history; View can hide marker geometry and labels.
 
 Selected markers expose X, Z, heading, and registered properties. Heading can be edited numerically or with the horizontal rotation ring. Team spawns show team color and heading; checkpoints show order and travel direction. A ground marker is a non-colliding sign at terrain/fitted support height with editable text, width, depth, and heading; play-facing text is broadcast-filtered.
 
 Marker identity is stable across rename and move. Deleting an asset removes any objective link in the same undoable edit. Asset objectives have a stable ID and optional team and game-mode scope. Validation provides a locate action for incompatible or missing marker bindings.
+
+## Race marker sizing
+
+Select Race start, Race checkpoint, or Race finish and choose **Resize**. Drag the red handle to widen or narrow the gate around its center, or enter **Gate width** in the inspector. Checkpoint and finish markers also have blue depth and green height handles. Height changes keep the base fixed. Dragging uses the existing grid and undo behavior. The start marker places a racer at its position. Its width does not add extra starting positions.
+
+For a checkpoint or finish gate on a hill, choose **Move** and drag the green Y handle to raise or sink the entire gate while keeping X/Z and gate dimensions fixed. **Support elevation** sets the gate base directly in studs. Clear it to follow the terrain again. Horizontal dragging fits the gate to the surface again.
+
+Lap count belongs to the named game. Open **Game Rules → Objectives → Race start & timing → Laps to finish**. Enable racing, bind the ordered checkpoint route and finish line, and set the number of laps there.
 
 ## Objective markers
 
@@ -19,6 +27,8 @@ Marker identity is stable across rename and move. Deleting an asset removes any 
 Checkpoints are non-colliding volumes with instance name, width, depth, height, and yaw. Ordered routes use authored sequence ID/order or explicit binding order. A participant must enter the next checkpoint; an early later checkpoint does not advance progress, and one continuous overlap counts once. Equivalent-checkpoint groups represent one stage. Direction, forward/reverse completion, lap, alternating, restartable, repeatable, points recipient, and destruction/respawn reset behavior are configured by the objective contract in [Arena gameplay](../arena/GAMEPLAY.md). A detected position discontinuity clears the attempt; earned points remain until match restart.
 
 Scoring and occupancy zones use the same transform and binding workflow. Zone entry scoring binds **Scoring zone** markers. **Objective zone** markers provide destination targets. The target picker reports an incompatible marker by name when a search finds it. Objective editing is scoped to one selected objective, and reset events, eligibility, scoring, occupancy, and finish outcome remain independently configurable.
+
+The Race recovery marker exposes a named checkpoint picker in **Object actions → Gameplay rules**. It lists gates from the bound course, including equivalent gates in a bound stage. A recovery point belongs to one stage and must sit on safe support within the shared recovery distance on the approach side of its selected gate.
 
 ## Verification
 

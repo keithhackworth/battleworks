@@ -12,6 +12,14 @@ Drafts may save with incomplete competitive requirements and may run in a privat
 
 Automated checks cover document/compiler/geometry/server integration and lifecycle. Native Studio verification remains required for viewport/input behavior, Save & Play, two-client isolation, team/objective/spawn behavior, publication pinning, and live physics/rendering. A native gap is not permission to weaken an automated invariant.
 
+## Setup checklist
+
+The named game's Setup checklist shows draft diagnostics for enabled formats, rule values, target bindings and deployment capacity. Target cards distinguish unplaced markers from existing markers that still need to be selected. Cards use the marker inspector's display labels and show the current and required values where the validator supplies them.
+
+**Select** closes the checklist, reveals and focuses the named object, and opens the inspector. **Add Zone** arms ordinary marker placement. It supplies the required team, group capacity or ordered checkpoint properties when the requirement determines them. The author chooses the location and confirms placement. Objective targets are committed separately through **Choose targets** and **Apply targets**.
+
+When the draft requirements pass, the checklist requests format checks through Arena test options. Compatibility and deployment attach entity references and measured requirements to geometry diagnostics. The checklist resolves those references to displayed names and provides corrective actions. The same checks still run at launch and publication.
+
 ## Test modes
 
 | Mode | Revision source | Competitive requirements | Persistence and authority |

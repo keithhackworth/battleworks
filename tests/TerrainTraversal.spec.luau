@@ -206,3 +206,41 @@ do
  local safe=Settings.spawn(world,"Rattler",1,{},compact)
  assert(safe.Magnitude>0 and not Settings.deepWater(world,safe,compact),"the same model with a compact hull skips its deep-water spawn")
 end
+
+do
+ local terrain=Heightfield.new(160,160)
+ terrain.speed={Grass=35,Mud=20}
+ local track=Environment.create(Vector2.new(160,160))
+ track.rocks={};track.logs={};track.trees={};track.zones={}
+ track.terrainSettings={terrain=terrain,width=160,depth=160,ground={material="Grass"}}
+ local origin=Vector3.zero
+ local function driveAt(kind,x)
+  local tank=Sim.new(Vector3.new(x,0,0),kind)
+  tank.drivePerformance=.5
+  local throttle=Input.neutral()
+  throttle.throttle=1
+  for _=1,60 do
+   local point=tank.position
+   Sim.moveBody(tank,throttle,1/60,Vector2.new(160,160),track)
+   tank.position=point
+  end
+  return tank.speed,Components.get(tank).Drivetrain.Speed
+ end
+ Heightfield.paint(terrain,160,160,origin,0,5,nil,120)
+ Heightfield.paint(terrain,160,160,Vector3.new(-20,0,0),0,2)
+ for _,kind in {"Boomer","Rattler"} do
+  local speed,rated=driveAt(kind,20)
+  assert(math.abs(speed-rated*.5*.35)<.01,"grass limits powered max speed independently of bus allocation")
+  speed,rated=driveAt(kind,0)
+  assert(math.abs(speed-rated*.5*1.2)<.01,"painted boost raises powered top speed for either drivetrain")
+  speed,rated=driveAt(kind,-20)
+  assert(math.abs(speed-rated*.5*.2)<.01,"mud uses its own speed limit")
+ end
+ local _,_,_,_,profile,limit=Environment.sample(track,-20,0)
+ assert(limit==20 and profile.staticFriction==Materials.withTraction(Materials.fromMaterial("Mud")).staticFriction)
+ Heightfield.paint(terrain,160,160,origin,0,0)
+ assert(select(6,Environment.sample(track,0,0))==35,"clearing a boost restores the base ground speed")
+ Heightfield.validate(terrain,160,160)
+ assert(Heightfield.resize(terrain,160,160,120,120).speed.Mud==20)
+ print("Terrain speed caps and boosts preserve separate traction and bus behavior")
+end

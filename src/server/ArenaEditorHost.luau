@@ -50,11 +50,11 @@ function Host.checkDeployment(world,modeId,teams,vehicles,maxPlayers,rules)
  local points=deployment(world.document,modeId,racing)
  local ok,authored=pcall(Specific.compile,world.document,modeId,Specific.geometry(world.bodies))
  if not ok then return false,tostring(authored) end
- if #authored>0 and racing then return false,"Specific Tank Starts are unavailable in race formats" end
+ if #authored>0 and racing then return false,"Specific Tank Starts are unavailable in race formats",{code="specificRace",entity=authored[1].markerId,team=authored[1].team and teams[authored[1].team] and authored[1].team} end
  for _,entry in authored do
   local key=entry.team or false
   if entry.team and not teams[entry.team] or not entry.team and not maxPlayers then
-   return false,entry.markerId..": choose a team for this format"
+   return false,entry.markerId..": choose a team for this format",{code="team",entity=entry.markerId,current=entry.team}
   end
   points[key]=points[key] or {}
   table.insert(points[key],entry.pose)
@@ -190,15 +190,18 @@ function Host:create(config)
   for _,candidate in config.participants do if candidate.id==id then slot=candidate;break end end
   local pose=start.pose
   if checkpoint then
-   local checkpointId=checkpoint
-   for _,marker in Markers.list(config.world.document) do
-    if marker.kind=="RaceCheckpoint" and Objectives.checkpointKey(marker.id,marker.properties.checkpointGroup)==checkpoint then
-     checkpointId=marker.id;break
+   local document=config.world.document
+   for _,marker in Markers.list(document) do
+    if marker.kind~="RaceRecovery" or (marker.modeId and marker.modeId~=config.mode.id) then continue end
+    local gate
+    for _,candidate in Markers.list(document) do
+     if candidate.kind=="RaceCheckpoint" and candidate.id==marker.properties.checkpointId
+      and (not candidate.modeId or candidate.modeId==config.mode.id) then
+      gate=candidate
+      break
+     end
     end
-   end
-   for _,marker in Markers.list(config.world.document) do
-    if marker.kind=="RaceRecovery" and marker.properties.checkpointId==checkpointId and
-     (not marker.modeId or marker.modeId==config.mode.id) then
+    if gate and Objectives.checkpointKey(gate.id,gate.properties.checkpointGroup)==checkpoint then
      local settings=config.world.document.settings
      local x,z=marker.position[1],marker.position[3]
      pose={x=x,z=z,y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z),

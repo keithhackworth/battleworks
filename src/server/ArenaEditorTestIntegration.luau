@@ -91,17 +91,17 @@ function Integration.install(options)
   if runtime and runtime.occupant then return nil,"Wait until the owned tank is vacant" end
   return options.resolveOwned(profile.record,tankId)
  end
- local function stock(model,kind,rules)
+ local function stock(model,kind,rules,program)
   local assembly=Assemblies[model]
   if not assembly then return nil,"Select a supported stock tank" end
   local vehicle=Components.resolve(assembly)
   local hardware=BusLimits.fitStock(Hardware.default(vehicle.Computer.Tier,vehicle),rules)
-  local source=if kind=="Bunny" then Programs[1].source else nil
+  local source=if kind=="Bunny" then (program or Programs[1]).source else nil
   if source then
    local program=assert(Compatibility.parse(source))
    if not Compatibility.validate(program,vehicle,hardware).ok then return nil,"Stock Bunny program is incompatible with the selected tank" end
   end
-  return {model=model,assembly=Components.encodeAssembly(assembly),hardware=hardware,source=source,name=model}
+  return {model=model,assembly=Components.encodeAssembly(assembly),hardware=hardware,source=source,name=if program then program.name else model}
  end
  worlds.arenaHost=host
  worlds.arenaTests=Sessions.new({
@@ -228,9 +228,47 @@ function Integration.install(options)
   end,
   forget=function(match) worlds.arenaTests.matches[match.config.id]=nil end,
  })
- if coordinator then
+ if coordinator or not options.distributed then
+  local queueTransport=transport
+  if not queueTransport then
+   local records,snapshots={},{}
+   queueTransport={
+    options={snapshots={
+     put=function(_,key,value,ttl)
+      local now=os.time()
+      for id,snapshot in snapshots do if snapshot.expires<=now then snapshots[id]=nil end end
+      snapshots[key]={value=Data.copy(value),expires=now+ttl}
+     end,
+     get=function(_,key)
+      local snapshot=snapshots[key]
+      if snapshot and snapshot.expires>os.time() then return Data.copy(snapshot.value) end
+     end,
+    }},
+    read=function(_,key) return Data.copy(records[key]) end,
+    change=function(_,key,_,transform)
+     local result=transform(Data.copy(records[key]),os.time())
+     if result then records[key]=Data.copy(result) end
+     return result
+    end,
+    assigned=function() return nil end,
+   }
+  end
   worlds.arenaPublic=Public.new({
-   transport=transport,coordinator=coordinator,job=game.JobId,place=game.PlaceId,clock=os.time,id=setup.newId,setup=setup,
+   transport=queueTransport,coordinator=coordinator or {},job=game.JobId,place=game.PlaceId,clock=os.time,id=setup.newId,setup=setup,
+   localLaunch=if coordinator then nil else function(config,runtime)
+    local members={}
+    for _,slot in config.participants do
+     if slot.userId then
+      assert(not worlds.arenaPrivate.members[slot.userId],"A participant joined another match")
+      members[slot.userId]={team=slot.team,tankId=slot.tankId}
+     end
+    end
+    local lobby={id=config.id,host=config.hostUserId,members=members,invites={},bots={},rules=config.rules,
+     mode={name=config.mode.name},format=config.format,world={name=config.world.document.name}}
+    lobby.match=worlds.arenaPrivate.options.launch(config,runtime,lobby,{})
+    for user in members do worlds.arenaPrivate.members[user]=lobby end
+    return lobby.match
+   end,
    service=function()return assert(worlds.arenaPublicationService,"Arena publication service unavailable")() end,
    name=worlds.arenaPrivate.options.name,present=worlds.arenaPrivate.options.present,
    notify=function(actor,id)
@@ -243,6 +281,21 @@ function Integration.install(options)
     local profile=session and session.appearance
     return profile and profile.record and profile.record.tanks[tankId]~=nil
    end,
+   fillAfter=30,
+   bot=function(resolved,team,random)
+    local combinations={}
+    for _,model in {"Boomer","Rattler"} do
+     for _,program in Programs do table.insert(combinations,{model=model,program=program}) end
+    end
+    while #combinations>0 do
+     local index=math.clamp(math.floor(random()*#combinations)+1,1,#combinations)
+     local choice=table.remove(combinations,index)
+     local tank=stock(choice.model,"Bunny",resolved.checked.rules,choice.program)
+     if tank and (not resolved.runtime.validateTank or resolved.runtime.validateTank(tank,resolved.mode,resolved.checked.rules,{kind="Bunny",team=team})) then
+      return tank
+     end
+    end
+   end,
    capacity=options.queueCapacity,voteDuration=options.voteDuration,worldCandidates=options.worldCandidates,
    busy=function(actor)
     return worlds.arenaPrivate.members[actor]~=nil or worlds.arenaTests:matchFor(actor)~=nil
@@ -251,6 +304,8 @@ function Integration.install(options)
    acceptance=options.acceptanceTimeout or 20,preparation=options.preparationTimeout or 90,
    allocation=60,timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
   })
+ end
+ if coordinator then
   transport.options.onActive=function(record)
    if record.origin.public then worlds.arenaPublic.queue:close(record.id) end
   end

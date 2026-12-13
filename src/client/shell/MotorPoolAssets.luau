@@ -21,6 +21,7 @@ local function outline(parent,color)
  local border=Instance.new("UIStroke")
  border.Color=color;border.Thickness=1;border.ApplyStrokeMode=Enum.ApplyStrokeMode.Border;border.Parent=parent
  local corner=Instance.new("UICorner");corner.CornerRadius=UDim.new(0,5);corner.Parent=parent
+ return border
 end
 local function icon(parent,name,size,position)
  local image=Skin.icon(parent,name,size,position);image.ImageColor3=Skin.gold
@@ -55,12 +56,14 @@ local Assets={}
 function Assets.mount(frame,ui,request,openTank,openPrograms,onFleetSave)
  local selected,category,packageCategory,editing,deletePending,search,selectedAsset
  local connections,previews={},{}
+ local clearInventoryDetail
  local alive=true
  local fleetPage=1
  local inventoryPage,categoryScroll,selectedInstanceId=1,0,nil
  local cachedRoster,cachedCollections
  local fleetDraft,packageNameField,fleetPicker
  local function clear()
+  if clearInventoryDetail then clearInventoryDetail();clearInventoryDetail=nil end
   if fleetPicker then fleetPicker:close();fleetPicker=nil end
   if editing and packageNameField then editing.name=packageNameField.Text end
   packageNameField=nil
@@ -72,10 +75,10 @@ function Assets.mount(frame,ui,request,openTank,openPrograms,onFleetSave)
  local function connect(event,handler)
   table.insert(connections,event:Connect(handler))
  end
- local function button(parent,name,title,callback)
+ local function button(parent,name,title,callback,scope)
   local item=ui.control(parent,"TextButton",name,title)
   item.Size=UDim2.new(1,-12,0,34)
-  connect(item.Activated,callback)
+  if scope then table.insert(scope,item.Activated:Connect(callback)) else connect(item.Activated,callback) end
   return item
  end
  local function label(parent,title,height)
@@ -193,9 +196,16 @@ function Assets.mount(frame,ui,request,openTank,openPrograms,onFleetSave)
   local selected=grouped[selectedAsset] or items[1]
   if not selected then label(results,"No owned assets match this search.");return end
   selectedAsset=selected.key
-  local selectedInstance=selected.instances[1]
-  for _,item in selected.instances do if item.id==selectedInstanceId then selectedInstance=item;break end end
-  selectedInstanceId=selectedInstance.id
+  local cards={}
+  local detailConnections={}
+  local detailPreview
+  local renderDetail
+  clearInventoryDetail=function()
+   for _,connection in detailConnections do connection:Disconnect() end
+   table.clear(detailConnections)
+   if detailPreview then detailPreview:destroy();detailPreview=nil end
+   for _,child in detail:GetChildren() do if child:IsA("GuiObject") then child:Destroy() end end
+  end
   local pageSize=5
   local pages=math.max(1,math.ceil(#items/pageSize))
   inventoryPage=math.clamp(inventoryPage,1,pages)
@@ -203,9 +213,19 @@ function Assets.mount(frame,ui,request,openTank,openPrograms,onFleetSave)
    local row=items[i]
    local item=row.instances[1]
    local active=row==selected
-   local card=button(results,"InventoryAsset_"..item.id,"",function()selectedAsset=row.key;selectedInstanceId=nil;show(route,true)end)
+   local card=button(results,"InventoryAsset_"..item.id,"",function()
+    if row==selected then return end
+    selected=row
+    selectedAsset=row.key
+    selectedInstanceId=nil
+    for key,view in cards do
+     view.button.BackgroundColor3=if key==selectedAsset then palette.selection else palette.panel
+     view.border.Color=if key==selectedAsset then Skin.gold else Skin.edge
+    end
+    renderDetail()
+   end)
    card.Size=UDim2.new(1,-8,0,84);card.BackgroundColor3=if active then palette.selection else palette.panel
-   outline(card,if active then Skin.gold else Skin.edge)
+   cards[row.key]={button=card,border=outline(card,if active then Skin.gold else Skin.edge)}
    local well=Skin.inset(card,"EquipmentWell")
    well.BackgroundColor3=military.Input
    well.Position=UDim2.fromOffset(6,6);well.Size=UDim2.fromOffset(83,72)
@@ -223,56 +243,71 @@ function Assets.mount(frame,ui,request,openTank,openPrograms,onFleetSave)
   end
   if inventoryPage>1 then button(results,"PreviousInventoryPage","‹  Previous page",function()inventoryPage-=1;show(route,true)end) end
   if inventoryPage<pages then button(results,"NextInventoryPage","Next page  ›",function()inventoryPage+=1;show(route,true)end) end
-  label(detail,selected.name,32)
-  local stage=Skin.inset(detail,"AssetPreview")
-  stage.Size=UDim2.new(1,-8,0,144)
-  if not model(stage,selected.catalog,selectedInstance) then icon(stage,categoryIcons[category] or "item",UDim2.fromOffset(48,48),UDim2.new(.5,-24,.5,-24)) end
-  local stats=specification(selected.catalog)
-  if stats~="" then label(detail,stats,42) end
-  if group=="programs" then
-   button(detail,"EditInventoryProgram","Open in BW Editor",function()openPrograms(selectedInstance.id)end)
-   local programName=field(detail,"ManageBWProgramName","Program name",selectedInstance.name)
-   local status=label(detail,"",40)
-   local pendingDelete=false
-   local function manage(operation)
-    local result=request("ProgramLibrary",operation,{id=selectedInstance.id,revision=selectedInstance.revision,
-     name=programName.Text,confirm=operation=="Delete"})
-    if result.ok then
-     if result.program then selectedAsset=result.program.id;selectedInstanceId=result.program.id end
-     show(route)
-    else status.Text=result.message end
-   end
-   button(detail,"RenameInventoryProgram","Rename",function()manage("Rename")end)
-   button(detail,"DuplicateInventoryProgram","Duplicate",function()manage("Duplicate")end)
-   local remove
-   remove=button(detail,"DeleteInventoryProgram","Delete…",function()
-    if pendingDelete then manage("Delete");return end
-    pendingDelete=true;remove.Text="Confirm delete"
-    status.Text="Delete this library copy? Working source is retained."
-   end)
-   button(detail,"CancelInventoryProgramDelete","Cancel deletion",function()
-    pendingDelete=false;remove.Text="Delete…";status.Text=""
-   end)
+  local function detailButton(name,title,activate)
+   return button(detail,name,title,activate,detailConnections)
+  end
+  renderDetail=function(keepPosition)
+   local position=if keepPosition then detail.CanvasPosition else Vector2.zero
+   clearInventoryDetail()
+   local selectedInstance=selected.instances[1]
+   for _,item in selected.instances do if item.id==selectedInstanceId then selectedInstance=item;break end end
+   selectedInstanceId=selectedInstance.id
+   label(detail,selected.name,32)
+   local stage=Skin.inset(detail,"AssetPreview")
+   stage.Size=UDim2.new(1,-8,0,144)
+   detailPreview=equipmentPreview(stage,selected.catalog,selectedInstance)
+   if not detailPreview then icon(stage,categoryIcons[category] or "item",UDim2.fromOffset(48,48),UDim2.new(.5,-24,.5,-24)) end
+   local stats=specification(selected.catalog)
+   if stats~="" then label(detail,stats,42) end
+   if group=="programs" then
+    detailButton("EditInventoryProgram","Open in BW Editor",function()openPrograms(selectedInstance.id)end)
+    local programName=field(detail,"ManageBWProgramName","Program name",selectedInstance.name)
+    local status=label(detail,"",40)
+    local pendingDelete=false
+    local function manage(operation)
+     local result=request("ProgramLibrary",operation,{id=selectedInstance.id,revision=selectedInstance.revision,
+      name=programName.Text,confirm=operation=="Delete"})
+     if result.ok then
+      if result.program then selectedAsset=result.program.id;selectedInstanceId=result.program.id end
+      show(route)
+     else status.Text=result.message end
+    end
+    detailButton("RenameInventoryProgram","Rename",function()manage("Rename")end)
+    detailButton("DuplicateInventoryProgram","Duplicate",function()manage("Duplicate")end)
+    local remove
+    remove=detailButton("DeleteInventoryProgram","Delete…",function()
+     if pendingDelete then manage("Delete");return end
+     pendingDelete=true;remove.Text="Confirm delete"
+     status.Text="Delete this library copy? Working source is retained."
+    end)
+    detailButton("CancelInventoryProgramDelete","Cancel deletion",function()
+     pendingDelete=false;remove.Text="Delete…";status.Text=""
+    end)
 
-  else
-   label(detail,"OWNED INSTANCES  ·  "..#selected.instances)
-   for i,item in selected.instances do
-    local location=if item.assigned then item.assigned.name.." · "..item.assigned.slot else "Available"
-    local instance=button(detail,"EquipmentInstance_"..item.id,("%02d   %s"):format(i,location),function()selectedInstanceId=item.id;show(route,true)end)
-    instance.TextXAlignment=Enum.TextXAlignment.Left
-    instance.BackgroundColor3=if item==selectedInstance then palette.selection else palette.panel
-    outline(instance,if item==selectedInstance then Skin.gold else Skin.edge)
+   else
+    label(detail,"OWNED INSTANCES  ·  "..#selected.instances)
+    for i,item in selected.instances do
+     local location=if item.assigned then item.assigned.name.." · "..item.assigned.slot else "Available"
+     local instance=detailButton("EquipmentInstance_"..item.id,("%02d   %s"):format(i,location),function()
+      if selectedInstanceId~=item.id then selectedInstanceId=item.id;renderDetail(true) end
+     end)
+     instance.TextXAlignment=Enum.TextXAlignment.Left
+     instance.BackgroundColor3=if item==selectedInstance then palette.selection else palette.panel
+     outline(instance,if item==selectedInstance then Skin.gold else Skin.edge)
+    end
+    label(detail,"CONFIGURE SELECTED INSTANCE")
+    for _,tank in roster.tanks or {} do
+     local installed=selectedInstance.assigned and selectedInstance.assigned.id==tank.id
+     detailButton("Equip_"..selectedInstance.id.."_"..tank.id,(if installed then "Manage on " else "Configure on ")..tank.name,
+      function()openTank(tank.id,"Equipment",if installed then selectedInstance.assigned.slot else selected.catalog.Type,selectedInstance.id)end)
+    end
    end
-   label(detail,"CONFIGURE SELECTED INSTANCE")
-   for _,tank in roster.tanks or {} do
-    local installed=selectedInstance.assigned and selectedInstance.assigned.id==tank.id
-    button(detail,"Equip_"..selectedInstance.id.."_"..tank.id,(if installed then "Manage on " else "Configure on ")..tank.name,
-     function()openTank(tank.id,"Equipment",if installed then selectedInstance.assigned.slot else selected.catalog.Type,selectedInstance.id)end)
+   for _,collection in collections do
+    if table.find(collection.members[group],selectedInstance.id) then label(detail,"Package  ·  "..collection.name) end
    end
+   detail.CanvasPosition=position
   end
-  for _,collection in collections do
-   if table.find(collection.members[group],selectedInstance.id) then label(detail,"Package  ·  "..collection.name) end
-  end
+  renderDetail()
  end
  local function packages(roster,collections)
   local rail=column("PackageList",0,.29)

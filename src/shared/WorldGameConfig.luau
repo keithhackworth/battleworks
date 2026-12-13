@@ -127,66 +127,176 @@ end
 function Config.readiness(document,game,schema,defaults)
  local mode=Config.prepare(game,defaults)
  local rules=defaultRules(mode,schema)
- local missing,invalid={},{}
+ local missing,invalid,details={},{},{}
+ local function report(list,message,detail)
+  table.insert(list,message)
+  detail.message=message
+  table.insert(details,detail)
+ end
  if schema and schema.rules then
-  local ok,problem=pcall(Config.validateValues,game,schema)
-  if not ok then
-   local key=tostring(problem):match("Invalid value for ([%w_-]+)")
-   local field=key and schema.rules[key]
-   table.insert(invalid,field and ("Review "..field.label..".") or "Review the rules or objective values.")
+  for key,value in rules do
+   local field=schema.rules[key]
+   if field and not Rules.valueAllowed(field,value) then
+    report(invalid,"Review "..field.label..".",{code="rule",key=key,current=value,spec=field})
+   end
+  end
+  for _,goal in mode.goals or {} do
+   local handler=schema.goalHandlers[goal.kind]
+   for key,value in goal.parameters or {} do
+    local field=handler and handler.parameters and handler.parameters[key]
+    if field and not Rules.valueAllowed(field,value) then
+     report(invalid,"Review "..field.label..".",{code="goal",goal=goal.id,key=key,current=value,spec=field})
+    end
+   end
+  end
+  local ok=pcall(Config.validateValues,game,schema)
+  if not ok and #invalid==0 then
+   report(invalid,"Open Game Rules and review the match format and objective settings.",{code="rule"})
   end
  end
  local issues={}
- Objectives.validate(mode.objectiveRequirements,game.bindings or {},Objectives.candidates(document,game.id),issues)
- for _,issue in issues do
-  if issue:find(": bind ",1,true) then table.insert(missing,issue)
-  else table.insert(missing,"Review "..(issue:match("^[^:]+") or "an objective").." target bindings.") end
- end
- local goalIds,requirementIds={},{}
- for _,goal in mode.goals or {} do goalIds[goal.id]=true end
- for _,item in mode.objectiveRequirements do requirementIds[item.id]=true end
+ local candidates=Objectives.candidates(document,game.id)
+ Objectives.validate(mode.objectiveRequirements,game.bindings or {},candidates,issues,function(detail)
+  local requirement=detail.requirement
+  detail.bound=game.bindings and game.bindings[requirement.id] or {}
+  if detail.code=="bindingCount" or detail.code=="wrongTarget" then
+   if detail.code=="bindingCount" and requirement.cardinality=="Ordered" then
+    local group,consistent=nil,true
+    for index,id in ipairs(detail.bound) do
+     local candidate=candidates[id]
+     if not candidate or candidate.capability~="Checkpoint" or not candidate.group
+      or candidate.sequence~=index or (group and group~=candidate.group) then consistent=false;break end
+     group=candidate.group
+    end
+    if consistent and detail.current<512 then detail.properties={sequence=detail.current+1,group=group} end
+   end
+   local available=0
+   local stages={}
+   for _,candidate in candidates do
+    if candidate.capability~=requirement.capability then continue end
+    local stage=Objectives.checkpointKey(candidate.id,candidate.checkpointGroup)
+    if not stages[stage] then available+=1;stages[stage]=true end
+   end
+   detail.available=available
+  end
+  report(missing,issues[#issues],detail)
+ end)
+ local predecessors,requirements={},{}
+ for _,item in mode.objectiveRequirements do requirements[item.id]=item end
  for _,goal in mode.goals or {} do
   local spec=schema and schema.goalHandlers and schema.goalHandlers[goal.kind]
-  if spec and spec.objectives and #(goal.objectives or {})<spec.objectives.min then table.insert(missing,goal.name..": choose a target requirement.") end
-  for _,id in goal.objectives or {} do if not requirementIds[id] then table.insert(missing,goal.name..": choose a target requirement.") end end
-  for _,id in goal.dependsOn or {} do if not goalIds[id] then table.insert(missing,goal.name..": choose a prerequisite.") end end
+  local targets=spec and spec.objectives
+  local count=#(goal.objectives or {})
+  local function goalIssue(message)
+   report(missing,goal.name.." · "..message,{code="goal",goal=goal.id})
+  end
+  if targets and count<targets.min then
+   goalIssue(string.format("Target groups: %d selected, at least %d required. Use Add target group.",count,targets.min))
+  elseif spec and count>(targets and targets.max or 0) then
+   goalIssue(string.format("Target groups: %d selected, at most %d allowed. Remove the extra target groups.",count,targets and targets.max or 0))
+  end
+  for _,id in goal.objectives or {} do
+   local requirement=requirements[id]
+   if not requirement then goalIssue("A target group is missing. Remove unavailable target group, then use Add target group and bind compatible targets.")
+   elseif targets and (not table.find(targets.capabilities,requirement.capability)
+    or (targets.cardinalities and not table.find(targets.cardinalities,requirement.cardinality))) then
+    goalIssue("Remove target group "..requirement.name.." and use Add target group to choose a compatible replacement.")
+   end
+  end
+  for _,id in goal.dependsOn or {} do
+   if not predecessors[id] then
+    goalIssue("The prerequisite must appear earlier. In Advanced objective settings, move the prerequisite earlier, or remove it and choose an earlier objective.")
+   end
+  end
+  predecessors[goal.id]=true
+  if goal.kind=="ReachCheckpoints" then
+   local params=goal.parameters or {}
+   if Objectives.checkpointRepetition(params)=="Alternating" and params.direction~="Both" then
+    goalIssue("Route repetition is Alternating. Allow both directions or choose a different repetition setting.")
+   end
+   if goal.endsMatch and not params.completeGoal then
+    goalIssue("Can finish the match is On. Turn on goal completion or turn off Can finish the match.")
+   end
+  end
  end
- if rules.raceEnabled and ((rules.raceRoute or "")=="" or (rules.raceFinish or "")=="") then table.insert(missing,"Choose race checkpoints and a finish line.") end
+
+ if rules.raceEnabled then
+  for _,detail in Rules.raceTargetIssues(rules,mode.objectiveRequirements) do
+   if detail.key~="raceFailureZone" then
+    detail.add=true
+    for _,marker in Markers.list(document) do
+     if marker.kind==detail.kind and (not marker.modeId or marker.modeId==game.id) then detail.add=false;break end
+    end
+   end
+   report(missing,detail.message,detail)
+  end
+ end
  if not rules.raceEnabled then
-  for _,goal in mode.goals or {} do if goal.kind=="FinishRace" then table.insert(missing,goal.name..": enable racing.") end end
+  for _,goal in mode.goals or {} do if goal.kind=="FinishRace" then report(missing,goal.name.." requires Enable racing. Turn it on in Race course.",{code="raceRules"}) end end
  end
- if rules.raceEnabled and (rules.raceOutcome=="First" or rules.raceOutcome=="FirstTeam")
-  and ((rules.raceAttempts or 1)>1 or (rules.raceStagger or 0)>0) then
-  table.insert(invalid,"First finish needs simultaneous starts and a single attempt.")
+ if rules.raceEnabled and #invalid==0 and schema and schema.rules then
+  for _,detail in Rules.raceIssues(rules,mode.formats) do report(invalid,detail.message,detail) end
+ end
+ if not rules.raceEnabled then
+  for _,marker in Markers.list(document) do
+   if marker.modeId and marker.modeId~=game.id then continue end
+   if (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" or marker.kind=="SpecificTankStart")
+    and marker.team~="alpha" and marker.team~="bravo" then
+    report(invalid,"Assign the starting team.",{code="team",entity=marker.id,current=marker.team})
+   end
+  end
  end
  local tabs=schema or {formats={one_vs_one={teams={alpha=1,bravo=1}},two_vs_two={teams={alpha=2,bravo=2}},
   three_vs_three={teams={alpha=3,bravo=3}}},formatLimits={perTeam=6,total=12,individual=12}}
  for _,entry in mode.formats do
   local ok,shape=pcall(Formats.resolve,entry,tabs)
-  if not ok then table.insert(invalid,"Choose a valid player format.");continue end
-  if shape.maxPlayers and not rules.raceEnabled then table.insert(missing,"Enable racing or choose teams.");continue end
+  if not ok then report(invalid,"In Match, choose a preset or enter supported capacities when adding a custom format.",{code="format"});continue end
+  if shape.maxPlayers and not rules.raceEnabled then report(missing,"A No Teams format requires racing. Turn on Enable racing or replace the format with a team format under Match.",{code="raceRules"});continue end
+  if shape.maxPlayers then
+   local format=Formats.label(Formats.id(entry))
+   for _,goal in mode.goals or {} do
+    local params=goal.parameters or {}
+    local function formatIssue(message)
+     report(invalid,goal.name.." · "..message,{code="goal",goal=goal.id,format=format})
+    end
+    if goal.scope~="Everyone" and goal.scope~="EachParticipant" then
+     if goal.kind=="DestructionPoints" then
+      formatIssue("Tank destruction scoring uses teams. Remove this scoring objective or disable the No Teams format.")
+     else
+      formatIssue("Applies to uses teams. Choose Each participant or Everyone where available, or disable the No Teams format.")
+     end
+    end
+    if goal.kind=="ZoneEntryScoring" then
+     if params.recipient~="Individual" then formatIssue("Award points to must be Individual for No Teams. Select Individual.") end
+     if params.enteringTeam and params.enteringTeam~="AnyTeam" then formatIssue("Eligible entering team must be Any team for No Teams. Select Any team.") end
+    elseif goal.kind=="ReachCheckpoints" and type(params.points)=="number" and params.points>0 and params.attribution=="Team" then
+     formatIssue("Checkpoint points currently go to a team. Change points attribution to the participant, set points to 0, or disable the No Teams format.")
+    end
+   end
+  end
   local counts={}
   for _,marker in Markers.list(document) do
    if marker.modeId and marker.modeId~=game.id then continue end
    if rules.raceEnabled and marker.kind=="RaceStart" then
     local team=marker.team or "individual"
     counts[team]=(counts[team] or 0)+1
-   elseif not rules.raceEnabled and (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup") and marker.team then
+   elseif not rules.raceEnabled and (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" or marker.kind=="SpecificTankStart") and marker.team then
     counts[marker.team]=(counts[marker.team] or 0)+(marker.capacity or 1)
    end
   end
-  local prefix=if #mode.formats>1 then Formats.label(Formats.id(entry)).." · " else ""
-  if shape.maxPlayers and (counts.individual or 0)<shape.maxPlayers then
-   table.insert(missing,prefix.."Add "..shape.maxPlayers.." race starts without a team.")
+  local function deployment(team,required)
+   local current=counts[team or "individual"] or 0
+   if current>=required then return end
+   report(missing,"Add deployment positions.",{code="deployment",kind=if rules.raceEnabled then "RaceStart" else "TeamSpawn",
+    team=team,format=Formats.label(Formats.id(entry)),current=current,required=required})
   end
+  if shape.maxPlayers then deployment(nil,shape.maxPlayers) end
   for _,team in {"alpha","bravo"} do
-   local count=shape.teams[team]
-   if count and (counts[team] or 0)<count then
-    table.insert(missing,prefix..Config.teamName(game,team)..": add "..count..(if rules.raceEnabled then " race starts." else " tank starting positions."))
-   end
+   if shape.teams[team] then deployment(team,shape.teams[team]) end
   end
+
  end
- return {missing=missing,invalid=invalid,ready=#missing==0 and #invalid==0}
+ return {missing=missing,invalid=invalid,details=details,ready=#missing==0 and #invalid==0}
 end
 
 return Config

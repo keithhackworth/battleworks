@@ -1,5 +1,17 @@
 local Footlocker = {}
 
+-- The stretched metal panel has transparent corners and a raised rim.
+-- Keep dense workspaces inside its flat interior at every aspect ratio.
+function Footlocker.interior(parent)
+ local interior=Instance.new("Frame")
+ interior.Name="FootlockerInterior"
+ interior.BackgroundTransparency=1
+ interior.Position=UDim2.fromScale(.05,.055)
+ interior.Size=UDim2.fromScale(.90,.88)
+ interior.Parent=parent
+ return interior
+end
+
 function Footlocker.new(parent, theme, assets)
 	local root = Instance.new("Frame")
 	root.Name = "Footlocker"
