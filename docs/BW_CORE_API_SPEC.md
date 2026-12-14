@@ -6,13 +6,28 @@ Status: **Stage 1 implemented and automatically verified**. Native Studio accept
 
 `get_race_state()` is a one-tick, zero-argument, read-only query for the calling tank. In an active Arena race it provides `race_status`, `authorized`, `lap`, `total_laps`, `attempt`, `total_attempts`, `elapsed` in server seconds, `completed`, and `recovery_available`. It returns `raceUnavailable` outside a race. Wait for `authorized` before issuing movement commands. The Arena runs the program during countdown so it can wait for the server signal.
 
-The mode selects the available static course fields. None withholds geometry. Next provides `next_checkpoint`. Route also provides immutable zero-based `route`, assigned `start`, and `finish`. Static also provides `bounds` and an immutable zero-based `terrain` array of coarse course samples with `position` and `material`. A gate has `id`, `name`, and `position` with world `x`, `y`, and `z` in studs. Unavailable fields are null. Geometry is derived from the pinned course. The route is cached as an immutable BW value and contains no opponent positions, live hazards, or concealed assets.
+The mode selects the available static course fields. None withholds geometry. Next provides `next_checkpoint`. Route also provides immutable zero-based `route`, assigned `start`, and `finish`. Static also provides `bounds` and an immutable zero-based `terrain` array of coarse course samples with `position` and `material`. Each disclosed gate has `id`, `name`, world `position` in studs, authored `heading` in degrees, and `width`, `depth`, and `height` in studs. The dynamic `next_checkpoint` and `finish_gate` also include horizontal `distance` in studs and clockwise `relative_bearing` from the chassis. `checkpoint_progress` counts crossed gates on the current lap. `total_checkpoints` includes the finish and `completed_laps` counts completed laps. Under Next, `next_is_finish` identifies the finish when it becomes the next gate. Unavailable fields are null. Geometry is derived from the pinned course. The route is cached as an immutable BW value and contains no opponent positions, live hazards, or concealed assets.
 
 ```text
 race = get_race_state()
 while race.status == "success" and not race.authorized:
     wait_for_clock(get_clock().time + 0.2)
     race = get_race_state()
+```
+
+## Current game objectives (BW-047)
+
+`get_game_objectives()` returns a successful immutable snapshot with `count`, `timestamp` and a zero-based `objectives` array. The array is empty when the tank has no assigned objectives. It contains up to 32 entries. A race entry appears first when present. Other entries use current registered goal kinds and the same participant, team and shared subjects as the match. A locked goal carries its status, with target geometry withheld until the goal is active.
+
+Each entry includes `id`, `name`, `kind`, `objective_status`, `locked`, `progress` and `total` where defined. `target` holds the next known location, including dimensions, bearing and distance in the same format as a race gate. `alternate` can describe the other eligible endpoint of a bidirectional route. Equivalent markers share progression and use one representative location. Hold-zone goals expose a representative assigned occupancy zone. Goal types without an exposed spatial target report null. Race entries additionally supply `authorized`, `lap`, `total_laps`, `completed_laps`, `next_is_finish` and `finish` under the same disclosure rules as `get_race_state()`.
+
+```text
+game = get_game_objectives()
+if game.count > 0:
+    goal = game.objectives[0]
+    if goal.target != null:
+        print(goal.target.distance)
+        print(goal.target.relative_bearing)
 ```
 
 ## Runtime, values and authority
@@ -29,6 +44,8 @@ All calls have **zero arguments**, no named arguments and no best_effort paramet
 
 | Signature | Result payload in addition to status/reason | Cost |
 |---|---|---|
+| `get_game_objectives()` | Assigned goal snapshots, count and timestamp | 1 tick |
+| `get_race_state()` | Race state and permitted course geometry | 1 tick |
 | `get_weapon_speed()` | `kind: "projectile"`, `speed: number|null`, `units: "studs/second"` | 1 tick |
 | `get_current_coordinates()` | `x, y, z: number` | 1 tick |
 | `get_weapon_type()` | `weapon_type: string` (installed canonical ID, e.g. weapon.cannon) | 1 tick |

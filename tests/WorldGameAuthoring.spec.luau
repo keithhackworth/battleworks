@@ -731,6 +731,22 @@ do
 
  -- Run the normal named-game test setup with one human, one configured BW tank and one start line.
  local trial,game=fixture(3,"Circuit race")
+ local Terrain=require("WorldHeightfield")
+ local Environment=require("Environment")
+ local Simulation=require("TankSimulation")
+ local settings=trial.authoring.global.settings
+ settings.terrain=settings.terrain or Terrain.new(settings.width,settings.depth)
+ settings.terrain.speed={Grass=25}
+ settings.ground.material="Grass"
+ local function speedReading(document)
+  local settings=document.settings
+  local environment=Environment.create(Vector2.new(settings.width,settings.depth))
+  environment.rocks={};environment.logs={};environment.trees={};environment.zones={}
+  environment.terrainSettings=settings
+  local ground=Vector3.new(0,Terrain.sample(settings.terrain,settings.width,settings.depth,0,0),0)
+  local _,_,_,percentage=Simulation.observeGround(Simulation.new(ground),ground,0,environment,1)
+  return percentage
+ end
  game.autonomous=Data.copy(draft)
  game.autonomous.programs={"ahead"}
  game.definition.formats={{teamSizes={},minPlayers=2,maxPlayers=2}}
@@ -750,6 +766,7 @@ do
  trial.format="individual_2_2"
  trial.participants={{id="pilot",kind="Player",userId=1,tankId="owned_tank"}}
  local launch,runtime=Setup.editor(configured,setupOptions,1,false,trial)
+ assert(speedReading(launch.world.document)==25,"Save & Play terrain feeds movement ratings")
  assert(#launch.participants==2 and launch.participants[2].tank.source=="forward(2)")
  local running=Match.new(launch,runtime,{cleanup=function() end})
  assert(running:start() and running:step(3) and #running.race.entries==2)
@@ -793,6 +810,9 @@ do
  assert(not ok and tostring(message):find("Select at least one BW program",1,true))
  game.autonomous.programs={"ahead"}
  local publication=publishAutonomous(game.id)
+ global.settings.terrain.speed.Grass=100
+ assert(speedReading(arena:getPublished("game",publication.id,publication.version).value.document)==25,
+  "published terrain readings use the pinned Global terrain revision")
  local huntPublication=publishAutonomous(huntGame.id)
  assert(publication.id~=huntPublication.id)
  assert(arena:getPublished("game",huntPublication.id,huntPublication.version).value.autonomous.policy=="Fixed")

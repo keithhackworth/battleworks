@@ -454,26 +454,55 @@ end
 local function liveSolid(record)
  return record.solid and not record.destroyed and record.proxy.Parent and (not record.motion or record.model.Parent)
 end
-function Objects:footprintSupport(position,yaw,shape)
+local function liveBoxes(objects,center,radius)
  local boxes={}
- for _,record in self.records do
-  if liveSolid(record) then
-   for _,box in record.geometries do table.insert(boxes,box)end
+ for _,record in objects.records do
+  if not liveSolid(record) then continue end
+  for _,box in record.geometries do
+   if not center or not box.extents or (math.abs(box.position.X-center.X)<=radius+box.extents.X
+    and math.abs(box.position.Z-center.Z)<=radius+box.extents.Z) then
+    table.insert(boxes,box)
+   end
   end
  end
+ return boxes
+end
+
+local function floorAt(boxes,x,z,maxHeight)
+ local height,surface
+ for _,geometry in boxes do
+  local y=Geometry.support(geometry,x,z,maxHeight)
+  if y and (not height or y>height) then height,surface=y,geometry end
+ end
+ return height,surface
+end
+
+function Objects:footprintSupport(position,yaw,shape)
+ local boxes=liveBoxes(self)
  if #boxes>0 then return Footprint.solve(boxes,position,yaw,shape) end
 end
+
 function Objects:support(x,z,maxHeight)
  local height,surface
  for _,record in self.records do
   if liveSolid(record) then
-   for _,geometry in record.geometries do
-    local y=Geometry.support(geometry,x,z,maxHeight)
-    if y and (not height or y>height) then height=y;surface=geometry end
-   end
+   local y,geometry=floorAt(record.geometries,x,z,maxHeight)
+   if y and (not height or y>height) then height,surface=y,geometry end
   end
  end
  return height,surface
+end
+
+-- A scan completes synchronously. Reuse the local set of currently solid
+-- supports for each terrain rating instead of walking the entire world again.
+function Objects:groundRegion(center,radius)
+ local boxes=liveBoxes(self,center,radius)
+ return {
+  footprintSupport=function(_,position,yaw,shape)
+   if #boxes>0 then return Footprint.solve(boxes,position,yaw,shape) end
+  end,
+  support=function(_,x,z,maxHeight) return floorAt(boxes,x,z,maxHeight) end,
+ }
 end
 function Objects:obstacles()
  local out={}

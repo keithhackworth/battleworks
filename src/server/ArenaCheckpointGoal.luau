@@ -84,14 +84,20 @@ local function reset(ctx,goal,attempt,route,reason,entrant)
  return {progress=0}
 end
 
-function CheckpointGoal.nextMarker(attempt,route,params,names)
- local function name(key) return names[key] or key end
+function CheckpointGoal.nextKeys(attempt,route,params)
  if attempt.progress==0 and params.direction=="Both" and not attempt.direction then
-  return if #route==1 then name(route[1]) else name(route[1]).." / "..name(route[#route])
+  return route[1],if #route>1 then route[#route] else nil
  end
  local reverse=attempt.direction=="Reverse" or (not attempt.direction and params.direction=="Reverse")
- if attempt.progress==#route and params.repetition=="Circular" then return name(route[if reverse then #route else 1]) end
- return name(route[if reverse then #route-attempt.progress else attempt.progress+1])
+ if attempt.progress==#route and params.repetition=="Circular" then return route[if reverse then #route else 1] end
+ return route[if reverse then #route-attempt.progress else attempt.progress+1]
+end
+
+function CheckpointGoal.nextMarker(attempt,route,params,names)
+ local first,second=CheckpointGoal.nextKeys(attempt,route,params)
+ if not first then return nil end
+ local name=names[first] or first
+ return if second then name.." / "..(names[second] or second) else name
 end
 
 function CheckpointGoal.event(ctx,goal,state,event,subject)

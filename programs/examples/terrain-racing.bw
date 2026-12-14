@@ -1,0 +1,89 @@
+# Tracked tank with powered Ground Observation lenses at 315, 0, and 45 degrees.
+# Prefer a series of fast ground samples. The gate bearing breaks ties between
+# otherwise similar headings. To favor shortcuts, increase the bearing weight.
+function await_command(const order):
+    if order.status == "fail":
+        return
+    deadline = get_clock().time + 8
+    state = command_status(order.commandId)
+    while (state.state == "queued" or state.state == "accepted" or state.state == "running") and get_clock().time < deadline:
+        wait_for_clock(get_clock().time + 0.08)
+        state = command_status(order.commandId)
+    if state.state == "running":
+        stop()
+
+function bearing_error(a, b):
+    error = a - b
+    while error > 180:
+        error = error - 360
+    while error < -180:
+        error = error + 360
+    return error
+
+function best_heading(const scan, target):
+    result = {score: -1, angle: 0}
+    if scan.status != "success" or scan.terrain.count == 0:
+        return result
+    # Look only at the center or the two fan rays. A good far reading cannot
+    # rescue a bad near reading on the same ray.
+    lanes = [1, 3, 4]
+    k = 0
+    while k < 3:
+        lane = lanes[k]
+        near = null
+        farther = null
+        if lane < scan.terrain.lane_count:
+            span = scan.terrain.lanes[lane]
+            i = span.first
+            while i < span.first + span.count and farther == null:
+                sample = scan.terrain.samples[i]
+                if sample.forward_distance == 4:
+                    near = sample
+                if sample.forward_distance == 8:
+                    farther = sample
+                i = i + 1
+        if near != null and near.traversable == true:
+            if farther != null and farther.traversable == true:
+                heading = scan.heading + near.relative_bearing
+                error = bearing_error(heading, target)
+                if scan.count == 0 or scan.distance > 5:
+                    score = near.speed_multiplier * 2 + farther.speed_multiplier * 2 - error * error / 30000
+                    if score > result.score:
+                        result = {score: score, angle: heading}
+        k = k + 1
+    return result
+
+function run_course():
+    while true:
+        game = get_game_objectives()
+        if game.count == 0:
+            return
+        goal = game.objectives[0]
+        if goal.kind != "Race" or goal.objective_status == "Finished" or goal.objective_status == "Disqualified":
+            return
+        if goal.authorized and goal.target != null:
+            direction = get_tank_direction().world_direction
+            target = direction + goal.target.relative_bearing
+            front = Scanner(0)
+            left = Scanner(315)
+            right = Scanner(45)
+            best = best_heading(front, target)
+            option = best_heading(left, target)
+            if option.score > best.score:
+                best = option
+            option = best_heading(right, target)
+            if option.score > best.score:
+                best = option
+            if best.score >= 0:
+                heading = best.angle
+                if goal.target.distance < 6:
+                    heading = target
+                await_command(turn_right(to=heading))
+                await_command(forward(3))
+                stop()
+            else:
+                await_command(turn_right(35))
+        else:
+            wait_for_clock(get_clock().time + 0.2)
+
+run_course()

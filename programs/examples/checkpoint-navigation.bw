@@ -1,0 +1,15 @@
+# Tracked tank. Follow the next visible gate. This example assumes a clear route.
+function run_course():
+    while true:
+        game = get_game_objectives()
+        if game.count == 0:
+            return
+        objective = game.objectives[0]
+        if objective.kind != "Race" or objective.objective_status == "Finished":
+            return
+        if objective.authorized and objective.target != null:
+            turn_right(to=get_tank_direction().world_direction + objective.target.relative_bearing)
+            forward(3)
+        wait_for_clock(get_clock().time + 0.25)
+
+run_course()

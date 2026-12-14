@@ -1,4 +1,4 @@
-# BW Scanner terrain observations (G5)
+# BW Scanner terrain and movement observations
 
 `Scanner(angle)` / `Scanner(position=index)` are unchanged. Their successful immutable result now includes `.terrain`, alongside the existing count/detections/nearest-object fields. No `scan_ground` command exists. Submission remains **one tick**, plus ordinary argument/field/expression costs and existing sensor acquisition/queue/cooldown time. Terrain is collected in the same authoritative operation/timestamp; it adds no player CPU fee or separate scan.
 
@@ -16,7 +16,9 @@ At forward distances **2,4,6,8,12,18,26,40 studs**, sample the center and two la
 
 Each candidate uses a vertical ray up to12 studs above sensor height and40 below, clipped to the actual range sphere, followed by a line-of-sight ray from the actual scanner origin. Accepted hits must lie inside the actual three-dimensional range and azimuth cone. Hidden upper/lower surfaces, objects behind occluders, and other tanks' concealed ground yield unknowns. An additional visibility probe can test whether a previously observed supporting plane is absent. Candidate probes alone do not reveal hidden elevations. Ground candidates and occlusion use authoritative query geometry, including the real floor, Playground parts, fitted model proxies/native face meshes and native Terrain when present. Dead/destroyed and nonqueryable geometry remains excluded. World-object non-solid flags distinguish visible non-supporting surfaces without changing collision/destruction behavior.
 
-At most **64 terrain raycasts** and24 sample records, within the existing **512-ray total scan budget**, are permitted. Remaining object-query budget limits terrain; a partial result is explicit. Existing object detections are collected first and retain their ordering and query priority. This is a bounded near-field sampling stencil, not exhaustive coverage to the full scanner range or a map. Small gaps between stations may be missed.
+BW-047 adds two bearing rays inside the hardware cone at 40% of its total width on either side of the scanner center. Each adds stations at 4, 8, 12 and 18 studs when in range and budget. These rays supplement the original footprint lanes.
+
+At most **64 terrain raycasts** and **32 sample records**, within the existing **512-ray total scan budget**, are permitted. Remaining object-query budget limits terrain; a partial result is explicit. Existing object detections are collected first and retain their ordering and query priority. This is a bounded near-field sampling stencil, not exhaustive coverage to the full scanner range or a map. Small gaps between stations may be missed.
 
 ## Result contract
 
@@ -28,7 +30,8 @@ All containers use existing immutable BW dictionaries/zero-based arrays. Unknown
 | status | `unsupported`, `unknown`, `observed`, or `partial_budget`. Missing query-provider geometry in a harness is unknown. |
 | reference_elevation | Current authoritative chassis-base world Y, in studs. It may be airborne; this is not a claim of support. |
 | footprint_width | Projected contact-footprint span perpendicular to the scan heading, studs. |
-| count / samples | Number of actual samples; zero-based immutable array. |
+| count / samples | Number of actual samples and their zero-based immutable array. |
+| lane_count / lanes | Number of attempted lanes and their zero-based spans. Each span contains `first` and `count` to index `samples` directly. |
 | max_distance | Furthest attempted forward station, studs; not a promise of observation or continuity. |
 | max_rise / max_drop | Technical vertical search extents above/below sensor origin (12/40 studs). |
 | continuity | `sampled`, `discontinuity`, or `unknown`. `sampled` never guarantees continuous ground between rays. |
@@ -40,7 +43,8 @@ Each sample contains:
 
 | Field | Meaning |
 |---|---|
-| lane / lateral_offset | Lane0 left,1 center,2 right relative to the scanner direction; signed sideways offset in studs. |
+| lane / lateral_offset | Lanes 0–2 are the original left, center and right footprint lanes. Lanes 3–4 are the left and right bearing rays. The lateral offset is in studs. |
+| relative_bearing | Clockwise degrees from the chassis to this sample column. The scan also reports its own `origin`, `heading` and `timestamp`. |
 | horizontal_distance | Actual XZ distance from scanner origin to sample column, studs. |
 | forward_distance | Distance along horizontal scanner heading, studs. Adjacent samples in one lane differ along this axis. |
 | confidence | `observed` or `unknown`. Observed reference-plane absence can have no visible surface point. |
@@ -60,6 +64,21 @@ Each sample contains:
 
 Queryable native water is detectable with IgnoreWater=false. The current Playground river and some Classic water patches are cosmetic, nonqueryable Glass parts: they cannot be truthfully classified as water by this scanner. Their water classification remains unknown; observed ravine geometry/edges remain available. Do not fabricate river depth or change combat/collision queries to make cosmetic water detectable.
 
+## Movement ratings and debugging
+
+Visible supporting points can carry the following values from the same surface and propulsion evaluation that moves the tank:
+
+| Sample field | Meaning |
+|---|---|
+| `authored_speed_percent` | The applicable painted cell or material speed setting, or null when no authored percentage applies. Two Grass cells can report different limits. |
+| `speed_multiplier` | Forward propulsion target relative to the drivetrain rating at the sample, including the effective surface and uphill reduction. |
+| `forward_speed` | Forward target in studs per second at the current drivetrain bus allocation. The actual tank may move faster while coasting or slide below the target. |
+| `static_friction`, `kinetic_friction` | Local contact friction coefficients after terrain, slope and installed mobility are evaluated. |
+| `longitudinal_grip`, `lateral_grip` | The installed mobility's directional grip factors used by the contact controller. |
+| `traversable`, `hazard` | Local grounded forward feasibility and observed hazard, such as `steep`, `step_up`, `no_forward_speed`, `water` or `missing_support`. Unknown stays null. True is a local assessment and does not guarantee a clear approach, full-width support, or safety between stations. |
+
+Obstacle detections still provide independent wall, object and tank hits. Consider them alongside ground readings. The existing BW output log summarizes observed, rated and blocked sample counts and the speed-multiplier range. Use `print(scan.terrain.samples[index])` to inspect a specific point. Public scanner effects retain their ordinary coverage and object cues. Detailed sample arrays stay with the running BW program unless it prints them.
+
 ## Player BW example
 
 ```text
@@ -77,11 +96,13 @@ if scan.status == "success" and scan.terrain.supported:
         index = index + 1
 ```
 
-An algorithm may decide to stop/turn using these observations, but scanning itself never changes throttle, steering, turret or physics. Hunter maps observations in its own BW arrays; Trailblazer compares support observations with actual progress. Duelist intentionally ignores terrain. Future player algorithms may compare these measurements to truthful vehicle capabilities; G5 adds no horsepower/climbing restriction or privileged navigation command.
+An algorithm may decide to stop/turn using these observations, but scanning itself never changes throttle, steering, turret or physics. Hunter maps observations in its own BW arrays; Trailblazer compares support observations with actual progress. Duelist intentionally ignores terrain. The checkpoint, terrain-heading, and terrain-racing examples under `programs/examples/` use the same commands available in BW Program Library. The terrain racer uses a tracked tank with powered terrain-capable lenses at 315°, 0° and 45°. It trades off the observed speed of each heading against checkpoint alignment. Running it on a faster processor reduces decision latency.
 
 ## Verification and native acceptance
 
 Group55 exercises the real DirectionalScanner/terrain collector using analytic ray-plane fixtures: flat/uphill/downhill terrain, abrupt and small steps, gaps/cliffs/hidden vs measurable drops, elevated/narrow bridges, water, footprint/cone/range limits, unsupported/missing hardware, disabled bus, invalid arguments, immutable values, existing result compatibility, scalar consumption in BW functions and shared query budgets. Explicit BW can react to an edge. Real Playground custom physics still allows bridge falls. Existing scanner/server/combat tests cover the unchanged acquisition and authority paths.
+
+BW-047 also runs the terrain-racing example through an S-curve with painted speed cells and checks the scanner's speed multiplier against the drive evaluator. The same fixture checks simultaneous lens reads and the server's burst budget. Group 99 verifies assigned goal progress and race disclosure. Group 101 verifies that Save & Play and published matches read speed settings from their pinned world documents.
 
 Native Studio remains required: verify raycast normals/occlusion on rotated/scaled imported MeshParts/compound colliders; bridge top versus ground below; default narrow-cone side-lane unknowns; native Terrain water versus cosmetic river unknowns; two-player scanner privacy, rates and frame cost. Compare world elevations and signed slope samples against ramps in both directions. Ensure normal keyboard/touch/gamepad controls and deliberate cliff falls remain unchanged.
 

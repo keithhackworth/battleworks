@@ -245,3 +245,42 @@ do
 end
 
 print("Phase 7C authored circuit and downhill race scenarios passed")
+
+-- The same own-slot API is callable in preview and pinned matches. Geometry
+-- remains subject to the race's existing reveal policy.
+do
+ local Sim=require("TankSimulation")
+ for _,visibility in {"None","Next","Route"} do
+  local match,gate,lap,session=fixture(1,{raceCourseInfo=visibility})
+  local tank={arenaMatchId=match.config.id,arenaParticipant="first",state=Sim.new(Vector3.new(0,0,45))}
+  local service={getOwnTank=function()return tank,5 end,getGameObjectives=function()return session:gameObjectives(tank)end}
+  local function read() return Read.read("get_game_objectives",tank.state,nil,0,service).objectives[1] end
+  local objective=read()
+  assert(objective.authorized==false and objective.progress==0 and objective.lap==1)
+  assert((objective.target==Value.Null)==(visibility=="None"))
+  assert((objective.finish~=Value.Null)==(visibility=="Route"))
+  if visibility~="None" then
+   assert(objective.target.width>0 and objective.target.depth>0 and objective.target.height>0)
+   assert(type(objective.target.distance)=="number" and type(objective.target.relative_bearing)=="number")
+   assert(table.isfrozen(objective.target.position))
+  end
+  match:step(3)
+  gate("first","gate_1")
+  assert(read().authorized and read().progress==1)
+  if visibility~="None" then assert(read().target.id=="gate_2") end
+  for _,id in {"gate_2","gate_3","gate_4","finish_line"} do gate("first",id) end
+  local nextLap=read()
+  assert(nextLap.lap==2 and nextLap.completed_laps==1 and nextLap.progress==0 and nextLap.total_laps==2)
+  local empty=Read.read("get_game_objectives",tank.state,nil,0,nil)
+  assert(empty.status=="success" and empty.count==0 and #empty.objectives==0)
+ end
+ local Goals=require("ArenaGoals")
+ local ctx={config={rules={},world={document={settings={},gameplay={markers={}}}}}}
+ local function objective(id,kind,subject)
+  return {goal={id=id,kind="ReachScore",name=id},subject={kind=kind,id=subject},state={status="Active",progress=1}}
+ end
+ local relevant=Goals.forTank({ctx=ctx,entries={objective("a","Team","alpha"),objective("b","Team","bravo"),
+  objective("private","Participant","second"),objective("shared","Everyone")}},"first","alpha",31)
+ assert(#relevant==2 and relevant[1].id=="a" and relevant[2].id=="shared")
+ print("BW-047 objective progress, assignment and disclosure passed")
+end

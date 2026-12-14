@@ -60,6 +60,9 @@ local function suspension(state, dt)
 	state.bodyPitch = (math.sin(state.bounceClock or 0)*tuning.Pitch*(state.movement or 0))+(state.flightPitch or 0)
 	state.bodyRoll = (math.cos((state.bounceClock or 0)*tuning.RollFrequency)*tuning.Roll*(state.movement or 0))+(state.flightRoll or 0)
 end
+function Simulation.groundRiseBlocked(rise,distance)
+ return rise>math.min(Geometry.MaxStep,distance*Traversal.MaxGradient)+1e-6
+end
 function Simulation.terrainRiseBlocked(start,finish,terrain,environment)
  if not terrain or not start then return false end
  local distance=math.sqrt((finish.X-start.X)^2+(finish.Z-start.Z)^2)
@@ -68,7 +71,7 @@ function Simulation.terrainRiseBlocked(start,finish,terrain,environment)
  local b=Environment.tunnelFloor(environment,finish.X,finish.Z,start.Y+.01) or Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,finish.X,finish.Z)
  -- An airborne tank already above this ground may cross it. For a ground
  -- crossing, use a numerical tolerance only so slow motion cannot creep up a wall.
- return start.Y<=b+Geometry.MaxStep and b-a>math.min(Geometry.MaxStep,distance*Traversal.MaxGradient)+1e-6
+ return start.Y<=b+Geometry.MaxStep and Simulation.groundRiseBlocked(b-a,distance)
 end
 function Simulation.platformTerrainBlocked(state,body,environment)
  local terrain=environment.terrainSettings
@@ -99,6 +102,38 @@ function Simulation.stepDeepWater(state,terrain,dt,environment)
  state.deepWaterRemaining=if state.deepWaterRemaining then math.max(0,state.deepWaterRemaining-dt) else Config.DeepWaterSeconds
  return state.deepWaterRemaining<=1e-6
 end
+local function groundContact(environment,position,yaw,c,surfaceKind,pitch,roll,material)
+ local speedScale,painted,speedLimit=1,nil,nil
+ if environment then
+  local _,_,scale,_,profile,limit=Environment.sample(environment,position.X,position.Z,position.Y+1.5)
+  speedScale=scale;painted=profile;speedLimit=limit
+ end
+ local base=(if material and material.assetTraction then material else painted) or (if material and material.authoredTraction~=nil then material
+  elseif environment and environment.weather~="IceWind" and math.abs(pitch)+math.abs(roll)>.0001 then material else nil)
+ local static,kinetic,resistance,passiveGrip,terrainScale=Surface.contact(if base then nil else environment and environment.physicsSurfaces,position,yaw,c.Chassis,c.Mobility.Kind,base)
+ local normalScale=if environment and environment.materialTerrain and c.Mobility.Kind=="Tracked" then Materials.TrackedBaseSpeed else 1
+ speedScale=if speedLimit~=nil and surfaceKind~="Structure" and surfaceKind~="Tunnel" then speedLimit/100*normalScale
+  else speedScale*terrainScale*normalScale
+ local traction=base and (if c.Mobility.Kind=="Tracked" then base.trackedTraction or base.authoredTraction else base.authoredTraction)
+ return speedScale,static,kinetic,resistance,passiveGrip,traction,speedLimit
+end
+
+-- Conditional on a visible, locally supported surface. This is a forward
+-- propulsion/contact rating at the sample, not a collision sweep to it.
+function Simulation.observeGround(state,position,yaw,environment,drivePerformance)
+ local c=Components.get(state)
+ local ground,pitch,roll,kind,_,material=Environment.pose(environment,position,yaw,c.Chassis)
+ if math.abs(ground-position.Y)>Geometry.MaxStep then return nil end
+ local scale,static,kinetic,_,_,traction,limit=groundContact(environment,position,yaw,c,kind,pitch,roll,material)
+ local downhill,_,staticGrip,kineticGrip,climb=Traversal.contact(pitch,roll,c.Mobility.Kind=="Tracked",static,kinetic,traction)
+ if downhill<0 then scale*=climb end
+ local steep=math.abs(math.tan(pitch))>Traversal.MaxGradient
+ local settings=environment.terrainSettings
+ local water=settings and kind~="Tunnel" and WorldSettings.deepWater(settings,Vector3.new(position.X,ground,position.Z),c.Chassis)
+ return scale,staticGrip,kineticGrip,limit,if water then "deep_water" elseif steep then "steep" elseif scale<=0 then "no_forward_speed" else nil,
+  c.Drivetrain.Speed*scale*(drivePerformance or 1),c.Mobility.LongitudinalGrip,c.Mobility.LateralGrip
+end
+
 function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  local c=Components.get(state)
  local ground,pitch,roll,surfaceKind,_,material,platform=0,0,0,nil,nil,nil,nil
@@ -114,20 +149,9 @@ function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  end
  if state.position.Y>support+0.001 then state.lift=math.max(state.lift or 0,state.position.Y-support) end
  local airborne=Recoil.airborne(state)
- local speedScale,painted,speedLimit=1,nil,nil
- if environment then
-  local _,_,scale,_,profile,limit=Environment.sample(environment,state.position.X,state.position.Z,state.position.Y+1.5)
-  speedScale=scale;painted=profile;speedLimit=limit
- end
- local base=(if material and material.assetTraction then material else painted) or (if material and material.authoredTraction~=nil then material
-  elseif environment and environment.weather~="IceWind" and math.abs(pitch)+math.abs(roll)>.0001 then material else nil)
- local static,kinetic,resistance,passiveGrip,terrainScale=Surface.contact(if base then nil else environment and environment.physicsSurfaces,state.position,state.yaw,c.Chassis,c.Mobility.Kind,base)
- local normalScale=if environment and environment.materialTerrain and c.Mobility.Kind=="Tracked" then Materials.TrackedBaseSpeed else 1
- speedScale=if speedLimit~=nil and surfaceKind~="Structure" and surfaceKind~="Tunnel" then speedLimit/100*normalScale
-  else speedScale*terrainScale*normalScale
+ local speedScale,static,kinetic,resistance,passiveGrip,traction=groundContact(environment,state.position,state.yaw,c,surfaceKind,pitch,roll,material)
  state.terrainSpeedScale=speedScale
  if not airborne then
-  local traction=base and (if c.Mobility.Kind=="Tracked" then base.trackedTraction or base.authoredTraction else base.authoredTraction)
   state.terrainSpeedScale=Drive.ground(state,command,dt,speedScale,static,kinetic,resistance,passiveGrip,pitch,roll,traction)
  end
  -- No traction, steering, coasting or ground damping is applied in the air.

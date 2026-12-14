@@ -10,6 +10,16 @@ function Checkpoints.key(marker)
  if marker.kind=="RaceFinish" then return marker.id end
 end
 
+function Checkpoints.location(settings,marker,id)
+ local point,properties=marker.position,marker.properties
+ local fields=Markers.types[marker.kind].fields
+ return {id=id or marker.id,name=marker.name or marker.id,
+  position={x=point[1],y=properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,point[1],point[3]),z=point[3]},
+  heading=marker.heading,width=properties.width or fields.width and fields.width.default,
+  depth=properties.depth or fields.depth and fields.depth.default or 4,
+  height=properties.height or fields.height and fields.height.default or 12}
+end
+
 local function markerKeys(config)
  local keys={}
  for _,marker in Markers.list(config.world.document) do

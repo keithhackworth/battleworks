@@ -1,4 +1,5 @@
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
+local Goals=require(script.Parent.ArenaGoals)
 local Zones=require(script.Parent.ArenaScoringZones)
 local Destruction=require(script.Parent.ArenaDestruction)
 -- Local editor authorization, admission, and diagnostics are host concerns.
@@ -233,6 +234,13 @@ function Sessions:raceInput(tank,command)
   match.race:event({kind="RaceEarlyInput",participant=tank.arenaParticipant},match.roundElapsed,match.contextValue)
  end
  return false
+end
+
+function Sessions:gameObjectives(tank)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.terminal then return nil end
+ local id=tank.arenaParticipant
+ return Goals.forTank(match.goals,id,tank.arenaTeam,31),if match.race then match.race:own(id,match.roundElapsed) else nil
 end
 
 function Sessions:raceInfo(tank)

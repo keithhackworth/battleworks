@@ -1,0 +1,25 @@
+# One deliberate movement decision. Requires a powered, terrain-capable front lens.
+game = get_game_objectives()
+scan = Scanner(0)
+best = null
+best_score = -1
+if game.count > 0 and scan.status == "success":
+    goal = game.objectives[0]
+    if goal.authorized and goal.target != null:
+        i = 0
+        while i < scan.terrain.count:
+            sample = scan.terrain.samples[i]
+            if sample.traversable == true and sample.horizontal_distance >= 4:
+                error = sample.relative_bearing - goal.target.relative_bearing
+                if error > 180:
+                    error = error - 360
+                if error < -180:
+                    error = error + 360
+                score = sample.speed_multiplier / (1 + error * error / 3600)
+                if score > best_score:
+                    best_score = score
+                    best = sample
+            i = i + 1
+if best != null:
+    turn_right(to=scan.heading + best.relative_bearing)
+    forward(3)

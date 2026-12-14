@@ -32,10 +32,8 @@ function Race.new(config)
  local starts=Host.racePositions(config.world.document,Markers.raceGrid(config.world.document,config.mode.id,Markers.raceRosterCounts(config.participants)))
  for _,marker in Markers.list(config.world.document) do
   if marker.modeId and marker.modeId~=config.mode.id then continue end
-  local at=marker.position
-  local position={x=at[1],y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,at[1],at[3]),z=at[3]}
   local key=Checkpoints.key(marker)
-  if key and not markers[key] then markers[key]={id=key,name=marker.name or marker.id,position=position} end
+  if key and not markers[key] then markers[key]=Checkpoints.location(settings,marker,key) end
  end
  local course={}
  local recoverable={}
@@ -365,7 +363,10 @@ function Race:own(id,now)
   total_laps=self.rules.raceLaps,attempt=entry.attempt,total_attempts=self.rules.raceAttempts,
   elapsed=if entry.started then now-entry.started else 0,completed=entry.status=="Finished",
   recovery_available=entry.progress>0 and self.recoverable[self.course[entry.progress].id]==true,
+  checkpoint_progress=entry.progress,total_checkpoints=#self.course,completed_laps=#entry.laps,
   next_checkpoint=if info~="None" then nextGate else nil,
+  next_is_finish=nextGate~=nil and nextGate==self.course[#self.course],
+  finish_gate=if info=="Route" or info=="Static" then self.course[#self.course] else nil,
   route=if info=="Route" or info=="Static" then self.course else nil,
   start=if info=="Route" or info=="Static" then entry.startPosition else nil,
   finish=if info=="Route" or info=="Static" then self.course[#self.course].position else nil,

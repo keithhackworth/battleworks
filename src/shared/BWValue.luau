@@ -77,6 +77,23 @@ function Value.scan(kind,distance,bearing,player,affiliation)
 	return Value.array({kind or Value.Null,distance or Value.Null,bearing or Value.Null,player or Value.Null,affiliation or Value.Null})
 end
 function Value.get(array,index) return array[index+1] end
+function Value.terrainSummary(terrain)
+ if not terrain or not terrain.samples or terrain.lane_count==nil then return nil end
+ local observed,rated,blocked,minimum,maximum=0,0,0,nil,nil
+ for _,sample in terrain.samples do
+  if sample.confidence=="observed" then observed+=1 end
+  if sample.traversable==false then blocked+=1 end
+  local speed=sample.speed_multiplier
+  if type(speed)=="number" then
+   rated+=1
+   minimum=math.min(minimum or speed,speed)
+   maximum=math.max(maximum or speed,speed)
+  end
+ end
+ local range=if minimum then string.format(" • speed %.0f–%.0f%%",minimum*100,maximum*100) else ""
+ return string.format("Ground: %s • %d/%d observed • %d rated • %d blocked%s",
+  terrain.status,observed,terrain.count,rated,blocked,range)
+end
 function Value.observation(array,timestamp,origin,yaw)
 	return table.freeze({value=array,timestamp=timestamp,origin=origin,chassisYaw=yaw})
 end

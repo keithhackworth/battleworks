@@ -113,7 +113,7 @@ function R:log(t,text,line,kind,observation,angle)
  if not enabled then return end
  if type(text)=="function"then text=text()end
  if self.services.onEvent then self.services.onEvent({thread=t.id,timestamp=self.time,line=line,kind=kind or "result",text=text}) end
- if kind=="scan" and self.services.onValue then self.services.onValue(observation,line,angle,t.id)
+ if kind=="scan" and self.services.onValue then self.services.onValue(observation,line,angle,t.id,text)
  elseif kind=="print" and self.services.onPrint then self.services.onPrint(text,line,t.id) end
 end
 function R:charge(t,category,cost)
@@ -223,7 +223,9 @@ function R:submit(t,instruction,line)
   if c.observation then
    self.lastObservation=c.observation; self.lastValue=result; table.insert(self.results,c.observation)
    if #self.results>Limits.MaxScannerHistory then table.remove(self.results,1) end
-   self:log(t,function()return Value.format(result)end,line,"scan",c.observation,instruction.value)
+   self:log(t,function()
+    return if self.services.formatScan then self.services.formatScan(result) else Value.format(result)
+   end,line,"scan",c.observation,instruction.value)
   else self:log(t,Value.format(result),line) end
   -- command_status exposes metadata, never an archived full scan payload.
   c.result=nil;c.observation=nil

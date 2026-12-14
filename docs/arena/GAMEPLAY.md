@@ -6,6 +6,8 @@ A participant must enter the next stage. Early entry into a later stage and leav
 
 Single credits a route once. Circular credits a lap on return to the start after visiting the other stages. Alternating requires both directions and uses each completed endpoint as the next leg's start. Restartable credits the finish, then requires a return to the start before another attempt. Repeatable routes require at least two distinct stages. Destruction and respawn clear incomplete progress by default. Event-specific policies may preserve, reset, reset to an earlier checkpoint or invalidate progress. A detected position discontinuity always clears the attempt. Earned points remain until match restart.
 
+The BW objective query reads the same active race and checkpoint attempt state as gameplay. It discloses geometry according to the configured race course visibility and the tank’s assigned goal subject. [BW objective query contract](../BW_CORE_API_SPEC.md#current-game-objectives-bw-047)
+
 Verify high-speed crossing, discontinuities, respawn on a marker, disconnect/reconnect during a hold, same-step hazard and destruction credit, and rematches in native Studio.
 
 This is the capability contract shared by registered games. It intentionally contains no per-game map, team, score, or timing values; those belong to versioned world/game definitions.

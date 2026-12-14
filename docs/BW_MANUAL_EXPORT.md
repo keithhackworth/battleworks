@@ -20,7 +20,7 @@ The default development Luau Web path is `/tmp/battleworks-luau-check/node_modul
 - `src/shared/BWManualAppendix.luau`: generated exact API/schema text for the in-game export.
 - `docs/BW_MANUAL.txt`: full UTF-8 manual, generated from live handbook content plus that appendix.
 
-Do not hand-edit either generated file. Update the handbook or referenced API/schema docs, then regenerate. Node tests verify parity. The current export is103,882 bytes; it does not include a player's private source, saved worlds, API keys or runtime logs.
+Do not hand-edit either generated file. Update the handbook or referenced API/schema docs, then regenerate. Node tests verify parity. The generated export excludes a player's private source, saved worlds, API keys or runtime logs.
 
 ## Hosting
 

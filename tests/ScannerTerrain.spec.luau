@@ -43,6 +43,7 @@ local function fixture(planes,options)
   end
   if options.noSensors then Components.bind(state,Components.resolve(assembly))end
  end
+ if options.assembly then Components.bind(state,Components.resolve(options.assembly)) end
  local tank={state=state,id="own"}
  local parts={};for _,p in planes do table.insert(parts,p.part)end
  local scene
@@ -55,7 +56,7 @@ local function fixture(planes,options)
  local scanner=Scanner.new(world,function()
   if scene then return scene:read() end
   return {},{},parts
- end)
+ end,nil,nil,options.groundReading)
  local function scan(angle,hardware,time)
   return scanner:execute(tank,angle or 0,time or 10,hardware or{coneWidth=90})
  end
@@ -189,3 +190,130 @@ end}
 local concealed=require("ScannerTerrain").observe(occludedWorld,{floorPart,thinWall}, {},budgetTank.state,0,150,90,sphereOrigin,Components.get(budgetTank.state).Sensors[0],64)
 check(concealed.samples[1].point==Value.Null and concealed.status=="unknown","even a thin foreground occluder cannot reveal a different hidden surface")
 print("Scanner terrain/elevation passed: "..count.." assertions")
+
+-- BW-047 uses the authored speed cell even when visually identical surfaces
+-- meet. The scan and the tank both use the same physical ground evaluation.
+do
+ local Height=require("WorldHeightfield")
+ local Environment=require("Environment")
+ local Geometry=require("ScannerGeometry")
+ local Compatibility=require("BWProgramCompatibility")
+ local size=Vector2.new(120,120)
+ local field=Height.new(size.X,size.Y)
+ local cells=field.columns*field.rows
+ field.paint=table.create(cells,1)
+ field.speedCells=table.create(cells,25)
+ local settings={width=size.X,depth=size.Y,terrain=field,ground={material="Grass"}}
+ local env=Environment.create(size)
+ env.rocks={};env.logs={};env.trees={};env.zones={};env.terrainSettings=settings
+ local function courseCenter(z)
+  if z>=-18 then return (0-z)*.95 end
+  if z>=-42 then return 17.1+(z+18)*1.24 end
+  return -12.66
+ end
+ for iz=1,field.rows do
+  for ix=1,field.columns do
+   local x=(ix-.5)*size.X/field.columns-size.X/2
+   local z=(iz-.5)*size.Y/field.rows-size.Y/2
+   if math.abs(x-courseCenter(z))<=6 then field.speedCells[(iz-1)*field.columns+ix]=100 end
+  end
+ end
+ Height.validate(field,size.X,size.Y)
+ local surface=plane(0)
+ local source,scanEngine,tank
+ source,scanEngine,tank=fixture({surface},{assembly=Components.classAssembly("Rhino","mobility.tracks","weapon.cannon"),groundReading=function(actor)
+  return function(p,yaw) return Sim.observeGround(actor.state,p,yaw,env,actor.state.drivePerformance) end
+ end})
+ local state=tank.state
+ local hardware=Hardware.forTank(state)
+ tank.hardware=hardware
+ state.drivePerformance=Hardware.effective(hardware,"drivetrain",Components.get(state))
+ local first=assert(source(0,{coneWidth=75,range=35},0)).value
+ local forward,right
+ for _,sample in first.terrain.samples do
+  assert(Geometry.inCone(0,0,Vector3.new(sample.point.x,0,sample.point.z),first.cone_degrees))
+  if sample.lane==1 and sample.forward_distance==18 then forward=sample end
+  if sample.lane==4 and sample.forward_distance==8 then right=sample end
+ end
+ assert(forward.authored_speed_percent==25 and near(forward.speed_multiplier,.25))
+ assert(right.authored_speed_percent==100 and near(right.speed_multiplier,1) and right.surface_type==forward.surface_type)
+ assert(scanEngine.lastRaycasts<=Config.TerrainMaxRaycasts and first.origin.y>0 and first.heading==0)
+ assert(Value.terrainSummary(first.terrain):find("25–100%",1,true),"owner debug output summarizes measured penalties")
+ local wheeled=Sim.new(Vector3.zero,"Rattler")
+ local x,z=right.point.x,right.point.z
+ local probe=Vector3.new(x,0,z)
+ local _,_,_,_,_,trackedSpeed,trackGrip,trackLateral=Sim.observeGround(state,probe,0,env,1)
+ local _,_,_,_,_,wheeledSpeed,wheelGrip,wheelLateral=Sim.observeGround(wheeled,probe,0,env,1)
+ assert(trackGrip~=wheelGrip or trackLateral~=wheelLateral or trackedSpeed~=wheeledSpeed)
+ local parity=Sim.new(Vector3.new(forward.point.x,0,forward.point.z))
+ Sim.step(parity,input,1/60,size,env)
+ assert(near(parity.terrainSpeedScale,forward.speed_multiplier),"published terrain percentage uses the drive evaluator")
+ local cliffEnv=table.clone(env)
+ local slope=Height.new(size.X,size.Y)
+ for iz=0,slope.rows do
+  for ix=0,slope.columns do slope.heights[iz*(slope.columns+1)+ix+1]=math.round((size.Y/2-iz*size.Y/slope.rows)*Height.Unit*2) end
+ end
+ cliffEnv.terrainSettings=table.clone(settings);cliffEnv.terrainSettings.terrain=slope
+ local _,_,_,_,hazard=Sim.observeGround(state,Vector3.zero,0,cliffEnv,1)
+ assert(hazard=="steep","steep support uses the existing traversal gradient")
+ for _,program in awarenessPrograms do
+  local parsed,problem=Compatibility.parse(program)
+  assert(parsed,problem and problem.message)
+  assert(Compatibility.validate(parsed,Components.get(state),hardware).ok,"library compatibility for navigation example")
+ end
+ local finished=false
+ local gate={id="bend_exit",name="Bend exit",position={x=-12,y=0,z=-55},width=12,depth=4,height=8,heading=0}
+ local program=assert(Parser.parse(awarenessPrograms[3]))
+ local time=1
+ local calls=0
+ local vm=VM.new(program,state,{
+  getGameObjectives=function()
+   return {},{status=if finished then "Finished" else "Racing",authorized=not finished,checkpoint_progress=0,
+    total_checkpoints=1,lap=1,total_laps=1,completed_laps=0,next_checkpoint=gate}
+  end,
+  getClock=function() return time end,
+  scan=function(angle,_,_,hardwareSpec)
+   calls+=1
+   return scanEngine:execute(tank,angle,time,hardwareSpec)
+  end},hardware)
+ local turnedRight=false
+ local maxX=0
+ local travel,fastTravel=0,0
+ for _=1,60*175 do
+  time+=1/60
+  local command=vm:step(state,1/60)
+  local before=state.position
+  Sim.step(state,command,1/60,size,env)
+  local distance=(state.position-before).Magnitude
+  travel+=distance
+  if state.terrainSpeedScale>.5 then fastTravel+=distance end
+  maxX=math.max(maxX,state.position.X)
+  if state.position.Z> -14 and state.position.X>4 then turnedRight=true end
+  if state.position.Z<=-53 and math.abs(state.position.X+12)<6 then finished=true;break end
+  if vm.status~="running" then break end
+ end
+ assert(turnedRight and finished,string.format("expected initial right turn and eventual left-side gate, x=%.1f z=%.1f maxX=%.1f scans=%d vm=%s",
+  state.position.X,state.position.Z,maxX,calls,vm.status))
+ assert(fastTravel/travel>.55,"the BW program spends most of its travel on the faster S-curve")
+ local concurrent=assert(Parser.parse('with thread(1):\n    left = Scanner(315)\nwith thread(2):\n    right = Scanner(45)'))
+ local shared=VM.new(concurrent,state,{scan=function(angle,_,_,hardwareSpec) return scanEngine:execute(tank,angle,time,hardwareSpec) end},hardware)
+ time+=10
+ for _=1,180 do
+  time+=1/60
+  shared:step(state,1/60)
+  if shared.status~="running" then break end
+ end
+ assert(shared.status=="completed" and shared.scanCount==2 and #shared.results==2)
+ for _,observation in shared.results do assert(table.isfrozen(observation.value.terrain.samples[1])) end
+ time+=10
+ local completed,limited,totalRays=0,0,0
+ for i=1,24 do
+  local other={id="fleet_"..i,state=Sim.new(Vector3.zero),hardware=Hardware.forTank(state)}
+  local scan,reason=scanEngine:execute(other,0,time,{coneWidth=75})
+  if scan then
+   completed+=1;totalRays+=scanEngine.lastRaycasts
+  elseif reason=="scannerBudgetExceeded" then limited+=1 end
+ end
+ assert(completed==Config.ServerBurst and limited==24-completed and totalRays<=completed*Config.TerrainMaxRaycasts)
+ print(string.format("BW-047 S-curve complete (%.0f%% faster-surface travel); %d simultaneous scans used %d terrain rays",100*fastTravel/travel,completed,totalRays))
+end

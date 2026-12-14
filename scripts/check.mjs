@@ -295,6 +295,10 @@ try {
           tests+='\nlocal personalityTiers={'+profiles.map(p=>'['+JSON.stringify(p.id)+']='+JSON.stringify(p.tier)).join(',')+'}\n';
           tests+='\nlocal personalitySources={'+profiles.map(p=>'['+JSON.stringify(p.id)+']='+JSON.stringify(build(p))).join(',')+'}\n';
         }
+        if(suite==='ScannerTerrain'){
+          const sources=await Promise.all(['checkpoint-navigation','terrain-aware-heading','terrain-racing'].map(name=>readFile('programs/examples/'+name+'.bw','utf8')));
+          tests+='\nlocal awarenessPrograms={'+sources.map(source=>JSON.stringify(source)).join(',')+'}\n';
+        }
         if(suite==='BWCoreAPI'){
           const spec=await readFile('docs/BW_CORE_API_SPEC.md','utf8');
           const examples=[...spec.matchAll(/```text\n([\s\S]*?)```/g)].map(match=>match[1]);

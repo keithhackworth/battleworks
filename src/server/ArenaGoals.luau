@@ -2,6 +2,7 @@ local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Rules=require(Shared.ArenaRules)
 local Objectives=require(Shared.ArenaObjectives)
+local Markers=require(Shared.GameplayMarkers)
 local Goals={}
 local handlers={}
 local scopes={TeamA=true,TeamB=true,EachTeam=true,EachParticipant=true,Everyone=true}
@@ -421,6 +422,58 @@ function Goals.evaluate(runtime)
   winnerTeam=if #winners==1 and winner.kind=="Team" then winner.id else nil,
   winnerParticipant=if #winners==1 and winner.kind=="Participant" then winner.id else nil,
   success=if #winners==1 and winner.kind=="Everyone" then true else nil}}
+end
+
+function Goals.forTank(runtime,participant,team,limit)
+ local result={}
+ if not runtime then return result end
+ local config=runtime.ctx.config
+ local function location(key)
+  if not key then return nil end
+  if not runtime.sensorMarkers then
+   runtime.sensorMarkers={}
+   for _,marker in Markers.list(config.world.document) do
+    if marker.modeId and marker.modeId~=config.mode.id then continue end
+    if marker.kind=="OccupancyZone" or marker.kind=="RaceCheckpoint" then
+     local id=Checkpoints.key(marker) or marker.id
+     if not runtime.sensorMarkers[id] then
+      runtime.sensorMarkers[id]=Checkpoints.location(config.world.document.settings,marker,id)
+     end
+    end
+   end
+  end
+  return runtime.sensorMarkers[key]
+ end
+ for _,entry in runtime.entries do
+  local goal,state,subject=entry.goal,entry.state,entry.subject
+  if subject.kind~="Everyone" and not (subject.kind=="Participant" and subject.id==participant)
+   and not (subject.kind=="Team" and subject.id==team) then continue end
+  if state.eligible and not state.eligible[participant] then continue end
+  if #result>=limit then break end
+  local available=active(runtime,entry)
+  local item={id=goal.id,name=goal.name,kind=goal.kind,status=state.status,progress=state.progress,locked=not available and state.status=="Active"}
+  if available and goal.kind=="ZoneOccupancy" then
+   item.target=location(state.zones[1])
+  elseif available and goal.kind=="ReachCheckpoints" and not config.rules.raceEnabled then
+   local runner=if subject.kind=="Team" and goal.parameters.progressScope~="Shared" then (state.runners or {})[participant] or {} else state
+   local bestRoute,bestAttempt
+   for _,id in goal.objectives do
+    local route=state.routes[id]
+    if not route or (goal.parameters.repetition=="Single" and runner.completedRoutes and runner.completedRoutes[id]) then continue end
+    local attempt=(runner.attempts or {})[id] or {progress=0}
+    if not bestAttempt or attempt.progress>bestAttempt.progress then bestRoute,bestAttempt=route,attempt end
+   end
+   if bestRoute then
+    item.progress,item.total=bestAttempt.progress,#bestRoute
+    local key,other=CheckpointGoal.nextKeys(bestAttempt,bestRoute,goal.parameters)
+    item.target=location(key)
+    item.alternate=location(other)
+    item.nextName=CheckpointGoal.nextMarker(bestAttempt,bestRoute,goal.parameters,state.checkpointNames)
+   end
+  end
+  table.insert(result,item)
+ end
+ return result
 end
 
 function Goals.progress(runtime)

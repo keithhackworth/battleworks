@@ -7,8 +7,9 @@ local Adapter=require(script.Parent.BWTankAdapter)
 local Simulation=require(script.Parent.TankSimulation)
 local Aim=require(script.Parent.TurretAim)
 local Timing=require(script.Parent.WeaponTiming)
+local Geometry=require(script.Parent.ScannerGeometry)
 local ScannerTiming=require(script.Parent.ScannerTiming)
-local Read={Names={get_race_state=true,get_weapon_speed=true,get_current_coordinates=true,get_weapon_type=true,is_weapon_ready=true,get_turret_direction=true,get_tank_direction=true,get_drivetrain_type=true,get_bus_configuration=true,get_tank_state=true}}
+local Read={Names={get_game_objectives=true,get_race_state=true,get_weapon_speed=true,get_current_coordinates=true,get_weapon_type=true,is_weapon_ready=true,get_turret_direction=true,get_tank_direction=true,get_drivetrain_type=true,get_bus_configuration=true,get_tank_state=true}}
 -- Static value shapes for the existing const/alias analyzer. `true` means a
 -- scalar (including null), `*` describes collection entries. Never live state.
 local function shape(keys,children)
@@ -17,7 +18,7 @@ local function shape(keys,children)
  return result
 end
 local positionShape=shape("x y z")
-local raceGateShape=shape("id name",{position=positionShape})
+local raceGateShape=shape("id name heading width depth height distance relative_bearing",{position=positionShape})
 local turretShape=shape("world_direction mount_yaw mount_pitch world_pitch max_rotation_speed effective_rotation_speed min_pitch max_pitch",{pivot=positionShape,muzzle_position=positionShape,direction=positionShape})
 local readinessShape=shape("ready state remaining_seconds operation heat max_heat burst_seconds max_burst_seconds overheat_seconds fire_interval_seconds effective_fire_interval_seconds preparation_seconds effective_preparation_seconds")
 local busShape=shape("tier bus_count",{buses={["*"]=shape("index allocated available")},devices={["*"]=shape("bus allocation performance")},
@@ -30,16 +31,18 @@ local snapshotShape=shape("scanner_count",{coordinates=positionShape,chassis=sha
 local function resultShape(fields)
  local copy={status=true,reason=true};for k,v in fields do copy[k]=v end;return copy
 end
-Read.Shapes={get_race_state=resultShape(shape("race_status authorized lap total_laps attempt total_attempts elapsed completed recovery_available",
- {next_checkpoint=raceGateShape,route={["*"]=raceGateShape},start=positionShape,finish=positionShape,bounds=shape("width depth"),terrain={["*"]=shape("material",{position=positionShape})}})),get_weapon_speed=resultShape(shape("kind speed units")),get_current_coordinates=resultShape(positionShape),
+local objectiveShape=shape("id name kind objective_status locked progress total lap total_laps completed_laps authorized next_name next_is_finish",{target=raceGateShape,alternate=raceGateShape,finish=raceGateShape})
+Read.Shapes={get_game_objectives=resultShape(shape("count timestamp",{objectives={["*"]=objectiveShape}})),
+ get_race_state=resultShape(shape("race_status authorized lap total_laps attempt total_attempts elapsed completed recovery_available checkpoint_progress total_checkpoints completed_laps next_is_finish",
+ {next_checkpoint=raceGateShape,finish_gate=raceGateShape,route={["*"]=raceGateShape},start=positionShape,finish=positionShape,bounds=shape("width depth"),terrain={["*"]=shape("material",{position=positionShape})}})),get_weapon_speed=resultShape(shape("kind speed units")),get_current_coordinates=resultShape(positionShape),
  get_weapon_type=resultShape(shape("weapon_type")),is_weapon_ready=resultShape(readinessShape),get_turret_direction=resultShape(turretShape),
  get_tank_direction=resultShape(shape("world_direction")),get_drivetrain_type=resultShape(shape("drivetrain_type drivetrain_id mobility_id")),
  get_bus_configuration=resultShape(busShape),get_tank_state=resultShape(snapshotShape)}
 local function dict(fields)return Value.dictionary(fields,true)end
-Read.Shapes.Scanner=resultShape(shape("sensor timestamp range cone_degrees count type distance relative_direction world_direction player relation object_id name",{
- point=positionShape,detections={["*"]=shape("type distance relative_direction world_direction player relation object_id name asset_health asset_max_health",{point=positionShape})},
- terrain=shape("supported operational status reference_elevation footprint_width count continuity distance_to_edge edge_near edge_far drop_depth max_distance max_drop max_rise",{
-  samples={["*"]=shape("lane lateral_offset horizontal_distance forward_distance confidence ground_detected elevation relative_elevation_change elevation_rate slope_angle interval_elevation_rate surface_type transition drop_depth reference_support wetness material_depth consistency",{point=positionShape})}})}))
+Read.Shapes.Scanner=resultShape(shape("sensor timestamp heading range cone_degrees count type distance relative_direction world_direction player relation object_id name",{
+ origin=positionShape,point=positionShape,detections={["*"]=shape("type distance relative_direction world_direction player relation object_id name asset_health asset_max_health",{point=positionShape})},
+ terrain=shape("supported operational status reference_elevation footprint_width count lane_count continuity distance_to_edge edge_near edge_far drop_depth max_distance max_drop max_rise",{
+  lanes={["*"]=shape("first count")},samples={["*"]=shape("lane lateral_offset horizontal_distance forward_distance confidence ground_detected elevation relative_elevation_change elevation_rate slope_angle interval_elevation_rate surface_type transition drop_depth reference_support wetness material_depth consistency relative_bearing speed_multiplier authored_speed_percent forward_speed static_friction kinetic_friction longitudinal_grip lateral_grip traversable hazard",{point=positionShape})}})}))
 local function nullable(n)return if n==nil then Value.Null else n end
 local function performance(ctx,name)
  return Hardware.effective(ctx.hardware,name,ctx.components)
@@ -147,8 +150,18 @@ local function chassis(ctx)
  return {world_direction=Adapter.heading(s.yaw),turn_rate=-math.deg(s.angularVelocity and s.angularVelocity.Y or 0),max_turn_rate=math.deg(maxRate),effective_max_turn_rate=math.deg(effective)}
 end
 local raceArrays=setmetatable({},{__mode="k"})
-local function raceGate(gate)
- return if gate then dict({id=gate.id,name=gate.name,position=dict(table.clone(gate.position))}) else Value.Null
+local function raceGate(gate,state)
+ if not gate then return Value.Null end
+ local fields={id=gate.id,name=gate.name,position=dict(table.clone(gate.position)),
+  heading=nullable(gate.heading),width=nullable(gate.width),depth=nullable(gate.depth),height=nullable(gate.height),
+  distance=Value.Null,relative_bearing=Value.Null}
+ if state then
+  local p=gate.position
+  local delta=Vector3.new(p.x-state.position.X,0,p.z-state.position.Z)
+  fields.distance=delta.Magnitude
+  fields.relative_bearing=Geometry.bearing(state.yaw,delta)
+ end
+ return dict(fields)
 end
 local function raceArray(source,convert)
  if not source then return Value.Null end
@@ -163,14 +176,16 @@ end
 local function terrainSample(sample)
  return dict({position=dict(table.clone(sample.position)),material=sample.material})
 end
-local function raceInfo(race)
+local function raceInfo(race,state)
  if not race then return Value.result("raceUnavailable") end
  local function coordinates(point)
   return if point then dict(table.clone(point)) else Value.Null
  end
  return Value.result(nil,{race_status=race.status,authorized=race.authorized,lap=race.lap,total_laps=race.total_laps,
   attempt=race.attempt,total_attempts=race.total_attempts,elapsed=race.elapsed,completed=race.completed,
-  next_checkpoint=raceGate(race.next_checkpoint),route=raceArray(race.route,raceGate),terrain=raceArray(race.terrain,terrainSample),start=coordinates(race.start),finish=coordinates(race.finish),
+  checkpoint_progress=nullable(race.checkpoint_progress),total_checkpoints=nullable(race.total_checkpoints),completed_laps=nullable(race.completed_laps),
+  next_is_finish=if race.next_checkpoint then race.next_is_finish==true else Value.Null,
+  next_checkpoint=raceGate(race.next_checkpoint,state),finish_gate=raceGate(race.finish_gate,state),route=raceArray(race.route,raceGate),terrain=raceArray(race.terrain,terrainSample),start=coordinates(race.start),finish=coordinates(race.finish),
   bounds=coordinates(race.bounds),recovery_available=race.recovery_available})
 end
 
@@ -182,7 +197,24 @@ function Read.read(name,state,config,time,services)
   if not tank or tank.state~=state then return Value.result("stateUnavailable")end
  end
  if not state or not state.position then return Value.result("stateUnavailable")end
- if name=="get_race_state" then return raceInfo(tank and tank.raceInfo) end
+ if name=="get_race_state" then return raceInfo(tank and tank.raceInfo,state) end
+ if name=="get_game_objectives" then
+  local goals,race
+  if services and services.getGameObjectives then goals,race=services.getGameObjectives() end
+  local values={}
+  if race then
+   table.insert(values,dict({id="race",name="Race course",kind="Race",objective_status=race.status,locked=false,
+    progress=race.checkpoint_progress,total=race.total_checkpoints,lap=race.lap,total_laps=race.total_laps,completed_laps=race.completed_laps,
+    authorized=race.authorized,next_name=Value.Null,next_is_finish=if race.next_checkpoint then race.next_is_finish else Value.Null,
+    target=raceGate(race.next_checkpoint,state),alternate=Value.Null,finish=raceGate(race.finish_gate,state)}))
+  end
+  for _,goal in goals or {} do
+   table.insert(values,dict({id=goal.id,name=goal.name,kind=goal.kind,objective_status=goal.status,progress=goal.progress,
+    locked=goal.locked,target=raceGate(goal.target,state),alternate=raceGate(goal.alternate,state),next_name=nullable(goal.nextName),finish=Value.Null,total=nullable(goal.total),
+    lap=Value.Null,total_laps=Value.Null,completed_laps=Value.Null,authorized=Value.Null,next_is_finish=Value.Null}))
+  end
+  return Value.result(nil,{count=#values,objectives=Value.array(values),timestamp=timestamp or time or 0})
+ end
  local ctx={state=state,tank=tank,components=Components.get(state),hardware=if tank then tank.hardware else config}
  if not ctx.hardware then ctx.hardware=Hardware.forTank(state)end
  local c=ctx.components

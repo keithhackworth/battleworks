@@ -26,8 +26,8 @@ function Scanner.identity(record)
 	local name=record.tankName or record.state.tankType or "Tank"
 	return owner.."."..name.."#"..tostring(record.id)
 end
-function Scanner.new(world,scene,affiliation,assetHealth)
-	return setmetatable({world=world,scene=scene,affiliation=affiliation,assetHealth=assetHealth,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
+function Scanner.new(world,scene,affiliation,assetHealth,groundReading)
+	return setmetatable({world=world,scene=scene,affiliation=affiliation,assetHealth=assetHealth,groundReading=groundReading,tokens=Config.ServerBurst,lastTime=0,completed=0},Scanner)
 end
 function Scanner:execute(source,angle,time,hardware,observationTime)
  -- Range is explicit hardware data, independent of operating/acquisition performance.
@@ -145,11 +145,12 @@ function Scanner:execute(source,angle,time,hardware,observationTime)
  local nearest=detections[1] or {}
  local groundParts
  if terrainParts then groundParts={};for _,p in terrainParts do if p~=source.hitbox then table.insert(groundParts,p)end end end
- local terrain,terrainCasts=Terrain.observe(self.world,groundParts,records,state,angle,range,cone,origin,sensorHardware,Config.MaxRaycasts-casts)
+ local groundReading=if self.groundReading and sensorHardware.GroundObservations and range>0 and groundParts then self.groundReading(source) else nil
+ local terrain,terrainCasts=Terrain.observe(self.world,groundParts,records,state,angle,range,cone,origin,sensorHardware,Config.MaxRaycasts-casts,groundReading)
  -- Nearest fields remain as conveniences for existing programs; detections is
  -- the authoritative complete visible-object list, zero-indexed in BW.
  local timestamp=observationTime or time
- local result=Value.result(nil,{terrain=terrain,sensor=angle,timestamp=timestamp,range=range,cone_degrees=cone,count=#detections,detections=Value.array(detections),
+ local result=Value.result(nil,{terrain=terrain,origin=Value.dictionary({x=origin.X,y=origin.Y,z=origin.Z},true),heading=Geometry.normalize(-math.deg(yaw)),sensor=angle,timestamp=timestamp,range=range,cone_degrees=cone,count=#detections,detections=Value.array(detections),
   type=nearest.type or Value.Null,distance=nearest.distance or Value.Null,relative_direction=nearest.relative_direction or Value.Null,world_direction=nearest.world_direction or Value.Null,
   player=nearest.player or Value.Null,relation=nearest.relation or Value.Null,point=nearest.point or Value.Null,
   object_id=nearest.object_id or Value.Null,name=nearest.name or Value.Null})

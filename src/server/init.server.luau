@@ -410,6 +410,21 @@ end,function(source,part,now)
  if sessions and record and source.arenaMatchId and worldObjects.matchId==source.arenaMatchId then
   return sessions:scanAsset(source,record,now)
  end
+end,function(source)
+ if not environment then return nil end
+ local current=environment
+ local vehicle=Components.get(source.state)
+ if current.worldObjects then
+  current=table.clone(current)
+  local chassis=vehicle.Chassis
+  local distances=ScannerConfig.TerrainDistances
+  local extent=distances[#distances]+chassis.ContactLength+chassis.ContactWidth+2
+  current.worldObjects=current.worldObjects:groundRegion(source.state.position,extent)
+ end
+ local performance=Hardware.effective(source.hardware or Hardware.forTank(source.state),"drivetrain",vehicle)
+ return function(position,yaw)
+  return Simulation.observeGround(source.state,position,yaw,current,performance)
+ end
 end)
 local function executeScan(tank,angle,hardware,observationTime)
  local started=if diagnostics then os.clock() else 0
@@ -683,6 +698,10 @@ local function createTank(id,player,kind,index,assembly,spawnPose)
 		tank.bwServices={
    outputEnabled=function()return not tank.public or tank.occupant~=nil end,
 			getClock=function() return bwClock(tank) end,
+            getGameObjectives=function()
+             local sessions=playerWorlds and playerWorlds.arenaTests
+             return if sessions and tank.arenaMatchId then sessions:gameObjectives(tank) else nil
+            end,
             getOwnTank=function()local clock=bwClock(tank);return tank,clock,math.floor(clock/Config.Step+.5),Config.Step end,
             cancelWeapon=function() tank.pendingShot=nil; tank.rattlerShot=false; tank.state.weaponPreparationRemaining=nil end,
             scanReadyIn=function(angle,sensor)
@@ -700,17 +719,19 @@ local function createTank(id,player,kind,index,assembly,spawnPose)
             onEvent=function(event)
                 if event.kind~="scan" and event.kind~="print" then sendOutput(event) end
             end,
-			onValue=function(observation,line,angle,thread)
-                local value=observation.value
-                local text
-                if value.detections then
-                    local lines={string.format("%d detections • range %.6g studs",value.count,value.range)}
-                    for index,detection in value.detections do table.insert(lines,string.format("[%d] %s",index-1,ScannerValues.format(detection))) end
-                    text=table.concat(lines,"\n")
-                else text=ScannerValues.format(value)end
-				sendOutput(
-					{thread=thread,kind="scan",angle=angle,text=text,timestamp=observation.timestamp,line=line})
-			end,
+            formatScan=function(value)
+                if not value.detections then return ScannerValues.format(value) end
+                local lines={string.format("%d detections • range %.6g studs",value.count,value.range)}
+                local ground=ScannerValues.terrainSummary(value.terrain)
+                if ground then table.insert(lines,ground) end
+                for index,detection in value.detections do
+                    table.insert(lines,string.format("[%d] %s",index-1,ScannerValues.format(detection)))
+                end
+                return table.concat(lines,"\n")
+            end,
+            onValue=function(observation,line,angle,thread,text)
+                sendOutput({thread=thread,kind="scan",angle=angle,text=text,timestamp=observation.timestamp,line=line})
+            end,
 			onPrint=function(text,line,thread)
 				sendOutput(
 					{thread=thread,kind="print",text=text,timestamp=bwClock(tank),line=line})
