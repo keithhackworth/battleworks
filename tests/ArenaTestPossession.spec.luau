@@ -165,6 +165,7 @@ game.definition={formats={{teamSizes={},minPlayers=1,maxPlayers=3}},rules={raceE
 require("WorldGameConfig").enableRace(game,true)
 game.bindings={}
 individual.format="individual_1_3"
+table.insert(individual.authoring.global.gameplay.markers,Markers.new("RaceStart","race_start_1",12,24))
 local solo=Setup.editor(service,sessions.options,41,true,individual)
 assert(next(solo.teams)==nil and #solo.participants==3 and solo.participants[1].userId==41)
 print("Asymmetric cooperative occupancy, team visibility, and individual test rosters passed")
@@ -177,14 +178,17 @@ table.insert(expanded.document.gameplay.markers,group)
 local full=Setup.editor(service,sessions.options,41,true,expanded)
 assert(full.teams.alpha==3 and full.teams.bravo==5 and #full.participants==8)
 assert(full.participants[8].team=="bravo" and full.participants[8].id=="test_8")
-for index=1,4 do
+for index=2,4 do
  local start=Markers.new("RaceStart","race_start_"..index,index*12,24)
  table.insert(individual.authoring.global.gameplay.markers,start)
 end
 local fullRace=Setup.editor(service,sessions.options,41,true,individual)
-assert(fullRace.maxPlayers==4 and #fullRace.participants==4,"all individual race starts are filled")
+assert(fullRace.maxPlayers==3 and #fullRace.participants==3,"the grid uses the configured race roster")
 sessions:request(nil,41,true,"ArenaTestReturn",{matchId=coop.id})
 local filled=sessions:start(service,41,true,expanded)
 assert(filled.possession.total==8 and host.active.tanks.test_7 and host.active.tanks.test_8)
 assert(host.active.tanks.test_7.state.position.X~=host.active.tanks.test_8.state.position.X)
 print("Developer tests fill extra spawn group positions and individual starts")
+
+assert(sessions:leaveForQueue(41) and not sessions:matchFor(41) and not host.active,
+ "switching to matchmaking cancels and releases a forgotten editor test")

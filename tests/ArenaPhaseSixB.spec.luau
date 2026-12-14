@@ -117,6 +117,24 @@ publication=false
 assert(not pcall(join,west,1),"unpublished catalog content cannot form a match")
 publication=true;west.cache={}
 assert(not pcall(west.request,west,1,"Join",{format="one_vs_one",tankId="foreign"}),"tank ownership is validated before entering")
+do
+ local closing=origin("closing")
+ local session=true
+ local attempts=0
+ closing.options.busy=function() return session end
+ closing.options.leaveSession=function()
+  attempts+=1
+  if attempts==1 then return false end
+  session=false
+  return true
+ end
+ local pending=join(closing,99)
+ assert(pending.joining and not pending.entry,"Start Battle waits for earlier session cleanup")
+ local queued=closing:request(99,"State",{})
+ assert(queued.entry and not queued.joining and not session,"cleanup completes and queues the selected tank automatically")
+ assert(join(closing,99).entry,"Start Battle resumes the same queued entry")
+ closing:request(99,"Cancel",{})
+end
 assert(join(west,1).entry)
 local summary=east:request(2,"State",{queueSummary=true})
 assert(summary.waiting.one_vs_one==1 and not summary.entry and not summary.developer)

@@ -2,6 +2,7 @@ local Shared=game.ReplicatedStorage.Shared
 local Components=require(Shared.VehicleComponents)
 local Settings=require(Shared.WorldSettings)
 local Height=require(Shared.WorldHeightfield)
+local Contacts=require(Shared.VehicleContacts)
 local Safety={}
 
 local function radius(chassis)
@@ -13,13 +14,16 @@ function Safety.clear(slot,pose,settings,objects,tanks,except)
  local footprint=radius(chassis)
  if math.abs(pose.x)+footprint>settings.width/2 or math.abs(pose.z)+footprint>settings.depth/2 then return false end
  local origin=Vector3.new(pose.x,pose.y,pose.z)
+ local gridBody=if pose.raceGrid then Contacts.body("RaceStart",{position=origin,yaw=pose.yaw},chassis) else nil
  for _,tank in tanks do
   local state=tank.state
   if tank==except or state.health<=0 or state.publicRetired then continue end
   local other=Components.get(state).Chassis
   local displacement=origin-state.position
-  if math.abs(displacement.Y)<math.max(chassis.Hitbox.Y,other.Hitbox.Y)
-   and Vector2.new(displacement.X,displacement.Z).Magnitude<footprint+radius(other) then return false end
+  local overlap=if gridBody then Contacts.overlap(gridBody,Contacts.body("OtherTank",state,other))
+   else math.abs(displacement.Y)<math.max(chassis.Hitbox.Y,other.Hitbox.Y)
+    and Vector2.new(displacement.X,displacement.Z).Magnitude<footprint+radius(other)
+  if overlap then return false end
  end
  if objects then
   for _,body in objects:obstacles() do

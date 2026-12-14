@@ -192,4 +192,56 @@ do
   "separating the named gates clears their launch validation issue")
 end
 
+do
+ local match,_,_,_,_,_,document=fixture(1)
+ local Host=require("ArenaEditorHost")
+ local Race=require("ArenaRace")
+ local first,second=document.gameplay.markers[1],document.gameplay.markers[2]
+ first.position[1]=-43
+ first.properties.width=32
+ first.properties.spacing=20
+ table.remove(document.gameplay.markers,2)
+ local mode=match.config.mode
+ local world=Setup.world({}, {validateWorld=function()return document end},1,{document=document})
+ assert(Compatibility.evaluate(registry,mode,document.id,world,"individual_1_2",{editorTest=true}).eligible,
+  "one starting line meets race readiness for two racers")
+ local config=Data.copy(match.config)
+ config.world.document=document
+ local race=Race.new(config)
+ assert(race.entries[1].startPosition.x==-53 and race.entries[2].startPosition.x==-33,
+  "the two racers receive separate side-by-side positions")
+ first.properties.width=8
+ local single=Race.new(config)
+ assert(single.entries[1].startPosition.z==54 and single.entries[2].startPosition.z==74,
+  "a narrow starting line wraps overflow behind the first racer")
+ first.position[3]=80
+ assert(Compatibility.evaluate(registry,mode,document.id,world,"individual_1_2",{editorTest=true,racePlayers=1}).eligible,
+  "a solo editor test only needs room for its selected racer")
+ local blocked=Compatibility.evaluate(registry,mode,document.id,world,"individual_1_2",{editorTest=true,racePlayers=2})
+ assert(not blocked.eligible and blocked.diagnostics[1].slot==2,
+  "a row outside the world identifies the generated position that failed")
+ first.position[3]=54
+ first.properties.width=32
+ first.properties.spacing=nil
+ local Markers=require("GameplayMarkers")
+ local three=Host.racePositions(document,Markers.raceGrid(document,mode.id,{[false]=3}))[false]
+ assert(#three==3 and three[1].z==54 and three[2].z==54 and three[3].z==54,
+  "a 32-stud line automatically fits three tanks in the front row")
+ assert(Host.checkDeployment(world,mode.id,{},nil,3,{raceEnabled=true}),
+  "grid validation accepts the same three physical footprints")
+ first.properties.width=32
+ first.properties.spacing=20
+ second.position={-10,0,54}
+ table.insert(document.gameplay.markers,second)
+ local poses=Host.racePositions(document,Markers.raceGrid(document,mode.id,{[false]=4}))[false]
+ assert(poses[1].x==-53 and poses[2].x==-10 and poses[3].x==-33 and poses[4].z>54,
+  "assignment alternates across starting lines and fills front rows first")
+ config.participants[3]={id="third",kind="Player",userId=3,tank={}}
+ config.participants[4]={id="fourth",kind="Player",userId=4,tank={}}
+ for index,entry in Race.new(config).entries do
+  assert(entry.startPosition.x==poses[index].x and entry.startPosition.z==poses[index].z,
+   "race timing and deployment use the same round-robin positions")
+ end
+end
+
 print("Phase 7C authored circuit and downhill race scenarios passed")

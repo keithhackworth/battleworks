@@ -105,6 +105,14 @@ do
  occupied.state.health=0
  assert(Safety.clear(slot,pose,settings,nil,{occupied}))
  assert(not Safety.clear(slot,{x=98,y=0,z=0},settings,nil,{}))
+ occupied.state.health=100
+ occupied.state.yaw=0
+ occupied.state.position=Vector3.new(6.5,0,0)
+ local grid={x=0,y=0,z=0,yaw=0,raceGrid=true}
+ assert(not Safety.clear(slot,pose,settings,nil,{occupied}),"legacy spawn keeps circular clearance")
+ assert(Safety.clear(slot,grid,settings,nil,{occupied}),"race grid accepts side-by-side rectangular clearance")
+ occupied.state.position=Vector3.new(3,0,0)
+ assert(not Safety.clear(slot,grid,settings,nil,{occupied}),"race grid still rejects hull overlap")
 end
 do
  local match=start({environmentKills=true,environmentPoints=3,environmentLastAttacker=true,environmentCreditWindow=1,spawnProtection=0},

@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.ArenaOpponents)
 -- Authoritative test preparation. UI selections identify records; the
 -- server resolves the actual world, mode, rules and vehicle configurations.
 local Shared=game.ReplicatedStorage.Shared
@@ -5,6 +6,7 @@ local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
+local Markers=require(Shared.GameplayMarkers)
 local Authoring=require(Shared.WorldAuthoring)
 local WorldGame=require(Shared.WorldGameConfig)
 local Match=require(script.Parent.ArenaMatch)
@@ -67,7 +69,7 @@ function Setup.world(service,options,actor,input)
  return {document=document,metadata=metadata,bodies=specs and MarkerValidation.collisionBoxes(document,specs)}
 end
 
-local function resolveAuthored(service,options,input)
+local function resolveAuthored(service,options,input,actor)
  local document,game,issues=Authoring.resolve(input.authoring,input.gameId)
  assert(game,"Choose a game to test")
  local useful={}
@@ -82,13 +84,29 @@ local function resolveAuthored(service,options,input)
  local mode=service.registry:normalize(WorldGame.prepare(game),true)
  local metadata=Metadata.normalize(nil,validated)
  metadata.objectiveBindings={[mode.id]=game.bindings or {}}
- return {mode=mode,teamNames=game.teamNames}, {document=validated,metadata=metadata,
+ local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
+ local shapes={}
+ for _,entry in mode.formats do table.insert(shapes,(Formats.resolve(entry,descriptor))) end
+ local autonomous
+ if game.autonomous then
+  local ok,result=pcall(Opponents.compile,game.autonomous,if service.opponentProfile then service.opponentProfile(actor) else nil,
+   mode,service.registry:runtime(mode.implementation,mode.implementationVersion),shapes)
+  assert(ok,"Autonomous Opponents · "..tostring(result):gsub("^.-:%d+: *",""))
+  autonomous=result
+  if autonomous.fill then
+   for _,marker in Markers.list(validated) do
+    assert(marker.kind~="SpecificTankStart" or (marker.modeId and marker.modeId~=mode.id),
+     "Autonomous Opponents · Remove Specific Tank Starts or disable autonomous seat filling.")
+   end
+  end
+ end
+ return {mode=mode,teamNames=game.teamNames,autonomous=autonomous}, {document=validated,metadata=metadata,
   bodies=specs and MarkerValidation.collisionBoxes(validated,specs)}
 end
 
-local function verifyDeployment(options,world,mode,format,check)
+local function verifyDeployment(options,world,mode,format,check,autonomous)
  if not check.eligible or not options.checkDeployment then return end
- local eligible,reason,detail=options.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,check.rules)
+ local eligible,reason,detail=options.checkDeployment(world,mode.id,format.teams,Opponents.vehicles(autonomous),if autonomous and autonomous.fill then format.maxPlayers else check.raceDeploymentCount or format.maxPlayers,check.rules)
  if not eligible then
   check.eligible=false
   table.insert(check.issues,reason)
@@ -103,7 +121,7 @@ function Setup.options(service,options,actor,developer,input)
  local modes,world
  if input.authoring then
   local entry
-  entry,world=resolveAuthored(service,options,input)
+  entry,world=resolveAuthored(service,options,input,actor)
   modes={entry}
  else
   modes=Setup.modes(service,actor,developer)
@@ -114,11 +132,11 @@ function Setup.options(service,options,actor,developer,input)
  for _,entry in modes do
   local mode=entry.mode
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
-  local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,teamNames=entry.teamNames,formats={},rules={}}
+  local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,teamNames=entry.teamNames,autonomous=entry.autonomous~=nil,formats={},rules={}}
   for _,format in Formats.ids(mode.formats) do
    local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true,authored=input.authoring~=nil})
    local shape=Formats.find(mode,format,descriptor)
-   verifyDeployment(options,world,mode,shape,check)
+   verifyDeployment(options,world,mode,shape,check,entry.autonomous)
    if entry.teamNames then
     for index,issue in check.issues do
      check.issues[index]=issue:gsub("%f[%a](alpha)%f[%A]",function()return entry.teamNames.alpha or "Team A" end)
@@ -138,19 +156,23 @@ end
 function Setup.editor(service,options,actor,developer,input)
  Data.keys(input,{document=true,authoring=true,gameId=true,mode=true,format=true,rules=true,participants=true,testRoster=true})
  local entry,world
- if input.authoring then entry,world=resolveAuthored(service,options,input)
+ if input.authoring then entry,world=resolveAuthored(service,options,input,actor)
  else entry=resolveMode(Setup.modes(service,actor,developer),input.mode) end
  local mode=entry.mode
  local runtime=assert(service.registry:runtime(mode.implementation,mode.implementationVersion),"Mode is authoring only")
  local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
  local format=assert(Formats.find(mode,input.format,descriptor),"Unknown team format")
  world=world or Setup.world(service,options,actor,input)
- local compatibility=service:evaluate(mode,world.document.id,world,input.format,{editorTest=true,authored=input.authoring~=nil,privateRules=input.rules})
+ local compatibility=service:evaluate(mode,world.document.id,world,input.format,{
+  editorTest=true,authored=input.authoring~=nil,privateRules=input.rules,
+  racePlayers=if type(input.participants)=="table" then #input.participants else nil,
+  fillRaceGrid=developer and input.testRoster~=nil,
+ })
  verifyDeployment(options,world,mode,format,compatibility)
  assert(compatibility.eligible,table.concat(compatibility.issues,"; "))
  local teams,maxPlayers=format.teams,format.maxPlayers
  local requested=input.participants
- local testRoster=input.testRoster
+ local testRoster=if entry.autonomous then nil else input.testRoster
  local authored=Specific.compile(world.document,mode.id,Specific.geometry(world.bodies))
  local authoredSlots,claimed
  if #authored>0 then
@@ -185,7 +207,7 @@ function Setup.editor(service,options,actor,developer,input)
     table.insert(requested,slot)
    end
   end
-  local counts=Host.spawnCounts(world.document,mode.id,compatibility.rules.raceEnabled)
+  local counts=if compatibility.rules.raceEnabled then {} else Host.spawnCounts(world.document,mode.id)
   if maxPlayers then
    maxPlayers=math.max(maxPlayers,counts[false] or 0)
    assert(maxPlayers==1 or not compatibility.rules.raceResetWorld,"This race restores the world between attempts. Use one start or turn off world restoration to test every start.")
@@ -230,12 +252,20 @@ function Setup.editor(service,options,actor,developer,input)
   table.insert(participants,{id=slot.id,team=slot.team,kind=slot.kind,userId=slot.userId,tank=tank})
  end
  assert(hostPresent,"The editor host must be assigned a participant slot")
+ if entry.autonomous then
+  Opponents.fill(entry.autonomous,participants,teams,maxPlayers)
+ end
+ local individualRace=format.maxPlayers and compatibility.rules.raceEnabled
+ if individualRace then
+  assert(#participants>=format.minPlayers,"Select at least "..format.minPlayers.." racers for this format")
+  assert(#participants<=maxPlayers,"Reduce the roster to the format maximum of "..maxPlayers.." racers")
+ end
  if runtime.validateParticipants then
   local valid,reason=runtime.validateParticipants(participants,compatibility.rules)
   assert(valid==true,reason or "Invalid mode participants")
  end
  if options.validateTanks then
-  local accepted,reason=options.validateTanks(world,mode,teams,participants,maxPlayers,compatibility.rules)
+  local accepted,reason=options.validateTanks(world,mode,teams,participants,if individualRace then #participants else maxPlayers,compatibility.rules)
   assert(accepted,reason or "The selected tanks cannot deploy")
  end
  local id=options.newId()

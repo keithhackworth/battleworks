@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
@@ -163,6 +164,21 @@ function Editor:request(player,action,payload)
    end
    return lobby:request(if verb=="State" or verb=="Join" or verb=="Leave" or verb=="Resume" or verb=="Return" then nil else self.service(),actor,verb,payload or {},developer)
   end
+  if action=="ArenaAutonomousLibrary" then
+   local opponentProfile=self.service().opponentProfile
+   local profile=assert(opponentProfile and opponentProfile(actor),"Open Motor Pool to load your account library.")
+   if payload and payload.program then
+    assert(Data.reference(payload.program),"Choose a saved BW program.")
+    local program=assert(profile.programLibrary and profile.programLibrary[payload.program],"This BW program is unavailable.")
+    return {program={name=program.name,source=program.source}}
+   end
+   local packageIds=payload and payload.packages
+   if packageIds then
+    Data.array(packageIds,64)
+    for _,id in packageIds do assert(Data.reference(id),"Choose saved tank packages.") end
+   end
+   return Opponents.library(profile,packageIds)
+  end
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
   end
@@ -171,10 +187,16 @@ function Editor:request(player,action,payload)
    return {migration=self.service():legacyGameMigration(actor,payload)}
   end
   if action=="ArenaGamePublication" or action=="ArenaPublishGame" then
-   return {publication=self.service():gamePublication(actor,payload,action=="ArenaPublishGame")}
+   local service=self.service()
+   local publication=service:gamePublication(actor,payload,action=="ArenaPublishGame")
+   if action=="ArenaPublishGame" then
+    local matchmaking=self.publicQueue and self.publicQueue()
+    if matchmaking then matchmaking.cache={} end
+   end
+   return {publication=publication,catalogScope=service.catalogScope}
   end
   if tests[action] then
-   local sessions=self.testSessions and self.testSessions()
+   local sessions=self.testSessions and self.testSessions(action,payload)
    if action=="ArenaTestOptions" and not sessions then return {modes={},participants={},developer=developer} end
    assert(sessions,"Arena test execution is unavailable in this server")
    if action=="ArenaTestDiagnostics" then assert(developer,"Arena developer permission required") end
@@ -337,8 +359,18 @@ function Editor.connect(worlds,configuration,studio)
  local function loadWorld(owner,id,revision,identity) return worlds:loadArenaSource(owner,id,revision,identity) end
  local editor=Editor.new({
   authorize=authorize,requireIdentity=true,allocateModeIds=true,
-  enableReviewRace=if studio then function() useReviewRace=true;service=nil end else nil,
-  testSessions=function() return if studio then worlds.arenaTests else nil end,
+  enableReviewRace=if studio then function()
+   if useReviewRace or (service and service.catalogScope=="Studio review") then return end
+   if service then
+    local ok,games=pcall(service.listPublished,service,"game")
+    assert(not ok or #games==0,"This Studio catalog already has published games.")
+   end
+   useReviewRace=true
+   service=nil
+  end else nil,
+  testSessions=function(action,input)
+   return if studio or (action=="ArenaTestOptions" and type(input)=="table" and input.readiness==true and input.authoring) then worlds.arenaTests else nil
+  end,
   privateLobby=function() return worlds.arenaPrivate end,
   publicQueue=function() return worlds.arenaPublic end,
   isPresent=function(player) return worlds.isPresent(player) and (not worlds.testHost or worlds.testHost==player.UserId) end,
@@ -351,6 +383,7 @@ function Editor.connect(worlds,configuration,studio)
    local options={
     authorize=authorize,loadWorld=loadWorld,registry=Definitions.new(),
     loadGameSource=function(...) return worlds:loadArenaGameSource(...) end,
+    opponentProfile=worlds.arenaOpponentProfile,
     validateWorld=function(document) return worlds:validate(document) end,
     checkDeployment=require(script.Parent.ArenaEditorHost).checkDeployment,
     authoredRotation=not (configuration and configuration:GetAttribute("DisableWorldGameRotation")==true),

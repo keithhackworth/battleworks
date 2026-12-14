@@ -5,15 +5,18 @@ local Config=require(Shared.WorldGameConfig)
 local Markers=require(Shared.GameplayMarkers)
 local Objectives=require(Shared.ArenaObjectives)
 local Formats=require(Shared.ArenaFormats)
+local Opponents=require(Shared.WorldGameOpponents)
+local Classes=require(Shared.TankClasses)
 local Components=require(Shared.ComponentCatalog)
 local Sections=require(script.Parent.WorldGameRuleSections)
 local Skin=require(script.Parent.WorldEditorSkin)
+local Controls=require(script.Parent.Parent.UI.Components.Controls)
 local UIS=game:GetService("UserInputService")
 local TextService=game:GetService("TextService")
 local Editor={}
 Editor.__index=Editor
 local tabs=Sections.tabs
-local structuredTabs={["Competition formats and teams"]="Match",["Authored objectives"]="Objectives",["Competitive records"]="Scoring",["Objective victory"]="Scoring"}
+local structuredTabs={["Autonomous Opponents"]="Controls",["Competition formats and teams"]="Match",["Authored objectives"]="Objectives",["Competitive records"]="Scoring",["Objective victory"]="Scoring"}
 local scopes={"EachParticipant","EachTeam","TeamA","TeamB","Everyone"}
 local simpleParameters={
  ZoneEntryScoring={"points","recipient","enteringTeam","repeatPolicy","outsideTime"},
@@ -904,6 +907,9 @@ function Editor:settings(page)
    if not dialog.editingGlobal and relevant("Match","competition formats participants roster team capacity 1v1 2v2 3v3 solo",definition.formats~=nil or next(current.teamNames or {})~=nil) then
     structuredSection("Competition formats and teams",true,function() self:format(redraw) end)
    end
+   if not dialog.editingGlobal and relevant("Controls","autonomous opponents tank class packages BW programs minimum human players fill seats",current.autonomous~=nil) then
+    structuredSection("Autonomous Opponents",true,function() self:autonomous(redraw) end)
+   end
    local lanes={}
    for _,section in Sections.list do
     if section.tab~=page and not searching then continue end
@@ -1169,6 +1175,108 @@ function Editor:settings(page)
  redraw()
 end
 
+local function opponentDraft(game)
+ game.autonomous=game.autonomous or {enabled=false,fill=true,minHumans=1,policy="Fixed",classes={},packages={},programs={}}
+ return game.autonomous
+end
+
+function Editor:autonomous(redraw)
+ local current=self:active().autonomous or opponentDraft({})
+ local function write(key,value)
+  self:change(function(game) opponentDraft(game)[key]=value end)
+  redraw()
+ end
+ local function row(label,help,spec,key,options)
+  self:valueRow(label,help,spec,current[key],function(value) write(key,value) end,options)
+ end
+ local boolean={kind="boolean"}
+ row("Enable autonomous opponents","Apply this game's autonomous opponent settings.",boolean,"enabled")
+ if not current.enabled then return end
+ row("Fill unoccupied seats","Fill available team seats or reach the selected No Teams format's maximum.",boolean,"fill")
+ row("Minimum human players","Require this many human players before starting the match.",{kind="integer",min=1,max=12},"minHumans")
+ if not current.fill then return end
+ row("Tank class policy","Fixed uses one class. Minimum and Maximum match the lowest or highest human tank class. Random draws from eligible classes.",{kind="enum",values=Opponents.policies},"policy",{caption=function(value) return Opponents.labels[value] end})
+ local classOptions={kind="enum",values={"",table.unpack(Classes.Order)}}
+ local caption={caption=function(value) return if value=="" then "Choose a class" else value end}
+ local function classRow(label,help,key)
+  self:valueRow(label,help,classOptions,current[key] or "",function(value) write(key,if value=="" then nil else value) end,caption)
+ end
+ if current.policy=="Fixed" then
+  classRow("Fixed class","Use this class for every autonomous opponent.","class")
+ elseif current.policy=="Random" then
+  for _,class in Classes.Order do
+   self:valueRow(class,"Include this class in the random selection.",boolean,table.find(current.classes,class)~=nil,function(enabled)
+    local selected=Data.copy(current.classes)
+    if enabled then table.insert(selected,class) else table.remove(selected,table.find(selected,class)) end
+    write("classes",selected)
+   end)
+  end
+ else
+  classRow("Fallback class","Use this class when none of the human tanks has a recognized class.","fallback")
+ end
+ for _,choice in {{"packages","tank packages"},{"programs","BW programs"}} do
+  self:setting(choice[2],"Saved package hardware and compatible BW programs are frozen when you publish.",function()
+   compactAction(self.dialog,"Choose "..choice[2].." · "..#current[choice[1]].." selected",function() self:opponentPicker(choice[1]) end)
+  end)
+ end
+end
+
+function Editor:opponentPicker(key)
+ local dialog=self.dialog
+ local packages=key=="packages"
+ local title=if packages then "CHOOSE TANK PACKAGES" else "CHOOSE BW PROGRAMS"
+ local function back() self:page("Controls") end
+ self:detail(title,back,"Game Rules")
+ local draft=self:active().autonomous
+ dialog:send("ArenaAutonomousLibrary",{packages=if packages then nil else draft.packages},function(library)
+  local function render(scroll)
+   self:detail(title,back,"Game Rules")
+   local current=self:active().autonomous
+   local allowed=Opponents.classes(current)
+   local present={}
+   local function toggle(id)
+    self:change(function(game)
+     local selections=game.autonomous[key]
+     local index=table.find(selections,id)
+     if index then table.remove(selections,index)
+     elseif #selections<64 then table.insert(selections,id) end
+    end)
+    render(dialog.list.CanvasPosition)
+   end
+   dialog:label(if packages then "Choose packages for every class the policy can select." else "Choose programs compatible with your selected packages. Each opponent draws independently.")
+   for _,item in library[key] do
+    local selected=table.find(current[key],item.id)~=nil
+    present[item.id]=true
+    if packages and not selected and not table.find(allowed,item.class) then continue end
+    local label=item.name..(if item.class then " · "..item.class else "")
+    if not packages and item.compatible==false and not selected then
+     dialog:label(label.." · "..item.reason)
+    else
+     dialog:add(Controls.selectionRow(dialog.list,(if selected then "Remove · " else "Add · ")..label,selected,function()
+      if not dialog.busy then toggle(item.id) end
+     end))
+    end
+    if not packages then
+     compactAction(dialog,"Inspect "..item.name,function()
+      local position=dialog.list.CanvasPosition
+      dialog:send("ArenaAutonomousLibrary",{program=item.id},function(result)
+       self:detail(result.program.name,function() render(position) end,"BW programs")
+       dialog:label(result.program.source)
+      end)
+     end)
+    end
+   end
+   for _,id in current[key] do
+    if not present[id] then compactAction(dialog,"Remove unavailable selection",function() toggle(id) end) end
+   end
+   if scroll then task.defer(function()
+    if dialog.title.Text==title then dialog.list.CanvasPosition=scroll end
+   end) end
+  end
+  render()
+ end)
+end
+
 function Editor:format(redraw)
  local dialog=self.dialog
  local mode=self:mode()
@@ -1188,12 +1296,16 @@ function Editor:format(redraw)
    if type(entry)=="table" then alpha,bravo=shape.teams.alpha,shape.teams.bravo end
   end
  end
- local function commit(entries)
+ local teamsPanel,racersPanel
+ local function commit(entries,enableRace)
   dialog.status.Text=""
-  self:change(function(_,definition) definition.formats=entries end)
+  self:change(function(game,definition)
+   definition.formats=entries
+   if enableRace and not mode.rules.raceEnabled then Config.enableRace(game,true,self.contexts.defaults) end
+  end)
   redraw()
  end
- local formats=self:help("Supported formats","Each enabled format is selectable in the published game and checked against its available starts. At least one format is required.",true)
+ local formats=self:help("Supported formats","Each enabled format is selectable in the published game and checked against its available starts. For a race without teams, open Individual racing (no teams) and choose Use No Teams only.",true)
  inside(dialog,formats,function()
   local cells=columns(dialog,3,67)
   for index,id in options do
@@ -1201,7 +1313,16 @@ function Editor:format(redraw)
    local at=table.find(ids,id)
    inside(dialog,cell,function()
     local button=dialog:action((if at then "✓  " else "□  ")..Formats.label(id),function()
-     if at and #ids==1 then dialog.status.Text="Choose at least one competition format.";return end
+     if at and #ids==1 then
+      if hasTeams then
+       teamsPanel.Visible=false
+       racersPanel.Visible=true
+       dialog.status.Text="To replace the last team format, choose Use No Teams only."
+      else
+       dialog.status.Text="Enable another format before removing this one."
+      end
+      return
+     end
      local entries=Data.copy(mode.formats)
      if at then table.remove(entries,at) else table.insert(entries,id) end
      commit(entries)
@@ -1213,13 +1334,13 @@ function Editor:format(redraw)
    end)
   end
  end)
- local teamsPanel,racersPanel
  local function capacity(label,value,limit,write,helpText)
   self:valueRow(label,helpText.." Range 1 to "..limit.." players.",{kind="integer",min=1,max=limit},value,write)
  end
- local function add(entry)
+ local function add(entry,noTeamsOnly)
   local ok,reason=pcall(Formats.resolve,entry,self.schema)
   if not ok then dialog.status.Text=tostring(reason):gsub("^.-:%d+:%s*","");return end
+  if noTeamsOnly then commit({entry},true);return end
   if table.find(ids,Formats.id(entry)) then return end
   local entries=Data.copy(mode.formats)
   if #entry.teamSizes==0 then
@@ -1267,7 +1388,13 @@ function Editor:format(redraw)
    capacity("Maximum racers",maximum,limits.individual,function(n) maximum=n end,
     "Sets the most racers allowed in this individual format. It must be at least the minimum.")
   end)
-  compactAction(dialog,"Add individual racing",function() add({teamSizes={},minPlayers=minimum,maxPlayers=maximum}) end)
+  local function individual(noTeamsOnly)
+   add({teamSizes={},minPlayers=minimum,maxPlayers=maximum},noTeamsOnly)
+  end
+  compactAction(dialog,"Add individual racing",function() individual(false) end)
+  if hasTeams then
+   compactAction(dialog,"Use No Teams only",function() individual(true) end)
+  end
  end)
  if hasTeams then
   local cells=columns(dialog,2,180)
@@ -1400,26 +1527,54 @@ function Editor:publication()
   dialog:send("ArenaGamePublication",request,function(result)
    self:detail("PUBLISH "..game.name,function() self:page("Readiness") end)
    local current=result.publication
-   section(dialog,"Publication revisions",function()
-    if current then
-     local summary=current.summary
-     dialog:label("Published from Global revision "..summary.worldRevision.." and games revision "..summary.gameRevision..".")
-    end
-    dialog:label("Publish Global revision "..revision.." and games revision "..sidecar.revision..".")
-   end)
-   self:detailAction(if current then "Publish new version" else "Publish game",function()
+   local function publish()
     request.publicationRevision=current and current.revision or 0
     dialog:send("ArenaPublishGame",request,function(reply)
      self:page("Readiness")
-     dialog.status.Text="Published · Version "..reply.publication.revision
+     local scope=reply.catalogScope
+     local catalog=if scope=="Studio review" then "Studio review session only" elseif scope=="Studio" then "Studio catalog" elseif scope=="Live" then "Live catalog" else nil
+     dialog.status.Text="Published · Version "..reply.publication.revision..(if catalog then " · "..catalog else "")
     end)
+   end
+   section(dialog,"Publication revisions",function()
+    local scope=result.catalogScope
+    if scope=="Studio" then
+     dialog:label("Publishing here makes the game available to Battle Arena in Studio for this experience.")
+    elseif scope=="Studio review" then
+     dialog:label("Publication is available only during this Studio review session.")
+    elseif scope=="Live" then
+     dialog:label("Publishing here makes the game available to Battle Arena in the live experience.")
+    end
+    local function formatNames(ids)
+     local labels={}
+     for _,id in ids or {} do table.insert(labels,Formats.label(id)) end
+     return #labels>0 and table.concat(labels,", ") or "Unavailable"
+    end
+    if current then
+     local summary=current.summary
+     dialog:label("Published version "..current.revision.." · "..formatNames(summary.formats))
+     dialog:label("Published from Global revision "..summary.worldRevision.." and games revision "..summary.gameRevision..".")
+    else
+     dialog:label("This named game has no publication in this catalog.")
+    end
+    dialog:label("Formats in the saved draft · "..formatNames(Formats.ids(self:mode().formats)))
+    dialog:label("Publish Global revision "..revision.." and games revision "..sidecar.revision..".")
+    compactAction(dialog,if current then "Publish new version" else "Publish game",publish)
    end)
+
   end)
  end)
 end
 
 function Editor:readinessIssue(issue)
  local dialog,owner=self.dialog,self.owner
+ if issue.code=="autonomous" then
+  section(dialog,"Autonomous Opponents",function()
+   dialog:label(issue.message)
+   compactAction(dialog,"Open Controls",function() self:page("Controls") end)
+  end)
+  return
+ end
  local requirement=issue.requirement
  local targetKind=issue.kind
  if requirement then
@@ -1464,8 +1619,12 @@ function Editor:readinessIssue(issue)
    local team=if issue.team then Config.teamName(self:active(),issue.team) else "No Teams"
    local field=markerType.fields.team.label
    local value=if issue.team then team.." ("..issue.team..")" else "blank"
-   dialog:label(string.format("%s · %s\nDeployment positions: %d present, at least %d required. Add %d starting positions. Set %s to %s.",
+   if targetKind=="RaceStart" then
+    dialog:label(issue.format.." · "..team.." needs one Race start line. Set "..field.." to "..value..". The line automatically forms a grid for the racers.")
+   else
+    dialog:label(string.format("%s · %s\nDeployment positions: %d present, at least %d required. Add %d starting positions. Set %s to %s.",
     issue.format,team,issue.current,issue.required,issue.required-issue.current,field,value))
+   end
    add(targetKind,issue.team and {team=issue.team})
    if targetKind=="TeamSpawn" and issue.required-issue.current>1 then
     add("TeamSpawnGroup",{team=issue.team,capacity=issue.required-issue.current})
@@ -1596,7 +1755,9 @@ function Editor:page(page,selectedId)
   for _,issue in self.readiness.details do self:readinessIssue(issue) end
   if self.readiness.ready then
    local status=dialog:label("Checking deployment and zone layout for the enabled match formats…")
-   dialog:send("ArenaTestOptions",self:testInput(),function(response)
+   local input=self:testInput()
+   input.readiness=true
+   dialog:send("ArenaTestOptions",input,function(response)
     if not status:IsDescendantOf(dialog.list) or self.contexts.active~=game.id then return end
     local mode=response.modes and response.modes[1]
     if not mode then status.Text="Use Test → Test this game to check deployment and zone layout when Arena testing is available.";return end
@@ -1615,14 +1776,18 @@ function Editor:page(page,selectedId)
      end
     end
     status.Text=if passed then "Setup checks passed for the enabled formats." else "Review the format checks below."
-   end,nil,function()
-    if status.Parent then
+   end,nil,function(message)
+    if status.Parent and message:find("Autonomous Opponents",1,true) then
+     status.Text=""
+     self:readinessIssue({code="autonomous",message=message})
+     dialog.status.Text=""
+    elseif status.Parent then
      status.Text="The draft checklist passed. Review the Race course, match format and objectives if Arena cannot check the draft, then run Test this game."
      dialog.status.Text=""
     end
    end)
   end
-  self:detailAction("Publish game",function() self:publication() end)
+  self:detailAction("Review publication",function() self:publication() end)
   return
  end
  local nav=dialog:beginRulesLayout()

@@ -1,6 +1,7 @@
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Rules=require(Shared.ArenaRules)
+local Host=require(script.Parent.ArenaEditorHost)
 local Markers=require(Shared.GameplayMarkers)
 local Height=require(Shared.WorldHeightfield)
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
@@ -28,16 +29,14 @@ function Race.new(config)
  table.insert(route,assert(config.objectives[r.raceFinish][1]))
  local markers={}
  local settings=config.world.document.settings
- local starts={}
+ local starts=Host.racePositions(config.world.document,Markers.raceGrid(config.world.document,config.mode.id,Markers.raceRosterCounts(config.participants)))
  for _,marker in Markers.list(config.world.document) do
   if marker.modeId and marker.modeId~=config.mode.id then continue end
   local at=marker.position
   local position={x=at[1],y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,at[1],at[3]),z=at[3]}
   local key=Checkpoints.key(marker)
   if key and not markers[key] then markers[key]={id=key,name=marker.name or marker.id,position=position} end
-  if marker.kind=="RaceStart" then table.insert(starts,{id=marker.id,position=position,team=marker.team}) end
  end
- table.sort(starts,function(a,b)return a.id<b.id end)
  local course={}
  local recoverable={}
  for _,marker in Markers.list(config.world.document) do
@@ -66,12 +65,8 @@ function Race.new(config)
  for index,slot in config.participants do
   local key=slot.team or false
   assigned[key]=(assigned[key] or 0)+1
-  local count,start=0,nil
-  for _,candidate in starts do
-   if candidate.team~=slot.team then continue end
-   count+=1
-   if count==assigned[key] then start=candidate.position;break end
-  end
+  local pose=starts[key] and starts[key][assigned[key]]
+  local start=pose and {x=pose.x,y=pose.y,z=pose.z}
   local entry={id=slot.id,team=slot.team,startPosition=start,attempt=1,attempts={},progress=0,laps={},splits={},
    penalty=0,status="Waiting",release=(index-1)*r.raceStagger}
   self.byId[entry.id]=entry

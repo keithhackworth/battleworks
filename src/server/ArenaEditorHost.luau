@@ -16,38 +16,59 @@ function Host.new(adapter)
  return setmetatable({adapter=adapter},Host)
 end
 
-local function deployment(document,modeId,racing)
+local function spawnPose(settings,marker,x,z)
+ local y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
+ return {x=x,y=y,z=z,yaw=-math.rad(marker.heading),elevated=marker.properties.elevation~=nil}
+end
+
+local function deployment(document,modeId)
  local points={}
- local settings=document.settings
- local ordered=table.clone(Markers.list(document))
- if racing then table.sort(ordered,function(a,b)return a.id<b.id end) end
- for _,marker in ordered do
-  if (if racing then marker.kind=="RaceStart" else (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" or marker.kind=="IndividualSpawn")) and (not marker.modeId or marker.modeId==modeId) then
+ for _,marker in Markers.list(document) do
+  if (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" or marker.kind=="IndividualSpawn") and (not marker.modeId or marker.modeId==modeId) then
    local group=marker.team or false
    points[group]=points[group] or {}
-   local capacity=marker.capacity or 1
-   local heading=math.rad(marker.heading)
-   for index=1,capacity do
-    local offset=(index-(capacity+1)/2)*(marker.properties.spacing or 0)
-    local x=marker.position[1]+math.cos(heading)*offset
-    local z=marker.position[3]+math.sin(heading)*offset
-    local y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
-    table.insert(points[group],{x=x,y=y,z=z,yaw=-heading,elevated=marker.properties.elevation~=nil})
+   for index=1,marker.capacity or 1 do
+    local x,z=Markers.spawnXZ(marker,index)
+    table.insert(points[group],spawnPose(document.settings,marker,x,z))
    end
   end
  end
  return points
 end
 
-function Host.spawnCounts(document,modeId,racing)
+function Host.racePositions(document,grid)
+ local points={}
+ for group,slots in grid do
+  local positions={}
+  for _,slot in slots do
+   local x,z=Markers.raceSlotXZ(slot.marker,slot.slot)
+   local pose=spawnPose(document.settings,slot.marker,x,z)
+   pose.raceGrid=true
+   table.insert(positions,pose)
+  end
+  points[group]=positions
+ end
+ return points
+end
+
+function Host.spawnCounts(document,modeId)
  local counts={}
- for team,positions in deployment(document,modeId,racing) do counts[team]=#positions end
+ for team,positions in deployment(document,modeId) do counts[team]=#positions end
  return counts
 end
 
 function Host.checkDeployment(world,modeId,teams,vehicles,maxPlayers,rules)
  local racing=rules and rules.raceEnabled
- local points=deployment(world.document,modeId,racing)
+ local grid
+ local points
+ if racing then
+  local counts=table.clone(teams)
+  counts[false]=maxPlayers
+  grid=Markers.raceGrid(world.document,modeId,counts)
+  points=grid
+ else
+  points=deployment(world.document,modeId)
+ end
  local ok,authored=pcall(Specific.compile,world.document,modeId,Specific.geometry(world.bodies))
  if not ok then return false,tostring(authored) end
  if #authored>0 and racing then return false,"Specific Tank Starts are unavailable in race formats",{code="specificRace",entity=authored[1].markerId,team=authored[1].team and teams[authored[1].team] and authored[1].team} end
@@ -60,13 +81,26 @@ function Host.checkDeployment(world,modeId,teams,vehicles,maxPlayers,rules)
   table.insert(points[key],entry.pose)
  end
  for team,capacity in teams do
-  if #(points[team] or {})<capacity then return false,"Add "..capacity.." deployment positions for "..team end
+  if #(points[team] or {})<capacity then
+   return false,if racing then "Add a Race start for "..team else "Add "..capacity.." deployment positions for "..team
+  end
  end
- if maxPlayers and #(points[false] or {})<maxPlayers then return false,"Add "..maxPlayers.." individual deployment positions" end
+ if maxPlayers and #(points[false] or {})<maxPlayers then
+  return false,if racing then "Add one Race start with Starting team ID blank." else "Add "..maxPlayers.." individual deployment positions"
+ end
+ if grid then
+  local markers,slotCounts={},{}
+  for _,slots in grid do
+   for _,slot in slots do slotCounts[slot.marker.id]=slot.slot end
+  end
+  for _,marker in Markers.list(world.document) do
+   if slotCounts[marker.id] then table.insert(markers,marker) end
+  end
+  return Validation.teamSpawns(world.document,markers,vehicles,world.bodies,slotCounts)
+ end
  local markers={}
  for _,marker in Markers.list(world.document) do
-  if (if racing then marker.kind=="RaceStart" and (teams[marker.team]~=nil or (maxPlayers and not marker.team))
-   else (teams[marker.team] or (maxPlayers and marker.kind=="IndividualSpawn"))) and (not marker.modeId or marker.modeId==modeId) then table.insert(markers,marker) end
+  if (teams[marker.team] or (maxPlayers and marker.kind=="IndividualSpawn")) and (not marker.modeId or marker.modeId==modeId) then table.insert(markers,marker) end
  end
  return Validation.teamSpawns(world.document,markers,vehicles,world.bodies)
 end
@@ -116,7 +150,9 @@ end
 
 function Host:create(config)
  local adapter=self.adapter
- local points=deployment(config.world.document,config.mode.id,config.rules.raceEnabled)
+ local document=config.world.document
+ local points=if config.rules.raceEnabled then Host.racePositions(document,Markers.raceGrid(document,config.mode.id,Markers.raceRosterCounts(config.participants)))
+  else deployment(document,config.mode.id)
  local run
  local function spawn(ctx,slot,index,pose)
   local current=ctx.view()

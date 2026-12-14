@@ -303,7 +303,13 @@ function Dialog:openGames(message,force)
  end)
 end
 
-function Dialog:openTest(document,sandbox,friends,authored)
+function Dialog:openAuthoredTest(document,authored)
+ self:send("ArenaTestOptions",authored,function(response)
+  if response.modes[1] then self:testFormats(document,response.modes[1],response.participants,authored,response.developer) end
+ end)
+end
+
+function Dialog:openTest(document,sandbox,friends,authored,saveGame)
  if not self:hide() then return end
  self:clear();self.frame.Visible=true;self.status.Text=""
  self.title.Text="SAVE & PLAY TEST"
@@ -312,10 +318,9 @@ function Dialog:openTest(document,sandbox,friends,authored)
  if not self.request then return end
  if authored then
   self:action("Test this game",function()
-   self:send("ArenaTestOptions",authored,function(response)
-    if response.modes[1] then self:testFormats(document,response.modes[1],response.participants,authored,response.developer) end
-   end)
+   self:openAuthoredTest(document,authored)
   end)
+  if saveGame then self:action("Save & Play This Game",function() saveGame(self) end) end
  end
  self:action("Choose Arena Game",function(control)
   self:send("ArenaTestOptions",{document=document},function(response)
@@ -350,7 +355,7 @@ function Dialog:testConfiguration(document,mode,formatId,participants,authored,d
  local selectedTank,behavior=1,"Idle"
  local roster=false
  local rosterControls,slotControls,tanks={},{},{}
- if developer then
+ if developer and not mode.autonomous then
   for _,participant in participants do if participant.kind=="Player" then table.insert(tanks,participant) end end
   if #tanks>0 then
    roster=true

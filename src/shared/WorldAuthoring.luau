@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.WorldGameOpponents)
 -- Authoring envelope. Resolve to the existing v2 document, never mutate its source.
 local Data=require(script.Parent.ArenaData)
 local Markers=require(script.Parent.GameplayMarkers)
@@ -200,7 +201,7 @@ function Authoring.load(raw)
  Data.array(raw.games,64)
  local games={}
  for _,game in raw.games do
-  Data.keys(game,{id=true,name=true,category=true,teamNames=true,definition=true,bindings=true,additions=true,exclusions=true,overrides=true})
+  Data.keys(game,{id=true,name=true,category=true,teamNames=true,autonomous=true,definition=true,bindings=true,additions=true,exclusions=true,overrides=true})
   assert(Data.id(game.id) and game.id:lower()~="global" and not games[game.id],"Invalid or duplicate game identifier")
   games[game.id]=true
   Data.text(game.name,100,true)
@@ -209,6 +210,7 @@ function Authoring.load(raw)
    Data.keys(game.teamNames,{alpha=true,bravo=true})
    for _,name in game.teamNames do Data.text(name,40,true) end
   end
+  if game.autonomous then Opponents.validate(game.autonomous) end
   if game.definition~=nil then
    Data.keys(game.definition,{description=true,instructions=true,thumbnail=true,enabled=true,implementation=true,
     implementationVersion=true,formats=true,rules=true,privateOverrides=true,goals=true,goalComposition=true,

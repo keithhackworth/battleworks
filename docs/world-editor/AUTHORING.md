@@ -39,7 +39,17 @@ The [setting coverage and legacy cutover audit](GAME_RULE_COVERAGE.md) records t
 
 New Game and Manage Game display the optional category as **Listing label**. The label appears alongside the game name and has no gameplay effect.
 
-Competition format presets encode their own team sizes. The custom team editor takes a capacity for each team. The separate individual racing editor takes the minimum and maximum total racers for a format without teams.
+Competition format presets encode their own team sizes. The custom team editor takes a capacity for each team. The separate individual racing editor takes the minimum and maximum total racers for a format without teams. **Use No Teams only** replaces all enabled formats with that individual format and enables racing in one autosaved, undoable edit. **Add individual racing** keeps the team formats. A game always retains at least one format.
+
+### Autonomous Opponents
+
+Open a named game's **Game Rules → Controls → Autonomous Opponents**. Enable the section, turn on **Fill unoccupied seats**, and set **Minimum human players**. For a solo player with a full starting field, enter **1**. Team formats fill vacancies on each team. No Teams formats fill to the selected format's maximum. A game with no saved section uses the existing matchmaking defaults. Saving the switch off disables automatic fill for that game.
+
+Choose **Fixed Class** to always use one class, **Minimum Player Class** or **Maximum Player Class** to match the lowest or highest human tank class, or **Random Eligible Class** to draw from the checked classes. Minimum and Maximum require a fallback and a usable package for every class in tank progression. The fallback is used when no human class can be resolved.
+
+Save the desired tank assemblies and bus settings as tank packages in Motor Pool. Save autonomous behavior in the BW Program Library. In Game Rules, select one or more packages for each eligible class, then choose the BW programs. Inspect saved source from the picker. Each selected package needs at least one compatible program, and every selected program needs a compatible package. Each opponent independently draws a package for its class and then a compatible program. The same program can run on multiple opponents.
+
+Use **Test this game** in Studio to try draft changes or **Save & Play This Game** to save first. Choose a format and place your own tank in a participant slot. Leave the seats you want the game to fill empty. The setup checklist and publication use the same package and program checks. Keep one Race start line per required team, or one unassigned line for a No Teams race, with room for the full grid. Games using Specific Tank Starts must turn off autonomous seat filling.
 
 ## MVP authoring access
 

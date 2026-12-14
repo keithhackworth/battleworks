@@ -1460,6 +1460,20 @@ do
  check(controller.state:find(raceMarker).properties.width==42,"race start width saves via marker editing")
  controller:history(false)
  check(controller.state:find(raceMarker).properties.width==16,"race start resize supports undo")
+ do
+  controller:setMode("StartZones")
+  controller:refresh()
+  local spacing=view.markerFields.spacing.field
+  check(not view.markerFields.capacity.field.Visible and spacing.Visible,"the race line derives grid capacity from width")
+  width.Text="32";width.FocusLost:Fire()
+  spacing.Text="20";spacing.FocusLost:Fire()
+  check(controller:selected().properties.width==32 and controller:selected().properties.spacing==20,
+   "the inspector saves the grid width and spacing")
+  local facing=0
+  for _,part in scene.spawnModels[raceMarker].model:GetChildren() do if part.Name=="Facing" then facing+=1 end end
+  check(facing==2,"the zone shows both side-by-side starting positions")
+  controller:setMode("Resize")
+ end
  local finish=controller.state:addMarker("RaceFinish",Vector3.new(35,0,0))
  controller.state:select(finish);controller:refresh()
  check(width.Visible and view.markerFields.depth.field.Visible,"Resize shows finish gate dimensions")
@@ -2049,6 +2063,60 @@ do
  drain()
 
  local function verifyGameSettings()
+ do
+  local dialog=view.arenaDialog
+  local request=dialog.request
+  local preview
+  dialog.request=function(action,payload)
+   if action=="ArenaTestOptions" then
+    preview=payload
+    return {ok=true,modes={{name="Course",formats={individual_2_2={eligible=true}}}},participants={}}
+   end
+   if action~="ArenaAutonomousLibrary" then return request(action,payload) end
+   if payload.program then return {ok=true,program={name="Course driver",source="forward(2)"}} end
+   if payload.packages then check(payload.packages[1]=="race_package","program eligibility uses the picked package") end
+   return {ok=true,packages={{id="race_package",name="Race package",class="Raptor"}},
+    programs={{id="course_program",name="Course driver",compatible=true}}}
+  end
+  dialog:hide()
+  gameplay:open("Controls")
+  local enable
+  for _,node in dialog.list:GetDescendants() do
+   if node.Name=="Enable autonomous opponents" then enable=node;break end
+  end
+  check(enable,"Controls exposes the Autonomous Opponents switch")
+  enable.Activated:Fire()
+  dialogButton("Choose a class  ▾").Activated:Fire()
+  dialogButton("Raptor").Activated:Fire()
+  dialogButton("Choose tank packages · 0 selected").Activated:Fire()
+  dialogButton("Add · Race package · Raptor").Activated:Fire()
+  local function back()
+   for _,button in dialog.ruleDetailActions:GetChildren() do
+    if button:IsA("TextButton") then button.Activated:Fire();return end
+   end
+   error("Missing picker back action")
+  end
+  back()
+  dialogButton("Choose BW programs · 0 selected").Activated:Fire()
+  dialogButton("Inspect Course driver").Activated:Fire()
+  check(dialog.title.Text=="Course driver","program inspection stays in the Game Rules dialog")
+  back()
+  dialogButton("Add · Course driver").Activated:Fire()
+  drain()
+  local config=savedGames.games[2].autonomous
+  check(config.enabled and config.class=="Raptor" and config.packages[1]=="race_package"
+   and config.programs[1]=="course_program" and savedGames.games[1].autonomous==nil,
+   "opponent selections autosave only for the active game")
+  dialog:hide()
+  view.worlds.Activated:Fire()
+  dialogButton("Save & Play This Game").Activated:Fire()
+  drain()
+  check(preview and #preview.authoring.games==1 and State.equal(preview.authoring.games[1].autonomous,config)
+   and State.equal(preview.authoring.global,library.saved[document.id]),
+   "Save & Play sends the acknowledged game and Global revisions into the Arena preview")
+  dialog:hide()
+  dialog.request=request
+ end
  local currentGame=controller.gameContexts.active
  controller.gameContexts:requestSwitch(nil)
  view.worldProfile.Activated:Fire()
@@ -2076,6 +2144,24 @@ do
  drain()
  check(#savedGames.games[2].definition.formats==2 and savedGames.games[2].definition.formats[2]=="two_vs_two"
   and not (savedGames.games[1].definition or {}).formats,"formats autosave in the selected game only")
+ do
+  dialogButton("✓  2v2").Activated:Fire()
+  dialogButton("✓  1v1").Activated:Fire()
+  check(dialogButton("Use No Teams only").Parent.Visible,"removing the last team format reveals the individual replacement")
+  dialogButton("Use No Teams only").Activated:Fire()
+  drain()
+  local definition=savedGames.games[2].definition
+  check(#definition.formats==1 and #definition.formats[1].teamSizes==0
+   and definition.formats[1].minPlayers==1 and definition.formats[1].maxPlayers==2
+   and definition.rules.raceEnabled,"the individual-only action enables racing and autosaves without team presets")
+  view.arenaDialog:hide()
+  controller:history(false)
+  local restored=controller.gameContexts:current().definition
+  check(#restored.formats==1 and restored.formats[1]=="one_vs_one" and not restored.rules.raceEnabled,
+   "undo restores the last team format and prior racing setting")
+  controller:history(false)
+  drain()
+ end
  view.arenaDialog:hide()
  local sections=require("WorldGameRuleSections")
  local seen={}

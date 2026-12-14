@@ -5,6 +5,7 @@ local Hardware=require(Shared.BWChassis)
 local BusLimits=require(Shared.ArenaBusLimits)
 local Assemblies=require(Shared.VehicleAssemblies)
 local Programs=require(script.Parent.PlaygroundPrograms)
+local RaceBot=require(script.Parent.ArenaRaceBot)
 local Compatibility=require(script.Parent.BWProgramCompatibility)
 local BW=require(script.Parent.BWController)
 local Host=require(script.Parent.ArenaEditorHost)
@@ -91,9 +92,10 @@ function Integration.install(options)
   if runtime and runtime.occupant then return nil,"Wait until the owned tank is vacant" end
   return options.resolveOwned(profile.record,tankId)
  end
- local function stock(model,kind,rules,program)
+ local function stock(model,kind,rules,program,weapon)
   local assembly=Assemblies[model]
   if not assembly then return nil,"Select a supported stock tank" end
+  if weapon then assembly=table.clone(assembly);assembly.Weapon=weapon end
   local vehicle=Components.resolve(assembly)
   local hardware=BusLimits.fitStock(Hardware.default(vehicle.Computer.Tier,vehicle),rules)
   local source=if kind=="Bunny" then (program or Programs[1]).source else nil
@@ -102,6 +104,11 @@ function Integration.install(options)
    if not Compatibility.validate(program,vehicle,hardware).ok then return nil,"Stock Bunny program is incompatible with the selected tank" end
   end
   return {model=model,assembly=Components.encodeAssembly(assembly),hardware=hardware,source=source,name=if program then program.name else model}
+ end
+ worlds.arenaOpponentProfile=function(actor)
+  local session=options.sessions[actor]
+  local profile=session and session.appearance
+  if profile and not profile.stale and not profile.pending then return profile.record end
  end
  worlds.arenaHost=host
  worlds.arenaTests=Sessions.new({
@@ -283,6 +290,11 @@ function Integration.install(options)
    end,
    fillAfter=30,
    bot=function(resolved,team,random)
+    local rules=resolved.checked.rules
+    if resolved.minPlayers and rules.raceEnabled then
+     local weapon=if rules.equipment=="GatlingOnly" then "weapon.gatling" else nil
+     return stock("Boomer","Bunny",rules,RaceBot,weapon)
+    end
     local combinations={}
     for _,model in {"Boomer","Rattler"} do
      for _,program in Programs do table.insert(combinations,{model=model,program=program}) end
@@ -298,7 +310,11 @@ function Integration.install(options)
    end,
    capacity=options.queueCapacity,voteDuration=options.voteDuration,worldCandidates=options.worldCandidates,
    busy=function(actor)
-    return worlds.arenaPrivate.members[actor]~=nil or worlds.arenaTests:matchFor(actor)~=nil
+    local test=worlds.arenaTests:matchFor(actor)
+    return worlds.arenaPrivate.members[actor]~=nil or (test~=nil and not test.terminal)
+   end,
+   leaveSession=function(actor)
+    return worlds.arenaPrivate:leaveForQueue(actor) and worlds.arenaTests:leaveForQueue(actor)
    end,
    interval=options.queuePoll or 4,heartbeat=12,presence=50,
    acceptance=options.acceptanceTimeout or 20,preparation=options.preparationTimeout or 90,

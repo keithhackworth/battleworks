@@ -450,6 +450,10 @@ local function impactTime(a,b,dt,stats)
  if enter<1e-8 or enter>1 then return nil end
  return enter
 end
+function C.overlap(a,b)
+ return separating(a,b)~=nil
+end
+
 function C.body(id,state,chassis)
  Motion.ensure(state)
  return {id=id,state=state,halfX=(chassis.CollisionWidth or chassis.Radius*2)/2,halfZ=(chassis.CollisionLength or chassis.Radius*2)/2,bottom=chassis.HitboxHeight-chassis.Hitbox.Y/2,top=chassis.HitboxHeight+chassis.Hitbox.Y/2}

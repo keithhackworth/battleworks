@@ -70,6 +70,13 @@ function Landing.mount(parent,actions)
    select.Size=UDim2.new(1/3,-2*S.sm/3,1,0)
    selectors[id]=paint
   end
+  local individuals,_,paint=button(formats,"No Teams",if format=="no_teams" then "Selection" else "Secondary",function()
+   format="no_teams"
+   for key,update in selectors do update(if key==format then "Selection" else "Secondary") end
+  end,{size="Large"})
+  individuals.AutomaticSize=Enum.AutomaticSize.None
+  individuals.Size=UDim2.new(1,0,0,M.large)
+  selectors.no_teams=paint
   local find=button(formats,"Find a Match","Primary",function() actions.public(format) end,{size="Large"})
   find.AutomaticSize=Enum.AutomaticSize.None
   find.Size=UDim2.new(1,0,0,M.large)
@@ -79,6 +86,7 @@ function Landing.mount(parent,actions)
   Controls.text(privateCard,"Choose a game and invite friends, or join with a code.","Body","TextSecondary")
   local privateActions=Controls.toolbar(privateCard)
   button(privateActions,"Create Private Match","Primary",actions.catalog)
+  button(privateActions,"No Teams Races","Secondary",actions.individual)
   local height=if touch then M.touch else M.field
   local joinWidth=140
   local inline=Controls.create(privateCard,"Frame",{BackgroundTransparency=1,Size=UDim2.fromScale(1,0),AutomaticSize=Enum.AutomaticSize.Y})
@@ -129,7 +137,7 @@ function Landing.mount(parent,actions)
   return update(state)
  end
 
- local preparationId,preparationStatus,waitingLabel
+ local preparationId,preparationStatus,waitingLabel,enableStart
  local function prepare(data)
   if view~="Prepare" or preparationId~=data.id then
    open("Prepare")
@@ -141,7 +149,8 @@ function Landing.mount(parent,actions)
    button(tools,"Configure Tank","Secondary",actions.configure,{disabled=not data.id})
    local worlds=Controls.card(controls,"WORLD VOTING")
    Controls.text(worlds,"World choices appear after players accept a match, when the game offers a vote.","Body","TextSecondary")
-   local start=button(controls,"Start Battle","Primary",actions.start,{size="Large",disabled=not data.id})
+   local start
+   start,enableStart=button(controls,"Start Battle","Primary",actions.start,{size="Large",disabled=not data.id})
    start.AutomaticSize=Enum.AutomaticSize.None
    start.Size=UDim2.new(1,0,0,M.large)
 
@@ -158,6 +167,8 @@ function Landing.mount(parent,actions)
   end
   waitingLabel.Text=if data.waiting==nil then "Waiting player count unavailable"
    else ("%d waiting for %s"):format(data.waiting,data.format)
+  enableStart(data.id~=nil and not data.joining)
+  preparationStatus.Text=if data.joining then "Closing your previous session and joining matchmaking…" else data.notice or ""
   return preparationStatus
  end
 
@@ -173,7 +184,7 @@ function Landing.mount(parent,actions)
  local function catalog(result)
   open("Catalog")
   local saved=result and result.saved
-  Controls.text(content,if saved then "My Saved Worlds" else "Choose a Game","Heading2")
+  Controls.text(content,if saved then "My Saved Worlds" elseif result and result.individualOnly then "No Teams Races" else "Choose a Game","Heading2")
   local list=Controls.grid(content,190,182,4)
   local buttons={}
   local status=Controls.text(footer,"","Caption")
@@ -187,9 +198,10 @@ function Landing.mount(parent,actions)
   selection=nil
   if not result or result.unavailable then
    status.Text=if saved then "Saved worlds are unavailable. Try again." else "The published game catalog is unavailable. Try again."
-   button(toolbar,"Retry","Secondary",if saved then actions.saved else actions.catalog)
+   button(toolbar,"Retry","Secondary",if saved then actions.saved elseif result and result.individualOnly then actions.individual else actions.catalog)
   elseif #result.games==0 then
    local message=if saved then "No saved worlds have a compatible private match format."
+    elseif result.individualOnly then "No published races offer a No Teams format."
     else "No eligible games are published for private matches. You can still join with an invitation code."
    Controls.text(content,message,"Body","TextSecondary")
   end

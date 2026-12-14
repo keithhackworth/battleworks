@@ -1,7 +1,7 @@
 local Data=require(script.Parent.ArenaData)
 local Formats={}
 local presets={[1]="one_vs_one",[2]="two_vs_two",[3]="three_vs_three"}
-local captions={one_vs_one="1v1",two_vs_two="2v2",three_vs_three="3v3"}
+local captions={one_vs_one="1v1",two_vs_two="2v2",three_vs_three="3v3",no_teams="No Teams"}
 
 function Formats.id(format)
  if type(format)=="string" then return format end
@@ -9,6 +9,10 @@ function Formats.id(format)
  if #sizes==0 then return "individual_"..format.minPlayers.."_"..format.maxPlayers end
  if #sizes==2 and sizes[1]==sizes[2] and presets[sizes[1]] then return presets[sizes[1]] end
  return "teams_"..table.concat(sizes,"_")
+end
+
+function Formats.isIndividual(id)
+ return id:match("^individual_%d+_%d+$")~=nil
 end
 
 function Formats.label(id)

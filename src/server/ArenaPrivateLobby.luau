@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Formats=require(Shared.ArenaFormats)
@@ -64,6 +65,18 @@ function Lobby:depart(actor)
   lobby.cancelPending=true
  end
  reset(lobby)
+end
+
+function Lobby:leaveForQueue(actor)
+ local lobby=self.members[actor]
+ if not lobby then return true end
+ if lobby.busy or lobby.launching then return false end
+ local match=lobby.match
+ if match and match.travelRecord and not match.terminal then
+  if not match:cancel("A participant switched to matchmaking") then return false end
+ end
+ self:depart(actor)
+ return not self.members[actor] and not lobby.cancelPending
 end
 
 function Lobby:world(service,lobby)
@@ -158,6 +171,12 @@ function Lobby:catalog(service,actor,developer)
   if #available==0 then continue end
   table.sort(available)
   choice.formats=available
+  for _,format in available do
+   if mode.formats[format].maxPlayers then
+    choice.individualFormat={id=mode.id,version=mode.version,format=format}
+    break
+   end
+  end
   if #available==1 and not next(mode.rules) then
    choice.format={id=mode.id,version=mode.version,format=available[1]}
   end
@@ -211,7 +230,7 @@ function Lobby:evaluate(service,lobby,mode,world,id,rules)
  if result.eligible then
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
   local format=Formats.find(mode,id,descriptor)
-  local ok,reason=self.options.setup.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,result.rules)
+  local ok,reason=self.options.setup.checkDeployment(world,mode.id,format.teams,Opponents.vehicles(world.autonomous),format.maxPlayers,result.rules)
   if not ok then result.eligible=false;table.insert(result.issues,reason) end
  end
  return result
@@ -319,6 +338,9 @@ function Lobby:start(service,lobby)
   else add(user,"Player",member.tankId,member.team,"player_"..user,member.ready) end
  end
  for index,bot in lobby.bots do add(nil,bot.kind,bot.tankId,bot.team,"bot_"..index) end
+ if configuration.world.autonomous then
+  Opponents.fill(configuration.world.autonomous,slots,format.teams,format.maxPlayers)
+ end
  if authored and configuration.runtime.validateTank then
   for _,slot in slots do
    if slot.authoredStart then
@@ -340,7 +362,13 @@ function Lobby:start(service,lobby)
   end
   for team,size in format.teams do assert(counts[team]==size,"Fill exactly "..size.." slots for "..team) end
  end
- local ok,reason=self.options.setup.validateTanks(configuration.world,configuration.mode,format.teams,slots,format.maxPlayers,rules)
+ local deploymentCount=format.maxPlayers
+ if format.maxPlayers and rules.raceEnabled then
+  assert(#slots>=format.minPlayers,"Select at least "..format.minPlayers.." racers for this format")
+  assert(#slots<=format.maxPlayers,"This format allows at most "..format.maxPlayers.." racers")
+  deploymentCount=#slots
+ end
+ local ok,reason=self.options.setup.validateTanks(configuration.world,configuration.mode,format.teams,slots,deploymentCount,rules)
  assert(ok,reason)
  local id=self.options.id()
  local worldVersion=configuration.version

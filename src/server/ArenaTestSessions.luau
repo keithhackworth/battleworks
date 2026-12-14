@@ -16,7 +16,7 @@ end
 
 function Sessions:optionsFor(service,actor,developer,input)
  local choices=Setup.options(service,self.options,actor,developer,input)
- return {modes=choices,participants=if #choices>0 then self.options.participantChoices(actor) else {}}
+ return {modes=choices,participants=if #choices>0 and input.readiness~=true then self.options.participantChoices(actor) else {}}
 end
 
 function Sessions:matchFor(actor)
@@ -83,6 +83,15 @@ function Sessions:request(service,actor,developer,action,input)
  if match.state~="Results" then assert(match:cancel("Returned to World Editor"),"Arena operation already running") end
  self.matches[match.config.id]=nil
  return {}
+end
+
+function Sessions:leaveForQueue(actor)
+ local match=self:matchFor(actor)
+ if not match then return true end
+ if match.config.classification~="EditorTest" then return match.terminal==true end
+ if not match.terminal and not match:cancel("A participant switched to matchmaking") then return false end
+ self.matches[match.config.id]=nil
+ return true
 end
 
 function Sessions:cancelParticipant(actor,reason)

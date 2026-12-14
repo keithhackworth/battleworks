@@ -48,18 +48,20 @@ function Validation.collisionBoxes(document,specs)
  return result
 end
 
-function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
+function Validation.teamSpawns(document,markers,vehicles,collisionBoxes,raceSlots)
  local settings=document.settings
  local field=settings.terrain
  vehicles=vehicles or {Components.default("Boomer"),Components.default("Rattler")}
- local clearance,heightClearance=0,0
+ local clearance,heightClearance,halfWidth,halfDepth=0,0,0,0
  for _,vehicle in vehicles do
   local size=vehicle.Chassis.Hitbox
   clearance=math.max(clearance,Vector2.new(size.X,size.Z).Magnitude/2)
   heightClearance=math.max(heightClearance,size.Y)
+  halfWidth=math.max(halfWidth,vehicle.Chassis.CollisionWidth/2)
+  halfDepth=math.max(halfDepth,vehicle.Chassis.CollisionLength/2)
  end
  local positions={}
- local cell=clearance*2
+ local cell=if raceSlots then 2*math.sqrt(halfWidth^2+halfDepth^2)+1 else clearance*2
  local bodies=collisionBoxes or {}
  for _,object in if collisionBoxes then {} else document.objects do
   if ContactEffects.blocks(object) then
@@ -70,12 +72,9 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
  end
  for _,marker in markers do
   if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" and marker.kind~="IndividualSpawn" and marker.kind~="RaceStart" and marker.kind~="RaceRecovery" then continue end
-  local heading=math.rad(marker.heading)
-  local capacity=marker.capacity or 1
-  local spacing=marker.properties.spacing or 0
-  for slot=1,capacity do
-   local offset=(slot-(capacity+1)/2)*spacing
-   local x,z=marker.position[1]+math.cos(heading)*offset,marker.position[3]+math.sin(heading)*offset
+  for slot=1,if raceSlots then raceSlots[marker.id] else marker.capacity or 1 do
+   local x,z
+   if raceSlots then x,z=Markers.raceSlotXZ(marker,slot) else x,z=Markers.spawnXZ(marker,slot) end
    local anchor=marker.properties.elevation
    local supporting={}
    local function supportAt(px,pz)
@@ -100,15 +99,18 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes)
    if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary","bounds",nil,{settings.width/2-clearance,settings.depth/2-clearance}) end
    local y=supportAt(x,z)
    if not y then return fail("choose an elevation with fitted solid support","elevation") end
+   local body=if raceSlots then Contacts.box(marker.id,Vector3.new(x,y,z),halfWidth,halfDepth,0,heightClearance,-math.rad(marker.heading)) else nil
    local cx,cz=math.floor(x/cell),math.floor(z/cell)
    for i=cx-1,cx+1 do for j=cz-1,cz+1 do
     for _,previous in positions[i..":"..j] or {} do
-     if math.abs(y-previous.y)<heightClearance and (Vector2.new(x,z)-previous.point).Magnitude<cell then return fail("increase spacing from "..previous.id,"spacing",previous.id,cell) end
+     local overlap=if body then Contacts.overlap(body,previous.body)
+      else math.abs(y-previous.y)<heightClearance and (Vector2.new(x,z)-previous.point).Magnitude<cell
+     if overlap then return fail("increase spacing from "..previous.id,"spacing",previous.id,cell) end
     end
    end end
    local key=cx..":"..cz
    positions[key]=positions[key] or {}
-   table.insert(positions[key],{id=marker.id,point=Vector2.new(x,z),y=y})
+   table.insert(positions[key],{id=marker.id,point=Vector2.new(x,z),y=y,body=body})
    for _,offset in {Vector2.zero,Vector2.new(clearance,0),Vector2.new(-clearance,0),Vector2.new(0,clearance),Vector2.new(0,-clearance)} do
     local px,pz=x+offset.X,z+offset.Y
     local elevation,dx,dz,structure=supportAt(px,pz)

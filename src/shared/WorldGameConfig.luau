@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.WorldGameOpponents)
 -- World-authored games compile to the same trusted definition as legacy modes.
 local Data=require(script.Parent.ArenaData)
 local Formats=require(script.Parent.ArenaFormats)
@@ -246,11 +247,21 @@ function Config.readiness(document,game,schema,defaults)
    end
   end
  end
+ for _,message in Opponents.issues(game.autonomous,nil,rules.bunny) do
+  report(missing,message,{code="autonomous"})
+ end
  local tabs=schema or {formats={one_vs_one={teams={alpha=1,bravo=1}},two_vs_two={teams={alpha=2,bravo=2}},
   three_vs_three={teams={alpha=3,bravo=3}}},formatLimits={perTeam=6,total=12,individual=12}}
  for _,entry in mode.formats do
   local ok,shape=pcall(Formats.resolve,entry,tabs)
   if not ok then report(invalid,"In Match, choose a preset or enter supported capacities when adding a custom format.",{code="format"});continue end
+  if game.autonomous and game.autonomous.enabled then
+   local capacity=shape.maxPlayers or 0
+   for _,size in shape.teams do capacity+=size end
+   if game.autonomous.minHumans>capacity then
+    report(invalid,"Lower Minimum human players to "..capacity.." for "..Formats.label(Formats.id(entry))..".",{code="autonomous"})
+   end
+  end
   if shape.maxPlayers and not rules.raceEnabled then report(missing,"A No Teams format requires racing. Turn on Enable racing or replace the format with a team format under Match.",{code="raceRules"});continue end
   if shape.maxPlayers then
    local format=Formats.label(Formats.id(entry))
@@ -279,7 +290,7 @@ function Config.readiness(document,game,schema,defaults)
    if marker.modeId and marker.modeId~=game.id then continue end
    if rules.raceEnabled and marker.kind=="RaceStart" then
     local team=marker.team or "individual"
-    counts[team]=(counts[team] or 0)+1
+    counts[team]=1
    elseif not rules.raceEnabled and (marker.kind=="TeamSpawn" or marker.kind=="TeamSpawnGroup" or marker.kind=="SpecificTankStart") and marker.team then
     counts[marker.team]=(counts[marker.team] or 0)+(marker.capacity or 1)
    end
@@ -290,9 +301,9 @@ function Config.readiness(document,game,schema,defaults)
    report(missing,"Add deployment positions.",{code="deployment",kind=if rules.raceEnabled then "RaceStart" else "TeamSpawn",
     team=team,format=Formats.label(Formats.id(entry)),current=current,required=required})
   end
-  if shape.maxPlayers then deployment(nil,shape.maxPlayers) end
+  if shape.maxPlayers then deployment(nil,1) end
   for _,team in {"alpha","bravo"} do
-   if shape.teams[team] then deployment(team,shape.teams[team]) end
+   if shape.teams[team] then deployment(team,if rules.raceEnabled then 1 else shape.teams[team]) end
   end
 
  end

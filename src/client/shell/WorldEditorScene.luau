@@ -64,9 +64,17 @@ local function markerModel(parent,marker,height,editable)
   text.Text=if definition.shape=="configuration" then "CONFIGURATION ZONE" else props.text;text.Parent=gui
   return model
  end
- part(model,"Facing",Vector3.new(.5,.23,4),pose*CFrame.new(0,.2,-3),color)
- for _,sign in {-1,1} do
-  part(model,"Arrow",Vector3.new(.5,.23,2),pose*CFrame.new(.65*sign,.2,-4.5)*CFrame.Angles(0,-sign*math.pi/4,0),color)
+ local capacity=if marker.kind=="RaceStart" then Markers.raceLine(marker) else 1
+ for index=1,capacity do
+  local facing=pose
+  if capacity>1 then
+   local x,z=Markers.raceSlotXZ(marker,index)
+   facing=CFrame.new(x-marker.position[1],0,z-marker.position[3])*pose
+  end
+  part(model,"Facing",Vector3.new(.5,.23,4),facing*CFrame.new(0,.2,-3),color)
+  for _,sign in {-1,1} do
+   part(model,"Arrow",Vector3.new(.5,.23,2),facing*CFrame.new(.65*sign,.2,-4.5)*CFrame.Angles(0,-sign*math.pi/4,0),color)
+  end
  end
  return model
 end

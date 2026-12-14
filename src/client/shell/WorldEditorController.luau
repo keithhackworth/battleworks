@@ -894,7 +894,32 @@ function Controller.new(context)
     dialog:hide()
     require(script.Parent.Parent.UI.WorldEditorAccess).openPrivateLobby()
    end)
-  end,self.gameEditor:testInput())
+  end,self.gameEditor:testInput(),function(dialog)
+   local gameId=self.gameContexts.active
+   local world=self.gameContexts:global()
+   if not self.library:isAutosaved(world.id) then
+    dialog.status.Text="Save this world in My Worlds first, then use Save & Play This Game."
+    return
+   end
+   if self.library.flushAction then dialog.status.Text="A save is already in progress. Try again when it finishes.";return end
+   local epoch=dialog.epoch
+   dialog.busy=true
+   dialog.status.Text="Saving the game…"
+   self.library:flush(function(ok,reason)
+    if dialog.epoch~=epoch then return end
+    dialog.busy=false
+    if not ok then dialog.status.Text=tostring(reason);return end
+    if self.gameContexts.active~=gameId or self.gameContexts:global().id~=world.id then return end
+    local saved=self.library.authoringSaved[world.id]
+    if not saved then dialog.status.Text="Save the game configuration before playing.";return end
+    local authored=State.copy(saved.document)
+    authored.global=State.copy(self.library.saved[world.id])
+    for index=#authored.games,1,-1 do
+     if authored.games[index].id~=gameId then table.remove(authored.games,index) end
+    end
+    dialog:openAuthoredTest(authored.global,{authoring=authored,gameId=gameId})
+   end)
+  end)
  end)
  return self
 end

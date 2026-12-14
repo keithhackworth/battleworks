@@ -313,6 +313,13 @@ test('Phase 7C race courses preserve start, finish and recovery markers with the
   assert.deepEqual(manifest.builderSettings.terrain,world.settings.terrain);
   assert.equal(document.gameplay.markers.filter(marker=>marker.kind==='RaceStart').length,2);
   assert.equal(document.gameplay.markers.filter(marker=>marker.kind==='RaceFinish').length,1);
+  const start=world.gameplay.markers.find(marker=>marker.kind==='RaceStart');
+  start.capacity=2;
+  start.properties.spacing=20;
+  const grouped=compileDocument(world,items).document.gameplay.markers.find(marker=>marker.id===start.id);
+  assert.deepEqual(grouped,start);
+  start.capacity=0;
+  assert.throws(()=>compileDocument(world,items),/capacity/);
   if(id==='downhill_time_trial'){
    assert.ok(manifest.builderSettings.terrain.paint.includes(3));
    assert.ok(document.gameplay.markers.some(marker=>marker.kind==='RaceRecovery'&&marker.properties.checkpointId==='gate_1'));

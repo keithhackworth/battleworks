@@ -253,7 +253,7 @@ local function mount(context)
     if result then diagnostics=result;draw() elseif status then status.Text=message end
    end)
    if diagnostics then
-    for _,id in {"one_vs_one","two_vs_two","three_vs_three"} do
+    for _,id in {"one_vs_one","two_vs_two","three_vs_three","no_teams"} do
      text(Format.label(id).."  /  "..tostring(diagnostics.counts[id] or 0).." directory entries")
     end
     for index=#diagnostics.history,math.max(1,#diagnostics.history-7),-1 do
@@ -386,11 +386,26 @@ local function mount(context)
    refresh()
   else status.Text=errorMessage end
  end
- local function loadCatalog(verb,payload)
+ local function loadCatalog(verb,payload,individualOnly)
   if entryBusy then return end
   entryBusy=true
   status.Text=if verb=="SavedCatalog" then "Loading saved worlds…" else "Loading published games…"
   catalogResult=send(verb,payload)
+  if individualOnly then
+   catalogResult=catalogResult or {unavailable=true,games={}}
+   local games={}
+   if #(catalogResult.games or {})>0 then catalogResult.studioReview=false end
+   for _,game in catalogResult.games or {} do
+    if game.individualFormat then
+     local choice=table.clone(game)
+     choice.format=game.individualFormat
+     choice.formats={choice.format.format}
+     table.insert(games,choice)
+    end
+   end
+   catalogResult.games=games
+   catalogResult.individualOnly=true
+  end
   entryBusy=false
   if not active then return end
   if not catalogResult and verb=="SavedCatalog" then catalogResult={saved=true,unavailable=true,games={}} end
@@ -398,7 +413,9 @@ local function mount(context)
   openEntry("Catalog")
  end
  local back=Controls.button(header,"Back","Secondary",function()
-  if not entryBusy then openEntry(if entryView=="PickTank" then "Public" else "Home") end
+  if entryBusy then return end
+  if public and public.joining then publicAct("Cancel") end
+  openEntry(if entryView=="PickTank" then "Public" else "Home")
  end)
  back.AnchorPoint=Vector2.new(1,.5)
  back.Position=UDim2.new(1,-Style.spacing.sm,.5,0)
@@ -420,7 +437,7 @@ local function mount(context)
    context.router:navigate("motor_pool",{arenaFormat=publicFormat,tankId=publicTank})
   end,
   start=function()
-   if entryBusy or not publicTank then return end
+   if entryBusy or (public and public.joining) or not publicTank then return end
    entryBusy=true
    status.Text="Joining "..Format.label(publicFormat).." matchmaking…"
    publicAct("Join",{format=publicFormat,tankId=publicTank})
@@ -452,6 +469,7 @@ local function mount(context)
   end,
   back=function() if not entryBusy then openEntry("Home") end end,
   catalog=function() loadCatalog("Catalog") end,
+  individual=function() loadCatalog("Catalog",nil,true) end,
   reviewRace=function() loadCatalog("Catalog",{reviewRace=true}) end,
   create=function(game)
    if not game then return end
@@ -471,10 +489,10 @@ local function mount(context)
  landing.root.Visible=false
  draw=function()
   if not active then return end
-  local lobby=state.lobby
+  local lobby=if public and public.joining then nil else state.lobby
   if lobby then backRoute=if lobby.editor then "world_editor" else "home" end
   editorBack.Visible=backRoute=="world_editor"
-  local entry=not lobby and not (public and public.entry)
+  local entry=not lobby and not (public and public.entry and not public.joining)
   local prepare=entry and (entryView=="Public" or entryView=="PickTank")
   back.Visible=prepare
   title.Size=UDim2.new(1,if prepare then -85 else -172,1,0)
@@ -494,7 +512,8 @@ local function mount(context)
     ownedTanks()
     local counts=public and public.waiting
     status=landing.prepare({id=publicTank,name=tankName(publicTank),format=Format.label(publicFormat),
-     waiting=if counts then counts[publicFormat] or 0 else nil})
+     waiting=if counts then counts[publicFormat] or 0 else nil,
+     joining=public and public.joining,notice=public and public.notice})
    elseif entryView=="PickTank" then
     if not pickLoaded then status=landing.pickTank(ownedTanks(),publicTank);pickLoaded=true end
    else status=landing.home(state) end
@@ -668,7 +687,7 @@ local function mount(context)
   if not active then return end
   if response then
    state=response
-   if not state.lobby then public=publicRequest("State",{queueSummary=entryView=="Public"}) or public end
+   if not state.lobby or (public and public.joining) then public=publicRequest("State",{queueSummary=entryView=="Public"}) or public end
    draw()
   else
    if not status then status=text(message or "Private Arena is unavailable.") else status.Text=message end
@@ -724,7 +743,7 @@ local function mount(context)
       end
       return http:JSONEncode(data)
      end
-     local publicState=if not response.lobby then publicRequest("State",{queueSummary=entryView=="Public"}) else nil
+     local publicState=if not response.lobby or (public and public.joining) then publicRequest("State",{queueSummary=entryView=="Public"}) else nil
      local publicChanged=publicState and key(public)~=key(publicState)
      if not entryBusy and (publicChanged or key(state)~=key(response)) and not game:GetService("UserInputService"):GetFocusedTextBox() then state=response;public=publicState or public;draw() end
 

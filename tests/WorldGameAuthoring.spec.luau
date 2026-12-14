@@ -56,6 +56,43 @@ local circuit=setup(race,individuals)
 assert(circuit.race and circuit.config.rules.raceLaps==2 and not circuit.config.rules.weapons)
 assert(Config.readiness(race.authoring.global,course,schema).ready)
 
+do
+ local solo=fixture(3)
+ local document=solo.authoring.global
+ table.remove(document.gameplay.markers,2)
+ local game=solo.authoring.games[1]
+ local Host=require("ArenaEditorHost")
+ local setupOptions=table.clone(options)
+ setupOptions.checkDeployment=Host.checkDeployment
+ setupOptions.validateTanks=function(world,mode,teams,participants,count,rules)
+  assert(count==#participants,"deployment checks the selected roster")
+  return Host.checkDeployment(world,mode.id,teams,nil,count,rules)
+ end
+ assert(Config.readiness(document,game,schema).ready,"one start meets a minimum of one")
+ local choice=Setup.options(service,setupOptions,1,false,solo)[1].formats.individual_1_2
+ assert(choice.eligible and choice.minPlayers==1 and choice.maxPlayers==2)
+ solo.format="individual_1_2"
+ solo.participants={{id="pilot",kind="Player",userId=1,tankId="stock:Boomer"}}
+ local config,runtime=Setup.editor(service,setupOptions,1,false,solo)
+ local test=Match.new(config,runtime,{cleanup=function() end})
+ assert(test:start() and test:step(3) and test.race.entries[1].startPosition)
+ solo.participants[2]={id="second",kind="Stationary",tankId="stock:Boomer"}
+ local full=Setup.editor(service,setupOptions,1,false,solo)
+ assert(#full.participants==2,"a single line supports two racers")
+ local battlefield=Data.copy(config.world)
+ battlefield.metadata.formats={solo.format}
+ battlefield.metadata.enabled=true
+ battlefield.metadata.usages={"Arena"}
+ local published=Compatibility.evaluate(registry,config.mode,document.id,battlefield,solo.format,{authored=true})
+ assert(published.eligible,"published race compatibility offers only the available starting position: "..table.concat(published.issues,"; "))
+ local format=game.definition.formats[1]
+ format.minPlayers=2
+ local missing=Setup.options(service,setupOptions,1,false,solo)[1].formats.individual_2_2
+ assert(missing.eligible,"one line supports a format requiring two racers")
+ solo.format="individual_2_2"
+ assert(#(Setup.editor(service,setupOptions,1,false,solo)).participants==2)
+end
+
 -- A single configuration can use the race state and zone scoring runtime.
 local zone=Markers.new("ScoringZone","bonus_zone",0,0)
 zone.name="Bonus zone"
@@ -218,6 +255,7 @@ local catalog=private:catalog(official,2,false)
 local offered={}
 for _,game in catalog.games do
  assert(game.kind=="Game" and not offered[game.id] and #game.formats>0)
+ if game.id==newRace.id then assert(game.individualFormat and game.individualFormat.format=="individual_1_2") end
  offered[game.id]=game.version
 end
 assert(not catalog.developer and offered[newRace.id]==newRace.version and offered[bridges.id]==bridges.version)
@@ -263,7 +301,8 @@ function transport:change(_,_,update)
  queueState=update(Data.copy(queueState),0)
  return Data.copy(queueState)
 end
-function transport:read() return Data.copy(queueState) end
+function transport:read(key) return if key=="public_queue_v2" then Data.copy(queueState) else nil end
+function transport:assigned() return nil end
 function transport:provision(config,keys)
  provisioned={config=config,keys=keys}
  return {token="provisioned"}
@@ -475,4 +514,335 @@ do
  assert(selected.checked.rules.raceEnabled and selected.checked.rules.raceLaps==1 and not selected.checked.rules.weapons)
  private:request(review,2,"Leave",{},false)
  print("Studio review sprint published, appeared in the ordinary private catalog and resolved its race format")
+end
+
+do
+ local _,game=fixture(3)
+ game.additions={markers=Data.copy(examples[3].gameplay.markers)}
+ game.exclusions=Data.copy(course.exclusions)
+ for index=#game.additions.markers,1,-1 do
+  local marker=game.additions.markers[index]
+  if marker.kind=="RaceStart" and marker.id~="start_1" then table.remove(game.additions.markers,index) end
+ end
+ for index,existing in drafts.games do if existing.id==game.id then drafts.games[index]=game;break end end
+ local pointer=publish(game,official.catalog:getPointer("game",newRace.id).revision)
+ local world={kind="Game",id=pointer.id,version=pointer.version}
+ local lobby={host=1,world=world,mode={id=game.id,version=pointer.version},format="individual_1_2"}
+ local format=private:modeChoices(official,lobby)[1].formats[lobby.format]
+ assert(format.eligible and format.maxPlayers==2,"private lobby advertises the configured race roster")
+ assert(private:selection(official,lobby,{}).format.maxPlayers==2,"private launch uses the configured roster size")
+ local individual=Selection.new({service=function() return official end,setup=setupOptions,
+  playlistAllows=function(_,reference) return reference.game==pointer.id end})
+ local listPublished=official.listPublished
+ function official:listPublished(kind)
+  local list=listPublished(self,kind)
+  for _,entry in list do
+   if entry.id==pointer.id then entry.summary.formats={} end
+  end
+  return list
+ end
+ local choices=individual:eligible("no_teams")
+ assert(#choices==1 and choices[1].id==pointer.id and choices[1].minPlayers==1 and choices[1].maxPlayers==2,
+  "No Teams discovers the pinned format even if its publication summary omitted it")
+ official.listPublished=listPublished
+ assert(#individual:eligible("no_teams",nil,false,3)==0,"a larger roster cannot be offered the race")
+ queueState=nil
+ local search=server("west")
+ search.selection=individual
+ search.options.fillAfter=30
+ search.options.clock=function() return 31 end
+ search.options.setup=table.clone(publicSetup)
+ search.options.setup.resolveTank=function() return {assembly={Weapon="weapon.cannon"}} end
+ search.options.coordinator={}
+ search.options.present=function() return true end
+ search.options.ownsTank=function() return true end
+ search.options.busy=function() return false end
+ search.options.name=function() return "Solo racer" end
+ official.authoredRotation=false
+ assert(not search:availability("no_teams"),"the server initially caches an empty result")
+ official.authoredRotation=true
+ local joined=search:request(1,"Join",{format="no_teams",tankId="owned"})
+ assert(joined.entry and joined.entry.format=="no_teams","retrying Join refreshes the negative availability cache")
+ local slots,sizes=search:availability("no_teams")
+ local state=search.queue:form("no_teams","individual_lobby",slots,sizes)
+ assert(not state.lobbies.individual_lobby,"the queue waits before forming an undersized roster")
+ local expired=search.queue.options
+ expired.fillAfter=0
+ state=search.queue:form("no_teams","individual_lobby",slots,sizes)
+ state=search:advance(state,"individual_lobby")
+ local offered=state.lobbies.individual_lobby
+ assert(offered.phase=="Prepare" and offered.humans==1 and state.entries["1"].team==nil)
+ local readiness=search:configuration(1,"owned",search:resolvePinned(offered))
+ search.queue:ready("1","west","individual_lobby","owned",search:storeDisplay(readiness,100),readiness.revision)
+ state=search.queue:claim("individual_lobby","individual_allocator")
+ search:deploy(state,"individual_lobby",state.lobbies.individual_lobby)
+ local config=provisioned.config
+ assert(config.format=="individual_1_2" and next(config.teams)==nil and config.minPlayers==1 and config.maxPlayers==2)
+ assert(#config.participants==1 and config.participants[1].team==nil,"a public solo race stays individual and receives no stock fill")
+ local runtime=registry:runtime(config.mode.implementation,config.mode.implementationVersion)
+ local match=Match.new(config,runtime,{cleanup=function() end})
+ assert(match:start() and match:step(3) and match.race.byId[config.participants[1].id],
+  "the provisioned individual match starts in the race runtime")
+
+end
+
+do
+ local program=require("ArenaRaceBot")
+ local BW=require("BWProgramCompatibility")
+ local Components=require("VehicleComponents")
+ local Hardware=require("BWChassis")
+ local tank=Components.default("Boomer")
+ assert(BW.validate(assert(BW.parse(program.source)),tank,Hardware.default(tank.Computer.Tier,tank)).ok,
+  "the stock racer can read the next checkpoint and drive the tracked tank")
+ local _,game=fixture(3)
+ game.definition.formats={{teamSizes={},minPlayers=2,maxPlayers=3}}
+ game.additions={markers=Data.copy(examples[3].gameplay.markers)}
+ game.exclusions=Data.copy(course.exclusions)
+ for _,marker in game.additions.markers do
+  if marker.kind=="RaceStart" then marker.properties.width=36 end
+ end
+ for index,existing in drafts.games do if existing.id==game.id then drafts.games[index]=game;break end end
+ local pointer=publish(game,official.catalog:getPointer("game",newRace.id).revision)
+ queueState=nil
+ local now=0
+ function transport:change(_,_,update)
+  queueState=update(Data.copy(queueState),now)
+  return Data.copy(queueState)
+ end
+ local search=server("west")
+ search.options.clock=function() return now end
+ search.options.fillAfter=30
+ search.options.setup=table.clone(publicSetup)
+ search.options.setup.resolveTank=function() return {assembly={Weapon="weapon.cannon"}} end
+ search.options.bot=function(resolved,team)
+  assert(resolved.mode.id==game.id and team==nil)
+  return {assembly={Weapon="weapon.cannon"},source=program.source}
+ end
+ search.selection=Selection.new({service=function()return official end,setup=setupOptions,
+  playlistAllows=function(_,reference) return reference.game==pointer.id end})
+ search.queue:join("1","west","no_teams","owned","Solo racer")
+ local slots,sizes,_,filled=search:availability("no_teams")
+ assert(not sizes["1"] and filled["1"],"a solo human can use the two-player race only with timed fill")
+ local pending=search.queue:form("no_teams","before_timeout",slots,sizes,filled)
+ assert(not pending.lobbies.before_timeout)
+ now=30
+ local state=search.queue:form("no_teams","timed_race",slots,sizes,filled)
+ assert(state.lobbies.timed_race.fillIndividuals and state.lobbies.timed_race.humans==1)
+ state=search:advance(state,"timed_race")
+ local lobby=state.lobbies.timed_race
+ assert(lobby.phase=="Prepare")
+ local readiness=search:configuration(1,"owned",search:resolvePinned(lobby))
+ search.queue:ready("1","west","timed_race","owned",search:storeDisplay(readiness,100),readiness.revision)
+ state=search.queue:claim("timed_race","timed_allocator")
+ search:deploy(state,"timed_race",state.lobbies.timed_race)
+ local config=provisioned.config
+ assert(config.id=="timed_race" and config.minPlayers==2 and config.maxPlayers==3 and #config.participants==2)
+ assert(config.participants[1].kind=="Bunny" and config.participants[1].team==nil and config.participants[1].userId==nil)
+ assert(#provisioned.keys==1,"only the human racer reserves owned equipment")
+end
+
+-- BW-046 resolves owned configurations into immutable, game-specific rosters.
+do
+ local Opponents=require("ArenaOpponents")
+ local Components=require("VehicleComponents")
+ local Hardware=require("BWChassis")
+ local Classes=require("TankClasses")
+ local Assembly=require("OwnedAssembly")
+ local record={tankPackages={},equipmentInventory={},programLibrary={
+  ahead={name="Drive forward",source="forward(2)",revision=1},
+  reverse={name="Drive backward",source="back(2)",revision=3},
+ }}
+ local humans={}
+ for _,class in Classes.Order do
+  local assembly=Components.classAssembly(class,"mobility.tracks","weapon.cannon")
+  local equipment,catalog={},{}
+  for _,slot in Assembly.required do
+   local id=class.."_"..slot
+   catalog[slot]=assembly[slot]
+   equipment[slot]=id
+   record.equipmentInventory[id]={catalogId=catalog[slot]}
+  end
+  local _,vehicle=Assembly.resolve("Boomer",equipment,record.equipmentInventory)
+  local bus=Hardware.default(vehicle.Computer.Tier,vehicle)
+  record.tankPackages[class]={name=class,class=class,revision=2,model="Boomer",equipment=equipment,catalog=catalog,bus=Hardware.categoryDraft(bus)}
+  humans[class]={id=class,kind="Player",tank={assembly=Components.encodeAssembly(assembly)}}
+ end
+ local draft={enabled=true,fill=true,minHumans=1,policy="Minimum",fallback="Bunny",
+  classes={},packages=table.clone(Classes.Order),programs={"ahead","reverse"}}
+ local formats={{teams={},minPlayers=2,maxPlayers=3}}
+ local mode={rules={bunny=true}}
+ local pool=Opponents.compile(draft,record,mode,nil,formats)
+ local function zero() return 0 end
+ local function high() return .99 end
+ local function selected(humanPlayers,rng)
+  local tank=Opponents.select(pool,humanPlayers,rng or zero)
+  return Components.resolve(Components.decodeAssembly(tank.assembly)).Chassis.VisualClass
+ end
+ assert(selected({humans.Raptor,humans.Raptor})=="Raptor")
+ assert(selected({humans.Raptor,humans.Bunny})=="Bunny")
+ assert(selected({})=="Bunny")
+ draft.policy="Maximum"
+ pool=Opponents.compile(draft,record,mode,nil,formats)
+ assert(selected({humans.Raptor,humans.Raptor})=="Raptor")
+ assert(selected({humans.Raptor,humans.Bunny})=="Raptor")
+ assert(selected({humans.Raptor,humans.Rhino})=="Rhino")
+ draft.policy="Random";draft.classes={"Raptor","Rhino"};draft.packages={"Raptor","Rhino"}
+ pool=Opponents.compile(draft,record,mode,nil,formats)
+ assert(selected({},zero)=="Raptor" and selected({},high)=="Rhino")
+ local hunt=Data.copy(draft)
+ hunt.policy="Fixed";hunt.class="Rhino";hunt.packages={"Rhino"};hunt.programs={"reverse"}
+ local huntingPool=Opponents.compile(hunt,record,mode,nil,formats)
+ draft.policy="Fixed";draft.class="Raptor";draft.packages={"Raptor"}
+ pool=Opponents.compile(draft,record,mode,nil,formats)
+ assert(selected({humans.Rhino})=="Raptor")
+ record.tankPackages.altRaptor=Data.copy(record.tankPackages.Raptor)
+ record.tankPackages.altRaptor.name="Second Raptor"
+ table.insert(draft.packages,"altRaptor")
+ local multiple=Opponents.compile(draft,record,mode,nil,formats)
+ assert(Opponents.select(multiple,{},zero).name=="Raptor" and Opponents.select(multiple,{},high).name=="Second Raptor")
+ table.remove(draft.packages)
+ local roster={{id="autonomous_1",kind="Player",tank=humans.Raptor.tank}}
+ local draws={0,0,0,.99}
+ Opponents.fill(pool,roster,{},3,function() return table.remove(draws,1) end)
+ assert(#roster==3 and roster[2].id~="autonomous_1" and roster[2].kind=="Bunny")
+ assert(roster[2].tank.source=="forward(2)" and roster[3].tank.source=="back(2)")
+ Opponents.fill(pool,roster,{},3,function() error("Full roster drew another opponent") end)
+ local teams={{id="pilot",kind="Player",team="alpha",tank=humans.Raptor.tank}}
+ Opponents.fill(huntingPool,teams,{alpha=1,bravo=1},nil,zero)
+ assert(#teams==2 and teams[2].team=="bravo" and teams[2].tank.source=="back(2)")
+ record.programLibrary.reverse.source="forward(99)"
+ record.tankPackages.Rhino.name="Updated Rhino"
+ assert(Opponents.select(huntingPool,{},zero).source=="back(2)")
+ assert(Opponents.select(huntingPool,{},zero).name=="Rhino")
+ assert(not pcall(Opponents.fill,pool,{}, {},2))
+ local function reject(config,reason)
+  local ok,message=pcall(Opponents.compile,config,record,mode,nil,formats)
+  assert(not ok and tostring(message):find(reason,1,true),tostring(message))
+ end
+ local invalid=Data.copy(draft);invalid.programs={};reject(invalid,"Select at least one BW program")
+ invalid=Data.copy(draft);invalid.packages={"deleted"};reject(invalid,"tank package is unavailable")
+ invalid=Data.copy(draft);invalid.policy="Maximum";invalid.fallback=nil;reject(invalid,"Select a fallback class")
+ invalid.fallback="Bunny";reject(invalid,"compatible tank package")
+ invalid=Data.copy(draft);invalid.fill=false;invalid.minHumans=4;reject(invalid,"Lower Minimum human players")
+ record.programLibrary.scanner={source="Scanner(90)",name="Side Scanner",revision=1}
+ invalid=Data.copy(draft);invalid.programs={"scanner"};reject(invalid,"processor, devices and bus settings")
+ local library=Opponents.library(record,{"Raptor"})
+ assert(#library.programs==3 and not library.programs[3].compatible)
+
+ -- Run the normal named-game test setup with one human, one configured BW tank and one start line.
+ local trial,game=fixture(3,"Circuit race")
+ game.autonomous=Data.copy(draft)
+ game.autonomous.programs={"ahead"}
+ game.definition.formats={{teamSizes={},minPlayers=2,maxPlayers=2}}
+ table.remove(trial.authoring.global.gameplay.markers,2)
+ local authored=Authoring.load(trial.authoring)
+ assert(authored.games[1].autonomous.packages[1]=="Raptor")
+ local configured=table.clone(service)
+ configured.opponentProfile=function() return record end
+ local setupOptions=table.clone(options)
+ setupOptions.checkDeployment=require("ArenaEditorHost").checkDeployment
+ setupOptions.validateTanks=function(world,mode,teams,slots,count,rules)
+  return setupOptions.checkDeployment(world,mode.id,teams,Opponents.vehicles(pool),count,rules)
+ end
+ setupOptions.resolveTank=function() return {model="Boomer",assembly=humans.Raptor.tank.assembly,hardware=pool.tanks.Raptor[1].tank.hardware} end
+ local choice=Setup.options(configured,setupOptions,1,false,trial)[1]
+ assert(choice.autonomous and choice.formats.individual_2_2.eligible)
+ trial.format="individual_2_2"
+ trial.participants={{id="pilot",kind="Player",userId=1,tankId="owned_tank"}}
+ local launch,runtime=Setup.editor(configured,setupOptions,1,false,trial)
+ assert(#launch.participants==2 and launch.participants[2].tank.source=="forward(2)")
+ local running=Match.new(launch,runtime,{cleanup=function() end})
+ assert(running:start() and running:step(3) and #running.race.entries==2)
+ local opponent=launch.participants[2].id
+ local bot=running.race.byId[opponent]
+ for _,participant in launch.participants do
+  local tally=0
+  for _=1,launch.rules.raceLaps do
+   for _,gate in running.race.route do
+    tally+=1
+    running:emit({matchId=running.config.id,run=running.run,round=running.round,kind="CheckpointCrossed",participant=participant.id,
+     details={raceCheckpoints={gate},contact=tally}})
+   end
+  end
+ end
+ assert(#bot.laps==launch.rules.raceLaps and bot.finishOrder and running.state=="Results","BW slot uses race scoring and completion")
+
+ -- Publish two games sharing Global, with separately pinned autonomous pools.
+ local global=Data.copy(trial.authoring.global)
+ global.gameplay.sourceIdentity="opponents_world"
+ local _,huntGame=fixture(1,"Hunt")
+ huntGame.id="woodland_hunt"
+ huntGame.name="Woodland hunt"
+ huntGame.definition.formats={"one_vs_one"}
+ huntGame.autonomous=hunt
+ local alpha=Markers.new("TeamSpawn","hunt_alpha",-20,0)
+ alpha.team="alpha"
+ local bravo=Markers.new("TeamSpawn","hunt_bravo",20,0)
+ bravo.team="bravo"
+ huntGame.additions={markers={alpha,bravo}}
+ local draftWorld={authoringVersion=1,global=global,games={game,huntGame}}
+ local arena=Service.new({catalog=Catalog.new(Catalog.memory(),id),registry=registry,
+  authorize=Service.developerPolicy({[1]=true}),opponentProfile=function() return record end,
+  loadWorld=function() return Data.copy(global) end,loadGameSource=function() return Data.copy(draftWorld),"opponents_world" end,
+  validateWorld=function(document) return document end,checkDeployment=Host.checkDeployment})
+ local function publishAutonomous(gameId)
+  return arena:gamePublication(1,{worldId=global.id,worldRevision=1,gameRevision=1,gameId=gameId,publicationRevision=0},true)
+ end
+ game.autonomous.programs={}
+ local ok,message=pcall(publishAutonomous,game.id)
+ assert(not ok and tostring(message):find("Select at least one BW program",1,true))
+ game.autonomous.programs={"ahead"}
+ local publication=publishAutonomous(game.id)
+ local huntPublication=publishAutonomous(huntGame.id)
+ assert(publication.id~=huntPublication.id)
+ assert(arena:getPublished("game",huntPublication.id,huntPublication.version).value.autonomous.policy=="Fixed")
+ assert(arena:getPublished("game",huntPublication.id,huntPublication.version).value.autonomous.class=="Rhino")
+ assert(arena:getPublished("game",huntPublication.id,huntPublication.version).value.mode.rules.raceEnabled==false)
+ record.programLibrary.ahead=nil
+ record.tankPackages.Raptor=nil
+
+ local now=0
+ queueState=nil
+ function transport:change(_,_,update)
+  queueState=update(Data.copy(queueState),now)
+  return Data.copy(queueState)
+ end
+ local public=Public.new({transport=transport,service=function() return arena end,setup=setupOptions,id=id,
+  clock=function() return now end,job="west",place=1,revision=function()return 1 end,
+  playlistAllows=function(_,reference) return reference.game==publication.id end,fillAfter=30,
+  presence=40,acceptance=20,preparation=60,allocation=60,timeout=30,reconnect=60})
+ public.queue:join("1","west","no_teams","owned","Solo racer")
+ local slots,sizes,_,filled=public:availability("no_teams")
+ assert(slots and not sizes["1"] and filled["1"])
+ now=30
+ local state=public.queue:form("no_teams","configured_race",slots,sizes,filled)
+ state=public:advance(state,"configured_race")
+ local lobby=state.lobbies.configured_race
+ assert(lobby.phase=="Prepare")
+ local readiness=public:configuration(1,"owned",public:resolvePinned(lobby))
+ public.queue:ready("1","west","configured_race","owned",public:storeDisplay(readiness,100),readiness.revision)
+ state=public.queue:claim("configured_race","allocator")
+ public:deploy(state,"configured_race",state.lobbies.configured_race)
+ local deployed=provisioned.config
+ assert(deployed.id=="configured_race" and #deployed.participants==2 and #provisioned.keys==1)
+ assert(deployed.participants[1].kind=="Bunny" and deployed.participants[1].tank.source=="forward(2)")
+
+ local private=Private.new({name=tostring,setup=setupOptions,present=function()return true end,id=id,
+  launch=function(config,runtime) return Match.new(config,runtime,{cleanup=function()end}) end})
+ local room={host=1,world={kind="Game",id=publication.id,version=publication.version},
+  mode={id=game.id,version=publication.version},format="individual_2_2",rules={},bots={},members={}}
+ local selection=private:selection(arena,room,{})
+ local tank=setupOptions.resolveTank()
+ room.members[1]={tankId="owned",ready=private:readiness(1,tank,nil,selection)}
+ private:start(arena,room)
+ assert(#room.match.config.participants==2 and room.match.config.participants[1].tank.source=="forward(2)")
+ local teamRoom={host=1,world={kind="Game",id=huntPublication.id,version=huntPublication.version},
+  mode={id=huntGame.id,version=huntPublication.version},format="one_vs_one",rules={},bots={},members={}}
+ local teamSelection=private:selection(arena,teamRoom,{})
+ teamRoom.members[1]={tankId="other_owned",team="alpha",ready=private:readiness(1,tank,nil,teamSelection)}
+ private:start(arena,teamRoom)
+ assert(#teamRoom.match.config.participants==2)
+ local rival=teamRoom.match.config.participants[1]
+ assert(rival.team=="bravo" and rival.tank.source=="forward(99)" and rival.tank.name=="Updated Rhino")
+ print("BW-046 class policies, compatibility, named-game test, race scoring, publication pins, and public/private fill passed")
 end

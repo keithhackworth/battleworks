@@ -6,7 +6,9 @@ The server owns match admission, world/game resolution, team assignment, spawn s
 
 Reusable primitives include team rosters and capacities, numbered/group/team/individual/race starts, spawn reservation and fallback, authoritative projectile and damage events, round and continuous lifecycles, objective hooks, score aggregation, overtime, disconnect/reconnect policy, and result publication. Registered game implementations declare requirements and validation; adding a game from existing primitives should require data/configuration only.
 
-Primary modules are `ArenaService`, `ArenaRegistry`, `ArenaRules`, `ArenaMatch`, `ArenaMatchSetup`, `ArenaSpawnSafety`, `ArenaDamagePolicy`, `ArenaObjectives`, `ArenaScoringZones`, `ArenaQueue`, and `ArenaVoting`. Verify with the Arena phase, battle, combat, transport, and ownership test groups.
+The game-scoped autonomous opponent pool fills vacant seats at match initialization after human tank readiness. The human minimum counts only human seats. Authored fills use existing participant slots and the same Bunny startup, spawn, objective, damage, score, and respawn paths as the rest of Arena. Late arrival and reconnect remain tied to the existing human roster. A configured autonomous opponent uses its selected BW program as its controller.
+
+Primary modules are `ArenaService`, `ArenaRegistry`, `ArenaRules`, `ArenaMatch`, `ArenaMatchSetup`, `ArenaOpponents`, `ArenaSpawnSafety`, `ArenaDamagePolicy`, `ArenaObjectives`, `ArenaScoringZones`, `ArenaQueue`, and `ArenaVoting`. Verify with the Arena phase, battle, combat, transport, and ownership test groups.
 
 Known release boundary: native multiplayer, cross-server handoff, live performance, and publication UI acceptance must remain explicitly tested before enabling competitive progression. See [roadmap](../roadmap/ROADMAP.md).
 

@@ -1,3 +1,4 @@
+local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Formats=require(Shared.ArenaFormats)
 local Data=require(Shared.ArenaData)
@@ -15,9 +16,9 @@ local Service={}
 Service.__index=Service
 
 function Service.new(options)
- return setmetatable({catalog=assert(options.catalog),registry=assert(options.registry),
+ return setmetatable({catalog=assert(options.catalog),registry=assert(options.registry),catalogScope=options.catalogScope,
   authorize=assert(options.authorize),loadWorld=assert(options.loadWorld),
-  loadGameSource=options.loadGameSource,validateWorld=options.validateWorld,checkDeployment=options.checkDeployment,
+  loadGameSource=options.loadGameSource,opponentProfile=options.opponentProfile,validateWorld=options.validateWorld,checkDeployment=options.checkDeployment,
   authoredRotation=options.authoredRotation~=false,authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
 end
 
@@ -30,6 +31,7 @@ function Service.roblox(namespace,options)
  uncached.UseCache=false
  local http=game:GetService("HttpService")
  local configuration=table.clone(options)
+ configuration.catalogScope=namespace
  configuration.catalog=Catalog.new({
   read=function(_,key)return dataStore:GetAsync(key,uncached) end,
   update=function(_,key,transform)
@@ -293,6 +295,13 @@ function Service:gamePublication(actor,request,publish)
  local bodies=specs and MarkerValidation.collisionBoxes(document,specs)
  local world={document=document,metadata=metadata,bodies=bodies}
  local authoredStarts=Specific.compile(document,mode.id,Specific.geometry(bodies))
+ local shapes={}
+ for _,format in mode.formats do table.insert(shapes,(Formats.resolve(format,implementation))) end
+ local autonomous=Opponents.compile(draft.autonomous,if draft.autonomous and self.opponentProfile then self.opponentProfile(actor) else nil,
+  mode,self.registry:runtime(mode.implementation,mode.implementationVersion),shapes)
+ if autonomous and autonomous.enabled and autonomous.fill then
+  assert(#authoredStarts==0,"Remove Specific Tank Starts or disable autonomous seat filling for this game.")
+ end
  local restrictions={}
  for _,formatId in formats do
   local result=Compatibility.evaluate(self.registry,mode,document.id,world,formatId,{authored=true})
@@ -316,7 +325,7 @@ function Service:gamePublication(actor,request,publish)
    for team,count in shape.teams do assert((counts[team] or 0)<=count,"Specific Tank Starts exceed capacity for "..team) end
   end
   if self.checkDeployment then
-   local ok,problem=self.checkDeployment(world,mode.id,shape.teams,nil,shape.maxPlayers,result.rules)
+   local ok,problem=self.checkDeployment(world,mode.id,shape.teams,Opponents.vehicles(autonomous),shape.maxPlayers,result.rules)
    assert(ok,problem)
   end
   restrictions[formatId]={equipment=result.rules.equipment,weapons=result.rules.weapons,weaponDamage=result.rules.weaponDamage}
@@ -335,7 +344,7 @@ function Service:gamePublication(actor,request,publish)
  local category=publicText(self,actor,draft.category,64)
  id=id or self.catalog:gameIdentity(actor,identity,request.gameId,true)
  return self.catalog:publish("game",id,request.publicationRevision,source.gameRevision,actor,
-  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames,worldPolicy=policy},
+  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames,worldPolicy=policy,autonomous=autonomous},
   {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail or policy.thumbnail,
    restrictions=restrictions,specificTankStarts=#authoredStarts>0,privateCompetition=policy.privateCompetition,worldRevision=source.revision,gameRevision=source.gameRevision})
 end

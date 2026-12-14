@@ -37,6 +37,7 @@ function Race.newService(options,newId)
  }}}
  -- Seed a session-local catalog through the same publication validation used by authors.
  local configuration=table.clone(options)
+ configuration.catalogScope="Studio review"
  configuration.catalog=Catalog.new(Catalog.memory(),newId)
  configuration.authorize=function(actor,action,subject)
   return if action=="publishGame" then actor==1 and (subject.source.id==WorldId or subject.source.id==BattleWorldId) else false

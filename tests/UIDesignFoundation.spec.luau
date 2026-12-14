@@ -157,6 +157,11 @@ do
  assert(find.Parent==format.Parent.Parent and find.Size.X.Scale==1 and find.Active)
  find.Activated:Fire()
  assert(queuedFormat=="two_vs_two")
+ local individual=last("TextButton","No Teams")
+ individual.Activated:Fire()
+ find.Activated:Fire()
+ assert(queuedFormat=="no_teams" and individual.BackgroundColor3==Theme.palettes.Military.Selection,
+  "Find a Match carries the selected No Teams playlist")
  local public=last("Frame","PublicMatchmakingCard")
  local private=last("Frame","PrivateMatchesCard")
  assert(public.Parent.Parent==private.Parent.Parent)

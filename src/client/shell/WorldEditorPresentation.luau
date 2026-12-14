@@ -207,7 +207,7 @@ function Presentation.install(view, context, ui)
 		TeamSpawn = "Team spawn: deploys one tank for the assigned team.",
 		TeamSpawnGroup = "Team spawn group: deploys several tanks for the assigned team.",
 		IndividualSpawn = "Individual spawn: deploys one participant in a format without teams.",
-		RaceStart = "Race start: places a racer at the start of a course.",
+		RaceStart = "Race start: forms a starting grid across the gate width and behind the line.",
 		RaceCheckpoint = "Checkpoint: marks a stage on an ordered course.",
 		RaceFinish = "Race finish: marks the finish line for a race course.",
 		RaceRecovery = "Race recovery: provides a return point for a checkpoint recovery policy.",
@@ -1023,7 +1023,8 @@ function Presentation.install(view, context, ui)
 		for key, record in self.markerFields do
 			local definition = selection and Markers.types[selection.kind]
 			local visible = start and definition and definition.fields and definition.fields[key] ~= nil
-				and (not raceMarkerResize or key=="width" or key=="depth" or key=="height")
+				and (selection.kind~="RaceStart" or key~="capacity")
+    and (not raceMarkerResize or key=="width" or key=="depth" or key=="height")
 			record.field.Visible = visible==true
 			record.label.Visible = visible==true
 			if visible then record.label.Text=definition.fields[key].label end

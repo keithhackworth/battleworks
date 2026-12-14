@@ -1,4 +1,5 @@
 local Data=require(script.Parent.ArenaData)
+local Catalog=require(script.Parent.ComponentCatalog)
 local Starts=require(script.Parent.SpecificTankStart)
 local Markers={}
 Markers.raceRecoveryDistance=25
@@ -19,7 +20,7 @@ Markers.types={
  TeamSpawnGroup={label="Team spawn group",placement="terrain",shape="group",color={83,186,247},fields={team=team,group=group,modeId=mode,elevation=elevation,capacity=number("Spawn capacity",2,1,64,true),spacing=number("Spacing (studs)",16,1,100)}},
  IndividualSpawn={label="Individual spawn",placement="terrain",shape="spawn",color={126,219,207},fields={group=group,modeId=mode,elevation=elevation}},
  SpecificTankStart={label="Specific Tank Start",placement="terrain",shape="spawn",color={125,210,240},fields={modeId=mode,elevation=elevation,team={label="Team ID (optional)",kind="id",optional=true},tank={label="Tank configuration",kind="tank"}}},
- RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,team={label="Starting team ID (blank for individual races)",kind="id",optional=true},elevation=elevation,width=number("Gate width",16,1,200)}},
+ RaceStart={label="Race start",placement="terrain",shape="line",color={106,224,127},fields={group=race,modeId=mode,team={label="Starting team ID (blank for individual races)",kind="id",optional=true},elevation=elevation,width=number("Gate width",16,1,200),capacity={label="Starting positions",kind="number",default=1,min=1,max=64,integer=true,optional=true},spacing={label="Grid spacing (studs, blank for automatic)",kind="number",min=1,max=100,optional=true}}},
  RaceCheckpoint={label="Checkpoint",placement="terrain",shape="checkpoint",color={247,186,59},fields={group={label="Checkpoint sequence ID",kind="id",default="main"},modeId=mode,elevation=elevation,checkpointGroup={label="Equivalent checkpoint group (optional)",kind="id",optional=true},width=number("Checkpoint width",16,1,200),depth={label="Checkpoint depth",kind="number",default=4,min=1,max=200,optional=true},height={label="Checkpoint height",kind="number",default=12,min=1,max=200,optional=true},sequence=number("Checkpoint number",1,1,512,true)}},
  RaceFinish={label="Race finish",placement="terrain",shape="checkpoint",color={242,235,221},fields={group=race,modeId=mode,elevation=elevation,width=number("Gate width",16,1,200),depth={label="Gate depth",kind="number",min=1,max=200,optional=true},height={label="Gate height",kind="number",min=1,max=200,optional=true}}},
  RaceRecovery={label="Race recovery",placement="terrain",shape="spawn",color={239,175,104},
@@ -40,6 +41,88 @@ Markers.types={
 for _,kind in Markers.order do
  local fields=Markers.types[kind].fields
  if fields then fields.elevation=elevation end
+end
+
+function Markers.spawnXZ(marker,index)
+ local spacing=marker.properties and marker.properties.spacing or 0
+ local offset=(index-((marker.capacity or 1)+1)/2)*spacing
+ local heading=math.rad(marker.heading)
+ return marker.position[1]+math.cos(heading)*offset,marker.position[3]+math.sin(heading)*offset
+end
+
+-- Use the supported chassis envelope so the grid stays the same with any roster.
+local raceWidth,raceDepth=0,0
+for _,component in Catalog do
+ local hitbox=component.Properties.Hitbox
+ if hitbox then
+  raceWidth=math.max(raceWidth,component.Properties.CollisionWidth or component.Properties.Radius*2)
+  raceDepth=math.max(raceDepth,component.Properties.CollisionLength or component.Properties.Radius*2)
+ end
+end
+
+function Markers.raceLine(marker)
+ local width=marker.properties.width
+ local requested=marker.properties.spacing
+ local spacing=math.max(raceWidth+1,requested or 0)
+ local columns=math.max(1,1+math.floor((width-raceWidth)/spacing))
+ if not requested and columns>1 then
+  -- Fit the most lanes with clearance, then spread them out up to the preferred gap.
+  spacing=math.min(raceWidth+6,(width-raceWidth)/(columns-1))
+ end
+ return columns,spacing,math.max(raceDepth+1,requested or (raceDepth+6))
+end
+
+function Markers.raceSlotXZ(marker,index)
+ local columns,spacing,rowSpacing=Markers.raceLine(marker)
+ local column=(index-1)%columns
+ local row=math.floor((index-1)/columns)
+ local across=(column-(columns-1)/2)*spacing
+ local behind=row*rowSpacing
+ local heading=math.rad(marker.heading)
+ local sine,cosine=math.sin(heading),math.cos(heading)
+ return marker.position[1]+cosine*across-sine*behind,marker.position[3]+sine*across+cosine*behind
+end
+
+function Markers.raceGrid(document,modeId,counts)
+ local groups,grid={},{}
+ for _,marker in Markers.list(document) do
+  local group=marker.team or false
+  if marker.kind=="RaceStart" and counts[group] and (not marker.modeId or marker.modeId==modeId) then
+   groups[group]=groups[group] or {}
+   table.insert(groups[group],marker)
+  end
+ end
+ for group,markers in groups do
+  table.sort(markers,function(a,b)return a.id<b.id end)
+  local positions,columns={},{}
+  local widest=1
+  for i,marker in markers do
+   columns[i]=Markers.raceLine(marker)
+   widest=math.max(widest,columns[i])
+  end
+  grid[group]=positions
+  local row=0
+  while #positions<counts[group] do
+   for column=1,widest do
+    for i,marker in markers do
+     if column<=columns[i] and #positions<counts[group] then
+      table.insert(positions,{marker=marker,slot=row*columns[i]+column})
+     end
+    end
+   end
+   row+=1
+  end
+ end
+ return grid
+end
+
+function Markers.raceRosterCounts(participants)
+ local counts={}
+ for _,slot in participants do
+  local team=slot.team or false
+  counts[team]=(counts[team] or 0)+1
+ end
+ return counts
 end
 
 function Markers.canMoveGateVertically(marker)
@@ -156,6 +239,7 @@ end
 
 function Markers.label(marker)
  local definition=Markers.types[marker.kind]
- return (if marker.name then marker.name.." / " else "")..definition.label..(if marker.team then " / "..marker.team elseif marker.properties.sequence then " "..marker.properties.sequence else "")
+ local positions=if marker.kind=="RaceStart" then " / "..Markers.raceLine(marker).." across" else ""
+ return (if marker.name then marker.name.." / " else "")..definition.label..(if marker.team then " / "..marker.team elseif marker.properties.sequence then " "..marker.properties.sequence else "")..positions
 end
 return Markers

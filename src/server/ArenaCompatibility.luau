@@ -188,6 +188,11 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   end
  end
  if rules.raceEnabled then
+  local deploymentCount=format.maxPlayers
+  if options.editorTest and deploymentCount and not options.fillRaceGrid then
+   deploymentCount=math.clamp(options.racePlayers or format.minPlayers,format.minPlayers,format.maxPlayers)
+  end
+  result.raceDeploymentCount=deploymentCount
   local valid,reason=pcall(Race.validate,{rules=rules,objectiveRequirements=mode.objectiveRequirements,formats=mode.formats})
   if not valid then table.insert(result.issues,tostring(reason):gsub("^.-:%d+:%s*","")) end
   local route=result.objectives[rules.raceRoute] or {}
@@ -212,20 +217,25 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
     end
    end
    local recoveries={}
+   local counts=table.clone(format.teams)
+   counts[false]=deploymentCount
+   local grid=Markers.raceGrid(world.document,mode.id,counts)
+   local positions=Host.racePositions(world.document,grid)
+   for team,slots in grid do
+    for index,slot in slots do
+     local pose=positions[team][index]
+     for _,volume in volumes do
+      if Checkpoints.contains(volume,Vector3.new(pose.x,pose.y+.5,pose.z),0) then
+       table.insert(result.issues,slot.marker.id..": starting grid overlaps "..volume.id)
+       diagnose({code="overlap",entity=slot.marker.id,other=volume.id,slot=slot.slot})
+      end
+     end
+    end
+   end
    local stages=Checkpoints.routes(config)[rules.raceRoute]
    for _,marker in Markers.list(world.document) do
     if marker.modeId and marker.modeId~=mode.id then continue end
-    if marker.kind=="RaceStart" then
-     local settings=world.document.settings
-     local x,z=marker.position[1],marker.position[3]
-     local y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
-     for _,volume in volumes do
-      if Checkpoints.contains(volume,Vector3.new(x,y+.5,z),0) then
-       table.insert(result.issues,marker.id..": start overlaps "..volume.id)
-       diagnose({code="overlap",entity=marker.id,other=volume.id})
-      end
-     end
-    elseif marker.kind=="RaceRecovery" then
+    if marker.kind=="RaceRecovery" then
      local checkpoint=marker.properties.checkpointId
      local volume
      for _,candidate in volumes do if candidate.id==checkpoint then volume=candidate;break end end
@@ -244,7 +254,7 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
     end
    end
   end
-  local safe,issue,detail=Host.checkDeployment(world,mode.id,format.teams,nil,format.maxPlayers,rules)
+  local safe,issue,detail=Host.checkDeployment(world,mode.id,format.teams,nil,deploymentCount,rules)
   if not safe then table.insert(result.issues,issue);diagnose(detail) end
  end
  local markers={}

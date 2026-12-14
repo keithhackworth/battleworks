@@ -4,6 +4,11 @@ local Voting=require(script.Parent.ArenaVoting)
 local Queue={}
 Queue.__index=Queue
 Queue.formats={one_vs_one=2,two_vs_two=4,three_vs_three=6}
+local individualLimit=12
+
+function Queue.supports(format)
+ return format=="no_teams" or Queue.formats[format]~=nil
+end
 
 function Queue.new(adapter,options)
  return setmetatable({adapter=adapter,options=options},Queue)
@@ -58,7 +63,7 @@ end
 function Queue:read() return self.adapter:read("public_queue_v2") end
 
 function Queue:join(user,job,format,tank,name)
- assert(Queue.formats[format],"Unsupported public format")
+ assert(Queue.supports(format),"Unsupported public format")
  return self:change(function(state,now)
   assert(not state.entries[user],"You already have a queue or match assignment")
   local count=0
@@ -98,8 +103,10 @@ function Queue:heartbeat(job,users,invalid)
  end)
 end
 
-function Queue:form(format,id,teams)
- assert(#teams==Queue.formats[format],"Team assignments do not fill the selected format")
+function Queue:form(format,id,teams,individualSizes,filledSizes)
+ local individual=format=="no_teams"
+ assert(if individual then individualSizes and #teams>=1 and #teams<=individualLimit else #teams==Queue.formats[format],
+  "Roster does not fill the selected format")
  return self:change(function(state,now)
   local candidates={}
   for user,entry in state.entries do
@@ -111,12 +118,37 @@ function Queue:form(format,id,teams)
   end)
   if #candidates==0 then return end
   local deadline=self.options.fillAfter and state.entries[candidates[1]].joined+self.options.fillAfter
-  if deadline and now>=deadline then
-   while #candidates>0 and state.entries[candidates[#candidates]].joined>=deadline do table.remove(candidates) end
-  elseif #candidates<#teams then return end
-  local humans=math.min(#candidates,#teams)
+  local humans
+  local fillIndividuals=individual and deadline~=nil and now>=deadline
+  if individual then
+   if #candidates<#teams and (not deadline or now<deadline) then return end
+   local allowed=if fillIndividuals then filledSizes or individualSizes else individualSizes
+   local function supportedCount(count)
+    while count>0 and not allowed[tostring(count)] do count-=1 end
+    return count
+   end
+   local limit=math.min(#candidates,#teams)
+   local inWindow=limit
+   if fillIndividuals then
+    while inWindow>0 and state.entries[candidates[inWindow]].joined>=deadline do inWindow-=1 end
+   end
+   humans=supportedCount(inWindow)
+   -- If the cutoff could not form a match, later arrivals can satisfy a human minimum.
+   if humans==0 and fillIndividuals then humans=supportedCount(limit) end
+   if humans==0 then return end
+  else
+   if deadline and now>=deadline then
+    local inWindow=#candidates
+    while inWindow>0 and state.entries[candidates[inWindow]].joined>=deadline do inWindow-=1 end
+    if not filledSizes or filledSizes[tostring(math.min(inWindow,#teams))] then
+     for index=#candidates,inWindow+1,-1 do table.remove(candidates,index) end
+    end
+   elseif #candidates<#teams then return end
+   humans=math.min(#candidates,#teams)
+   if deadline and now>=deadline and filledSizes and not filledSizes[tostring(humans)] then return end
+  end
   local roster=table.move(candidates,1,humans,1,{})
-  if self.options.balance and humans==#teams then
+  if not individual and self.options.balance and humans==#teams then
    -- A future rating policy may reorder this FIFO roster. The callback is
    -- deterministic and cannot yield inside the MemoryStore transaction.
    local balanced=self.options.balance(table.clone(roster),state.entries,teams)
@@ -130,10 +162,10 @@ function Queue:form(format,id,teams)
   end
   local auto=self.options.fillAfter~=nil
   state.lobbies[id]={format=format,phase=if auto then "SelectMode" else "Accept",deadline=now+(if auto then 50 else self.options.acceptance),
-   humans=humans}
+   humans=humans,fillIndividuals=if fillIndividuals then true else nil}
   for index,user in roster do
    local entry=state.entries[user]
-   entry.slot=if auto then math.floor((index-1)/2)+1+(index-1)%2*(#teams/2) else index
+   entry.slot=if auto and not individual then math.floor((index-1)/2)+1+(index-1)%2*(#teams/2) else index
    entry.lobby=id;entry.notice=nil
    entry.accepted=if auto then true else nil
   end
@@ -205,7 +237,7 @@ function Queue:advance(id,phase,worker,update)
   end
   if update.teams then
    for _,entry in state.entries do
-    if entry.lobby==id then entry.team=update.teams[entry.slot] end
+    if entry.lobby==id then entry.team=update.teams[entry.slot] or nil end
    end
   end
  end)

@@ -40,7 +40,7 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   TeamSpawn:{team:true,group:false,properties:{elevation:[-2000,2000,false,true]}},
   TeamSpawnGroup:{team:true,group:false,capacity:true,properties:{spacing:[1,100],elevation:[-2000,2000,false,true]}},
   IndividualSpawn:{group:false,properties:{elevation:[-2000,2000,false,true]}},
-  RaceStart:{group:true,team:false,properties:{width:[1,200],elevation:[-2000,2000,false,true]}},
+  RaceStart:{group:true,team:false,capacity:"optional",properties:{spacing:[1,100,false,true],width:[1,200],elevation:[-2000,2000,false,true]}},
   RaceCheckpoint:{group:true,properties:{checkpointGroup:null,elevation:[-2000,2000,false,true],width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],sequence:[1,512,true]}},
   RaceFinish:{group:true,properties:{width:[1,200],depth:[1,200,false,true],height:[1,200,false,true],elevation:[-2000,2000,false,true]}},
   RaceRecovery:{properties:{checkpointId:null,elevation:[-2000,2000,false,true]}},
@@ -75,7 +75,12 @@ function validateGameplay(gameplay,ids,objects,width,depth){
    if(own(marker,field)||definition[field])arenaId(marker[field],at+'.'+field);
   }
   if(own(marker,'modeId'))arenaId(marker.modeId,at+'.modeId');
-  if(definition.capacity){number(marker.capacity,1,64,at+'.capacity');if(!Number.isInteger(marker.capacity))fail(at,'capacity must be an integer');}
+  if(definition.capacity){
+   if(definition.capacity!=="optional"||own(marker,'capacity')){
+    number(marker.capacity,1,64,at+'.capacity');
+    if(!Number.isInteger(marker.capacity))fail(at,'capacity must be an integer');
+   }
+  }
   else if(own(marker,'capacity'))fail(at,'unsupported capacity');
   const props=Array.isArray(marker.properties)&&marker.properties.length===0?{}:marker.properties;
   keys(props,Object.keys(definition.properties),at+'.properties');

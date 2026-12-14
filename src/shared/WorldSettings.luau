@@ -118,12 +118,10 @@ function Settings.sandboxStarts(document)
  local starts=table.clone(document.spawns)
  for _,marker in Markers.list(document) do
   if marker.kind~="TeamSpawn" and marker.kind~="TeamSpawnGroup" and marker.kind~="IndividualSpawn" and marker.kind~="RaceStart" then continue end
-  local capacity=marker.capacity or 1
-  local heading=math.rad(marker.heading)
   local properties=marker.properties or {}
-  for index=1,capacity do
-   local offset=(index-(capacity+1)/2)*(properties.spacing or 0)
-   table.insert(starts,{position={marker.position[1]+math.cos(heading)*offset,0,marker.position[3]+math.sin(heading)*offset},
+  for index=1,marker.capacity or 1 do
+   local x,z=Markers.spawnXZ(marker,index)
+   table.insert(starts,{position={x,0,z},
     heading=marker.heading,elevation=properties.elevation})
   end
  end
