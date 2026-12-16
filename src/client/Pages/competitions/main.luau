@@ -584,6 +584,14 @@ local function mount(context)
      end
     end
     if #lobby.bots>0 then button("Clear Bots",function() act("Bots",{bots={}}) end) end
+    local startDelays={"0 seconds","5 seconds","10 seconds","15 seconds","30 seconds"}
+    local delay=lobby.privateStartDelay or 0
+    local label=delay.." seconds"
+    local index=table.find(startDelays,label)
+    if not index then table.insert(startDelays,label);index=#startDelays end
+    Controls.dropdown(panel,"Extra wait before start",startDelays,index,function(value)
+     act("StartDelay",{seconds=tonumber(value:match("^%d+"))})
+    end,touch)
     button(if match then "Start Rematch" else "Start Match",function() act("Start") end)
    end
   end

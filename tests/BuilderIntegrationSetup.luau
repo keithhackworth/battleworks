@@ -14,12 +14,13 @@ local assets=Instance.new("Folder");assets.Name="BattleWorksAssets";assets.Paren
 local builtin=Instance.new("Folder");builtin.Name="Builtin";builtin.Parent=assets
 for _,item in builderItems do
  local template=Instance.new("Model");template.Name=item.model:match("[^/]+$");template.Parent=builtin
+ local resizable=item.id=="builtin.block" or item.id=="builtin.bridge" or item.id=="builtin.wall" or item.id=="builtin.tree"
  function template:Clone()
   local model=Instance.new("Model");model.scale=1;model.pivot=CFrame.new()
   local mesh=Instance.new("Part");mesh.Name="Geometry";mesh.Transparency=0;mesh.Parent=model
   function mesh:IsA(class)return class=="Part" or class=="BasePart"end
   function model:GetScale()return self.scale end
-  local block=item.id=="builtin.block"
+  local block=resizable
   if block then
    mesh.Shape=Enum.PartType.Block
    mesh.Size=Vector3.new(table.unpack(item.size))
@@ -43,7 +44,7 @@ for _,item in builderItems do
  end
  function template:GetScale()return 1 end
  function template:GetDescendants()
-  if item.id=="builtin.block" then return self:Clone():GetDescendants() end
+  if resizable then return self:Clone():GetDescendants() end
   return {{IsA=function(_,class)return class=="BasePart"end}}
  end
  function template:GetPivot()return CFrame.new() end

@@ -3,6 +3,7 @@ local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
 local Formats=require(Shared.ArenaFormats)
+local Settings=require(Shared.WorldSettings)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
 local Setup=require(script.Parent.ArenaMatchSetup)
@@ -88,6 +89,7 @@ function Lobby:world(service,lobby)
   assert(pointer and pointer.active,"Published game is unavailable")
   local snapshot=assert(service:getPublished("game",choice.id,choice.version),"Published game version unavailable")
   local value=snapshot.value
+  assert(not Settings.isTrainingWorld(value.document.id),"Training Grounds is unavailable for private competition")
   if value.gameTypeId then
    local classification=service:gameTypes()[value.gameTypeId]
    assert(service:gameType(lobby.host,classification),"Game type is unavailable")
@@ -105,6 +107,7 @@ function Lobby:world(service,lobby)
   local pointer=service.catalog:getPointer("world",choice.id)
   assert(pointer and pointer.active and pointer.version==choice.version,"Published world changed. Select the latest revision.")
   local version=assert(service:getPublished("world",choice.id,pointer.version))
+  assert(not Settings.isTrainingWorld(version.value.document.id),"Training Grounds is unavailable for private competition")
   return version.value,version.version
  end
  local saved=assert(self.options.worlds.store:load(lobby.host,choice.id),"Saved world unavailable")
@@ -124,6 +127,7 @@ function Lobby:worldChoices(service,actor,developer)
  local worlds={}
  if developer then
   for _,item in self.options.worlds.store:list(actor) do
+   if Settings.isTrainingWorld(item.id) then continue end
    table.insert(worlds,{kind="Saved",id=item.id,revision=item.revision,name=item.name})
   end
   for _,item in service:listPublished("world") do
@@ -294,7 +298,7 @@ function Lobby:view(actor,lobby)
  local world=lobby.world
  if world and actor~=lobby.host and world.kind=="Saved" then world={kind=world.kind,name=world.name or "Host's saved world"} end
  return {host=lobby.host,members=members,world=world,mode=lobby.mode,format=lobby.format,shape=lobby.shape,
-  publicMatch=lobby.publicMatch==true,rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(actor),
+  privateStartDelay=lobby.privateStartDelay,publicMatch=lobby.publicMatch==true,rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(actor),
   editor=lobby.editor and actor==lobby.host,travelPending=lobby.match and lobby.match.travelRecord~=nil}
 end
 
@@ -403,7 +407,7 @@ function Lobby:start(service,lobby)
   self.grants[id]={version=snapshot.version,permitted=permitted,expiresAt=expiresAt}
   worldVersion=snapshot.version
  end
- local config=Match.configuration({id=id,classification="Private",hostUserId=lobby.host,format=lobby.format,
+ local config=Match.configuration({id=id,classification="Private",hostUserId=lobby.host,format=lobby.format,privateStartDelay=lobby.privateStartDelay,
   publicationId=if lobby.world.kind=="Game" then lobby.world.id else nil,
   rewardPolicy=if authored then Rewards.pin(nil,configuration.mode.id,false) else nil,
   world={version=worldVersion,document=configuration.world.document,metadata=configuration.world.metadata},
@@ -628,6 +632,11 @@ function Lobby:request(service,actor,action,args,developer)
     local rules=Data.copy(args.rules)
     self:selection(service,lobby,rules)
     lobby.rules=rules;reset(lobby)
+   elseif action=="StartDelay" then
+    Data.keys(args,{seconds=true})
+    local seconds=args.seconds
+    assert(Data.finite(seconds) and seconds%1==0 and seconds>=0 and seconds<=30,"Choose a delay from 0 to 30 seconds")
+    lobby.privateStartDelay=seconds
    elseif action=="Start" then
     self:release(lobby)
     self:start(service,lobby)

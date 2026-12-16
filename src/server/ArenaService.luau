@@ -1,6 +1,7 @@
 local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Formats=require(Shared.ArenaFormats)
+local Settings=require(Shared.WorldSettings)
 local Data=require(Shared.ArenaData)
 local Metadata=require(Shared.ArenaWorldMetadata)
 local Rules=require(Shared.ArenaRules)
@@ -122,6 +123,7 @@ function Service:publish(actor,kind,id,draftRevision,publicationRevision)
  if kind=="world" then
   local source=draft.value.source
   local document,bodies=self.loadWorld(source.owner,source.id,source.revision,source.identity)
+  assert(not Settings.isTrainingWorld(document.id),"Training Grounds cannot enter the Arena catalog")
   for _,marker in (document.gameplay and document.gameplay.markers) or {} do
    assert(marker.kind~="SpecificTankStart","Publish a named Game to use Specific Tank Starts in Arena")
   end
@@ -366,6 +368,7 @@ function Service:gamePublication(actor,request,publish)
  local source={owner=actor,id=request.worldId,revision=request.worldRevision,gameRevision=request.gameRevision,gameId=request.gameId}
  local official=self.authorize(actor,"publishGame",{source=source})==true
  assert(official or (self.canCreateType and self.canCreateType(actor)),"World creator permission required")
+ assert(not Settings.isTrainingWorld(source.id),"Training Grounds cannot enter the Arena catalog")
  local envelope,identity=self.loadGameSource(actor,source.id,source.revision,source.gameRevision)
  source.identity=identity
  local id=self.catalog:gameIdentity(actor,identity,request.gameId,false)

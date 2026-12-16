@@ -270,7 +270,7 @@ local function createEnvironment(size)
   data.zones=table.clone(worldSettings.zones);data.startPositions=worldSettings.spawns
   if worldSettings.terrain then data.terrainSettings=worldSettings end
  end
- if isRoyale and not isLab and (not worldSettings or (not worldSettings.sandboxOwner and editablePlayground and worldSettings.terrain and size==Playground.DefaultSize)) then
+ if isRoyale and not isLab and (not worldSettings or ((not worldSettings.sandboxOwner or worldSettings.trainingPreview) and editablePlayground and worldSettings.terrain and size.X==Playground.DefaultSize.X and size.Y==Playground.DefaultSize.Y)) then
   Playground.configure(data,size)
   if worldSettings then
    -- Keep the test course, practice ranges and blue zones. The saved
@@ -1852,10 +1852,16 @@ local function installPlayerWorld(player,document,specs,settings,action)
   "An Arena editor test has reserved this battlefield.")
  assert(sessions[player.UserId] and (action=="ArenaTestReset" or not next(battles)),"The battlefield is busy. Return every Studio client to the menu before testing a world.")
  settings.labelAuthor=player.UserId
- local sandbox=action=="SandboxPlay"
+ local training=action=="TrainingGroundsTest"
+ local sandbox=action=="SandboxPlay" or training
+ if training then
+  assert(settings.terrain and settings.width==Playground.DefaultSize.X and settings.depth==Playground.DefaultSize.Y,
+   "Training Grounds preview requires the original course dimensions and terrain.")
+ end
+ settings.trainingPreview=training
  settings.sandboxOwner=if sandbox then player.UserId else nil
  if sandbox then settings.sandboxStarts=WorldSettings.sandboxStarts(document) end
- settings.disableConfigurationZones=sandbox or action=="ArenaTest" or action=="ArenaTestReset"
+ settings.disableConfigurationZones=(sandbox and not training) or action=="ArenaTest" or action=="ArenaTestReset"
  local candidate,staging=stageWorld(specs,settings,if sandbox then document else nil)
  if action=="ArenaTest" or action=="ArenaTestReset" then
   candidate.matchId=assert(playerWorlds.arenaHost.active).config.id
@@ -1883,7 +1889,7 @@ local function installPlayerWorld(player,document,specs,settings,action)
  end
  worldObjects=candidate;worldSettings=settings;singleModelWorld=true;weather="Normal";editablePlayground=isRoyale
  mapSize=Vector2.new(settings.width,settings.depth)
- rebuildPlayerArena(document.id,document.name,if sandbox or action=="ArenaTest" or action=="ArenaTestReset" then 0 else nil)
+ rebuildPlayerArena(document.id,document.name,if (sandbox and not training) or action=="ArenaTest" or action=="ArenaTestReset" then 0 else nil)
 end
 restoreTrainingGrounds=function()
  if not normalArena then return true end
@@ -1946,6 +1952,9 @@ if editorMetadata then
    arenaRequest=arenaRequest or require(script.ArenaEditorService).connect(playerWorlds,studioConfiguration,RunService:IsStudio())
    return arenaRequest(player,action,payload)
   end
+  if action=="List" or action=="Delete" or action=="DeletePreview" or action=="Playground" or action=="Bootstrap" or (action=="SandboxPlay" and type(payload)=="table" and payload.trainingPreview) then
+   arenaRequest=arenaRequest or require(script.ArenaEditorService).connect(playerWorlds,studioConfiguration,RunService:IsStudio())
+  end
   return playerWorlds:request(player,action,payload)
  end
  worldRemote.Parent=network
@@ -1981,7 +1990,7 @@ if isRoyale then
  royale=require(script.BattleRoyale).new({count=if lab then 0 else settings.count,delay=settings.delay,
   autonomy=if lab then Lab.autonomy elseif bwEnabled and settings.personalities then require(script.PlaygroundAutonomy)else nil,tanks=tanks,characters=Characters,
   startInMenu=not playgroundLaunch,loadout=if lab then Lab.loadout elseif trainingLoadout then function(index,random)
-   if not normalArena or worldSettings==normalArena.settings then return trainingLoadout(index) end
+   if not normalArena or worldSettings==normalArena.settings or (worldSettings and worldSettings.trainingPreview) then return trainingLoadout(index) end
    return RoyaleConfig.loadout(index,random)
   end else nil,
   idleSeconds=if lab then nil else 30,
@@ -2525,7 +2534,7 @@ RunService.Heartbeat:Connect(function(dt)
        tank.course=nil;state.course=nil
       else
        local run=tank.course
-       if settlement and not run.rewardPolicy then
+       if settlement and not (worldSettings and worldSettings.trainingPreview) and not run.rewardPolicy then
         run.rewardPolicy=RewardPolicy.pin("Training","ProvingGrounds",true)
         run.rewardUser=tank.occupant;run.rewardEpoch=state.controlEpoch
         if run.rewardPolicy.enabled then run.settlementId="t_"..game:GetService("HttpService"):GenerateGUID(false) end

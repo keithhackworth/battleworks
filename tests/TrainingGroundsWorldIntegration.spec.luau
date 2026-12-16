@@ -317,6 +317,28 @@ do
   "leaving a Playground sandbox removes the temporary tank and restores Training Grounds")
  os.clock=clock
 end
+do
+ local grant=config:FindFirstChild("ArenaDeveloperUserIds")
+ if not grant then grant=Instance.new("StringValue");grant.Name="ArenaDeveloperUserIds";grant.Parent=config end
+ grant.Value=tostring(second.UserId)
+ local clock=os.clock
+ local now=clock()+800
+ os.clock=function()return now end
+ local opened=worlds.OnServerInvoke(second,"Playground",{training=true,authoring=true})
+ check(opened.ok and opened.trainingDraft and opened.document.id=="playground","training editor uses the startup world source: "..tostring(opened.message))
+ opened.document.name="Training Grounds preview fixture"
+ local saved=worlds.OnServerInvoke(second,"Save",{document=opened.document,revision=opened.revision})
+ check(saved.ok and arena:GetAttribute("WorldName")~="Training Grounds preview fixture","saving the system draft leaves the live terrain installed")
+ local played=worlds.OnServerInvoke(second,"SandboxPlay",{id="playground",revision=saved.revision,trainingPreview=true})
+ check(played.ok and arena:GetAttribute("WorldName")=="Training Grounds preview fixture","training preview installs its acknowledged draft: "..tostring(played.message))
+ local terrain=arena:FindFirstChild("PlaygroundTerrain")
+ check(terrain and terrain:FindFirstChild("ConfigurationZone"),"training preview retains the course and configuration zones")
+ remote.OnServerEvent:Fire(second,"Join",902,nil,"WorldSandbox")
+ check(controls[102].mode=="Tank","the preview admits the owner to a temporary tank")
+ remote.OnServerEvent:Fire(second,"Menu",903)
+ check(arena:GetAttribute("WorldId")==originalId and original.Parent==arena,"the preview restores the original Training Grounds")
+ os.clock=clock
+end
 Simulation.step=step
 print("Training Grounds world isolation passed")
 end

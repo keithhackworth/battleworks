@@ -1,6 +1,7 @@
 -- Server-side publication and compatibility policy used by Arena selection.
 local Shared=game.ReplicatedStorage.Shared
 local Formats=require(Shared.ArenaFormats)
+local Settings=require(Shared.WorldSettings)
 local Data=require(Shared.ArenaData)
 local Summary=require(Shared.ArenaRuleSummary)
 local MarkerValidation=require(Shared.ArenaMarkerValidation)
@@ -191,6 +192,7 @@ function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,leg
    end
    if not snapshot then continue end
    local value=snapshot.value
+   if Settings.isTrainingWorld(value.document.id) then continue end
    local classification
    if value.gameTypeId then
     types=types or service:gameTypes()
@@ -248,7 +250,7 @@ function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,leg
  for _,pointer in sorted(service:listPublished("world")) do
   if not pointer.active or not table.find(pointer.summary and pointer.summary.formats or {},format) then continue end
   local snapshot=service:getPublished("world",pointer.id,pointer.version)
-  if snapshot then table.insert(worlds,{pointer=pointer,snapshot=snapshot}) end
+  if snapshot and not Settings.isTrainingWorld(snapshot.value.document.id) then table.insert(worlds,{pointer=pointer,snapshot=snapshot}) end
  end
  for _,pointer in if selected then {{id=selected.id,version=selected.version,active=true}} else sorted(service:listPublished("mode")) do
   if not pointer.active or (pointer.summary and not table.find(pointer.summary.formats or {},format)) then continue end

@@ -504,7 +504,8 @@ controller.library.request=function(action,payload)
   return {ok=true,temporary=true,document=State.copy(savedEntry.document),revision=savedEntry.revision}
  end
  if action=="Load" then return {ok=true,document=State.copy(savedEntry.document),revision=savedEntry.revision} end
- if action=="Delete" then assert(payload.revision==savedEntry.revision);savedEntry=nil;return {ok=true,deleted=true} end
+ if action=="DeletePreview" then return {ok=true,id=savedEntry.document.id,name=savedEntry.document.name,revision=savedEntry.revision,games=0,gameRevision=0} end
+ if action=="Delete" then assert(payload.confirmed and payload.revision==savedEntry.revision);savedEntry=nil;return {ok=true,deleted=true} end
  if action=="SandboxPlay" then return {ok=true,launch=true} end
  error("Unexpected world action")
 end
@@ -571,22 +572,23 @@ local playCalls=#calls
 controller.library.play.Activated:Fire()
 check(joinCount==2 and #calls==playCalls+1 and calls[#calls].action=="SandboxPlay" and calls[#calls].payload.revision==savedEntry.revision,"unchanged Save & Play launches the existing revision without saving")
 controller.library:open(controller.state.document)
-local deleteButton
-for _,node in controller.library.list:GetChildren() do
- if node:IsA("Frame") then for _,button in node:GetChildren() do if button.Text=="Delete" then deleteButton=button end end end
+controller.library:hide()
+controller.view:setArenaDeveloper(true)
+controller.view.deleteWorld.Activated:Fire()
+check(calls[#calls].action=="DeletePreview" and savedEntry~=nil,"delete requires explicit confirmation")
+for _,node in controller.view.frame:GetDescendants() do
+ if node.Name=="Leave" and node.Text=="Delete World" then node.Activated:Fire();break end
 end
-local deleteCalls=#calls
-deleteButton.Activated:Fire()
-check(#calls==deleteCalls and deleteButton.Text=="Confirm Delete","delete requires explicit confirmation")
-deleteButton.Activated:Fire()
-check(calls[#calls].action=="Delete" and not savedEntry and #controller.state.document.objects==countBefore,"delete removes the saved entry and preserves the editor draft")
+check(calls[#calls].action=="Delete" and not savedEntry and #controller.state.document.objects==countBefore,"delete removes the saved entry and detaches the editor draft")
+controller.view:setArenaDeveloper(false)
 -- A late save acknowledgment after leaving cannot trigger Play or overwrite metadata.
+local detachedWorldId=controller.state.document.id
 task.spawn=function(fn)table.insert(tasks,fn)end
 controller.library:open(controller.state.document);table.remove(tasks,1)()
 controller.library.id.Text="cancelled_world"
 controller.library.play.Activated:Fire();controller:exit();local beforeCalls=#calls
 table.remove(tasks,1)()
-check(joinCount==2 and #calls==beforeCalls and controller.state.document.id=="my_oaks","leaving while a save waits never launches a battle or applies a stale UI result")
+check(joinCount==2 and #calls==beforeCalls and controller.state.document.id==detachedWorldId,"leaving while a save waits never launches a battle or applies a stale UI result")
 task.spawn=savedSpawn;controller:enter()
 controller.library.request=function()return {ok=false,message="Storage unavailable"}end
 controller.library:open(controller.state.document)

@@ -456,7 +456,9 @@ function Presentation.install(view, context, ui)
 	local fileControls = {view.newWorld, view.openWorld}
 	if context.royale then table.insert(fileControls, view.openPlayground) end
 	view.back.Text = if context.integratedEditor then "Leave Editor" else "Main Menu"
-	append(fileControls, view.saveWorld, view.saveAs, view.importMenu, view.export, view.back)
+	view.deleteWorld=button(toolbar,"DeleteWorld","Delete World")
+	view.deleteWorld.Visible=false
+	append(fileControls, view.saveWorld, view.saveAs, view.importMenu, view.export, view.deleteWorld, view.back)
 	dropdown("File", fileControls)
 	local sensitivityLabel = text(toolbar, "SensitivityHeading", "Camera sensitivity", 24)
 	view.focusSelected = button(toolbar, "FocusSelected", "Focus Selected  •  F")

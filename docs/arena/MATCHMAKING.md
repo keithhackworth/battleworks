@@ -71,3 +71,5 @@ For public acceptance, use two Studio clients and a cross-job hosted session. Ca
 3. Force synchronous and asynchronous teleport failures at each leg. Check the retry status and actions, admission timeout, origin-job return, and fallback when the origin server has closed.
 4. Disconnect and reconnect while alive and while awaiting respawn. Verify equipment, participant identity, team, health, and scores remain associated with the existing match. Repeat after the window expires.
 5. Start overlapping launches from different servers with the same account or tank, including a deliberately failed partial reservation. Stop a match server without orderly cleanup and verify the expired leases become reusable.
+
+A private match host can choose **Extra wait before start** while configuring the lobby. The server validates and pins the delay with the match. It adds time to the first countdown after deployment, including on reserved servers. Public queue and admission timing retain their existing policies.

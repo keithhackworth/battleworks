@@ -58,7 +58,6 @@ function Library:call(action,payload)
 end
 function Library:run(fn)
  if self.busy or not self.frame.Visible then return end
- self:cancelDelete()
  self.busy=true;local epoch=self.epoch
  local status=if self.picker.Visible then self.pickerStatus else self.status
  status.Text="Working…"
@@ -102,30 +101,13 @@ function Library:buildPicker()
   ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4})
  make("UIListLayout",self.pickerList,{SortOrder=Enum.SortOrder.LayoutOrder})
  local cancel=button(picker,"Cancel",0,0,72);cancel.Position=UDim2.new(1,-84,1,-40)
- self.pickerDelete=button(picker,"Delete",12,0,112);self.pickerDelete.Position=UDim2.new(0,12,1,-40)
- for _,control in {refresh,cancel,self.pickerDelete} do Skin.button(style,control) end
+ for _,control in {refresh,cancel} do Skin.button(style,control) end
  self:buildArenaFilters(picker,style)
  cancel.Activated:Connect(function() self:hide() end)
  refresh.Activated:Connect(function() self:run(function(epoch) self:fetch(epoch) end) end)
  self.search:GetPropertyChangedSignal("Text"):Connect(function() if picker.Visible then self:renderPicker() end end)
  self.search.FocusLost:Connect(function(enter) if enter and picker.Visible then self:openSelected() end end)
- self.pickerDelete.Activated:Connect(function()
-  local world=self.selectedWorld
-  if not world or self.busy then return end
-  if self.confirmDelete~=self.pickerDelete then
-   self.confirmDelete=self.pickerDelete;self.pickerDelete.Text="Confirm Delete"
-   self.pickerStatus.Text="Delete the saved world “"..world.name.."”? Select Confirm Delete to continue."
-   return
-  end
-  self:run(function(epoch)
-   self:call("Delete",{id=world.id,revision=self.revisions[world.id] or world.revision})
-   if not self:current(epoch) then return end
-   self.revisions[world.id]=nil;self.saved[world.id]=nil
-   self.authoringSaved[world.id]=nil;self.authoringPending[world.id]=nil
-   self.selectedWorld=nil
-   self:fetch(epoch)
-  end)
- end)
+
 end
 local formats={one_vs_one="1v1",two_vs_two="2v2",three_vs_three="3v3"}
 local function choices(entries)
@@ -194,6 +176,7 @@ function Library:fetchArena(epoch)
   if catalogOk and catalog and catalog.ok then
    self.worldGames=catalog.games
    self.worldOwner=catalog.owner
+   self.trainingGrounds=catalog.trainingGrounds
    self:renderPicker()
   end
   local ok,response=pcall(self.request,"ArenaListWorlds")
@@ -256,14 +239,11 @@ function Library:publishArena(action)
 end
 
 function Library:selectWorld(world)
- if self.selectedWorld~=world then self:cancelDelete() end
  self.selectedWorld=world
  for item,row in pairs(self.pickerRows or {}) do
   row.BackgroundColor3=if item==world then Skin.active else Skin.recess
  end
- self.pickerDelete.Interactable=world~=nil
  self:updateArenaActions(world)
- Skin.refresh(self.pickerDelete)
 end
 function Library:renderPicker()
  for _,row in self.pickerList:GetChildren() do if row:IsA("GuiObject") then row:Destroy() end end
@@ -277,8 +257,20 @@ function Library:renderPicker()
   for _,game in catalog[world.id] or {} do if game.publication=="Published" then return true end end
   return false
  end
- local worlds=Rows.hierarchy(self.worlds or {},query,catalog,function(world)
-  return (not self.publishedOnly or published(world)) and Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {})
+ local available=table.clone(self.worlds or {})
+ if self.trainingGrounds then
+  local found
+  for index,world in available do
+   if world.id=="playground" then
+    available[index]={id=world.id,name="Training Grounds",revision=world.revision,system=true}
+    found=true
+    break
+   end
+  end
+  if not found then table.insert(available,{id="playground",name="Training Grounds",system=true}) end
+ end
+ local worlds=Rows.hierarchy(available,query,catalog,function(world)
+  return (not self.publishedOnly or (not world.system and published(world))) and Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {})
  end)
  local selected
  local id=self.selectedWorld and self.selectedWorld.id
@@ -289,8 +281,8 @@ function Library:renderPicker()
   self.pickerRows[world]=row
   if world.id==id then selected=world end
   Controls.text(row,world.name,"Heading3")
-  Controls.text(row,(self.worldOwner or "Your save").." · "..(if published(world) then "Published" else "Unpublished"),"Caption")
-  for _,game in catalog[world.id] or {} do
+  Controls.text(row,if world.system then "BattleWorks · System world" else (self.worldOwner or "Your save").." · "..(if published(world) then "Published" else "Unpublished"),"Caption")
+  for _,game in (if world.system then {} else catalog[world.id] or {}) do
    if self.publishedOnly and game.publication~="Published" then continue end
    local labels,seen={},{}
    for _,format in game.formats do
@@ -301,6 +293,14 @@ function Library:renderPicker()
    Controls.padding(gameRow,Style.spacing.md,0)
    Controls.text(gameRow,game.name,"Body")
    Controls.text(gameRow,game.gameType.." · "..game.publication.." · "..table.concat(labels,", "),"Caption","TextSecondary")
+  end
+  if world.deletePending then
+   Controls.button(row,"Resume deletion","Secondary",function()
+    if self.busy or not self.onResumeDeletion then return end
+    self:hide()
+    self.onResumeDeletion(world.id)
+   end)
+   continue
   end
   Controls.button(row,"Open","Primary",function()
    if self.busy then return end
@@ -320,12 +320,14 @@ function Library:renderPicker()
 end
 function Library:applyLoad(saved)
  local id=saved.document.id
+ self.trainingDraft=saved.trainingDraft==true
  self.document=self.onLoad(saved.document,saved.authoring and saved.authoring.document)
  self.authoringSaved[id]=saved.authoring
  self.authoringUnavailable[id]=if saved.authoringUnavailable then true else nil
  self.authoringPending[id]=nil
  self.globalPending[id]=nil
  self.revisions[id]=saved.revision
+ if self.onSavedWorldChanged then self.onSavedWorldChanged() end
  self.saved[id]=State.copy(self.document)
  self.copyMode=false
  self.name.Text=saved.document.name;self.id.Text=id
@@ -335,7 +337,8 @@ function Library:applyLoad(saved)
 end
 
 function Library:loadWorld(world,epoch)
- local saved=self:call(if self.editingAuthoring then "LoadEditing" else "Load",world.id)
+ local saved=if world.system then self:call("Playground",{training=true,authoring=true})
+  else self:call(if self.editingAuthoring then "LoadEditing" else "Load",world.id)
  if self:current(epoch) then self:applyLoad(saved) end
 end
 function Library:openSelected()
@@ -373,6 +376,7 @@ function Library:fetch(epoch, retryBusy)
   end
   self.pickerStorage=if result.teamTest then "TEAM TEST • Your Studio saves. " elseif result.temporary then "STUDIO SESSION ONLY • " else ""
   self.worlds=result.worlds
+  self.trainingGrounds=result.trainingGrounds==true
   self.busy=false
   self:renderPicker()
   self:fetchArena(epoch)
@@ -384,34 +388,14 @@ function Library:fetch(epoch, retryBusy)
   listed[world.id]=world.revision
   local row=make("Frame",self.list,{Size=UDim2.new(1,-8,0,36),LayoutOrder=index,BackgroundTransparency=1})
   local open=button(row,"Open  •  "..world.name.."  ["..world.id.."]",0,0,200)
-  open.Size=UDim2.new(1,-126,1,0);open.TextTruncate=Enum.TextTruncate.AtEnd
-  local delete=button(row,"Delete",0,0,118)
-  delete.Position=UDim2.new(1,-118,0,0);delete.Size=UDim2.new(0,118,1,0)
-  delete.BackgroundColor3=Color3.fromRGB(110,48,48)
+  open.Size=UDim2.fromScale(1,1);open.TextTruncate=Enum.TextTruncate.AtEnd
   open.Activated:Connect(function()
    self:run(function(token)
     self:loadWorld(world,token)
     if self:current(token) then self.status.Text="Opened revision "..self.revisions[world.id]..". Return to editing, or Save & Play." end
    end)
   end)
-  delete.Activated:Connect(function()
-   if self.busy or not self.frame.Visible then return end
-   if self.confirmDelete~=delete then
-    self:cancelDelete()
-    self.confirmDelete=delete
-    delete.Text="Confirm Delete"
-    self.status.Text="Delete the saved world “"..world.name.."”? Select Confirm Delete to continue."
-    return
-   end
-   self:run(function(token)
-    self:call("Delete",{id=world.id,revision=self.revisions[world.id] or world.revision})
-    self.revisions[world.id]=nil;self.saved[world.id]=nil
-   self.authoringSaved[world.id]=nil;self.authoringPending[world.id]=nil
-    if not self:current(token) then return end
-    row:Destroy()
-    self.status.Text="Deleted the save for “"..world.name.."”. The current editor draft is still open."
-   end)
-  end)
+
  end
  for id,revision in self.revisions do
   if listed[id]~=revision then self.revisions[id]=nil;self.saved[id]=nil end
@@ -419,11 +403,8 @@ function Library:fetch(epoch, retryBusy)
  self.status.Text=(if result.temporary then "STUDIO: saves last only until you stop Play. " elseif result.storage=="Http" then "Saved privately to the BattleWorks world service. " else "Saved privately to your Roblox account. ").."Open a save before updating it. Opening replaces your draft. Change World ID for a separate save."
  if result.teamTest then self.status.Text="TEAM TEST • Your Studio saves. Open a world, then Save & Play to load it for everyone in this test session."..(if #result.worlds==0 then " No saves found for this account; check that you saved in local Studio using the same account." else "") end
 end
-function Library:cancelDelete()
- if self.confirmDelete then self.confirmDelete.Text="Delete";self.confirmDelete=nil end
-end
+
 function Library:open(document,mode)
- self:cancelDelete()
  self.save.Text="Save"
  self.epoch+=1;self.busy=false;self.document=document
  self.name.Text=document.name;self.id.Text=if mode=="copy" then "" else document.id;self.frame.Visible=true
@@ -434,7 +415,7 @@ function Library:open(document,mode)
  if self.picker.Visible then
   self.busy=true
   self.selectedWorld=nil;self.worlds=nil;self.pickerStorage=nil;self.search.Text=""
-  self.worldGames=nil;self.worldOwner=nil;self.publishedOnly=false;self.publishedFilter.Text="Published only"
+  self.worldGames=nil;self.worldOwner=nil;self.trainingGrounds=false;self.publishedOnly=false;self.publishedFilter.Text="Published only"
   self.arena=nil;self.arenaFilters={};self.arenaDeveloper=false;self.arenaError=nil
   self:setArenaFiltersVisible(false)
   self:renderPicker()
@@ -622,13 +603,13 @@ function Library:saveWorld(play)
   end
   self:run(function(token)
    local sidecar=self.authoringSaved[id]
-   local response=self:call("SandboxPlay",{id=id,revision=result,gameId=gameId,gameRevision=if gameId and sidecar then sidecar.revision else nil})
+   local response=self:call("SandboxPlay",{id=id,revision=result,trainingPreview=self.trainingDraft and id=="playground" and gameId==nil or nil,gameId=gameId,gameRevision=if gameId and sidecar then sidecar.revision else nil})
    if not self:current(token) then return end
    if response.launch then self:hide();self.onPlay()
    elseif response.teleporting then self.status.Text="Traveling to your private battlefield…" end
   end)
  end,{id=id,name=name,epoch=epoch})
 end
-function Library:hide() self:cancelDelete();if self.picker.Visible then self.search:ReleaseFocus() end;self.picker.Visible=false;self.frame.Visible=false;self.backdrop.Visible=false;self.epoch+=1;self.busy=false end
+function Library:hide() if self.picker.Visible then self.search:ReleaseFocus() end;self.picker.Visible=false;self.frame.Visible=false;self.backdrop.Visible=false;self.epoch+=1;self.busy=false end
 function Library:destroy() self.destroyed=true;self:hide();Skin.release(self.pickerStyle);self.backdrop:Destroy();self.frame:Destroy() end
 return Library

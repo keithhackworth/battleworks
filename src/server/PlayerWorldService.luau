@@ -8,6 +8,7 @@ local Definitions=require(script.Parent.ArenaDefinitions)
 local Catalog=require(script.Parent.ArenaCatalog)
 local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local State=require(game.ReplicatedStorage.Shared.WorldEditorState)
+local Settings=require(game.ReplicatedStorage.Shared.WorldSettings)
 local Service={};Service.__index=Service
 function Service.new(options)
  local self=setmetatable(options,Service)
@@ -111,6 +112,7 @@ end
 -- Server-only adapter for Arena publication. The Arena service authorizes the
 -- publisher before asking for this explicitly pinned private draft revision.
 function Service:privateCompetitionAllowed(owner,entry)
+ if Settings.isTrainingWorld(entry.document.id) then return false end
  local identity=entry.document.gameplay and entry.document.gameplay.sourceIdentity
  if not identity then return true end
  local sidecar=self:authoringStore():load(owner,entry.document.id)
@@ -137,9 +139,51 @@ function Service:loadArenaSource(owner,id,revision,identity)
  local document,specs=self:validate(require(shared.ArenaData).copy(entry.document))
  return document,require(shared.ArenaMarkerValidation).collisionBoxes(document,specs)
 end
+function Service:deleteWorld(owner,payload,preview)
+ assert(self.authorizeDeletion and self.authorizeDeletion(owner),"Arena administrator permission required")
+ assert(type(payload)=="table" and Authoring.validWorldId(payload.id),"Select a saved world")
+ local id=payload.id
+ assert(not Settings.isSystemWorld(id) and not (self.activePlayground and self.activePlayground.id==id),
+  "System worlds cannot be deleted")
+ local store=self:authoringStore()
+ local intent,receipt=store:deletion(owner,id)
+ if not preview and not intent and receipt and receipt.id==id and receipt.sourceIdentity==payload.sourceIdentity
+  and receipt.worldRevision==payload.revision and receipt.gameRevision==payload.gameRevision and payload.confirmed==true then
+  return {deleted=true}
+ end
+ local existing
+ if intent then
+  for _,entry in self.store:list(owner) do
+   if entry.id==id then existing=self.store:load(owner,id);break end
+  end
+ else
+  existing=self.store:load(owner,id)
+ end
+ local sidecar=store:list(owner)[id]
+ local identity=if existing then existing.document.gameplay.sourceIdentity else intent.sourceIdentity
+ local worldRevision=if existing then existing.revision else intent.worldRevision
+ local gameRevision=sidecar and sidecar.revision or 0
+ if sidecar then
+  assert(sidecar.document.global.gameplay.sourceIdentity==identity,"The world was replaced. Reopen it before deleting.")
+ end
+ if preview then
+  return {id=id,name=if existing then existing.document.name else intent.name,
+   sourceIdentity=identity,revision=worldRevision,gameRevision=gameRevision,
+   games=if sidecar then #sidecar.document.games else 0}
+ end
+ assert(payload.confirmed==true and payload.revision==worldRevision and payload.gameRevision==gameRevision
+  and payload.sourceIdentity==identity,"The world changed. Review deletion again.")
+ intent=store:beginDeletion(owner,id,identity,worldRevision,gameRevision,if existing then existing.document.name else intent.name)
+ self.retireWorldPublications(owner,id,identity)
+ if existing then self.store:delete(owner,id,worldRevision) end
+ store:finishDeletion(owner,id,intent)
+ if self.sourceIdentities then self.sourceIdentities[tostring(owner)..":"..id]=nil end
+ return {deleted=true}
+end
+
 function Service:request(player,action,payload)
  local owner=player.UserId
- local allowed={List=true,Load=true,LoadEditing=true,Save=true,SaveAuthoring=true,Delete=true,Playground=true,PlaygroundEnter=true,Play=true,SandboxPlay=true,Bootstrap=true}
+ local allowed={List=true,Load=true,LoadEditing=true,Save=true,SaveAuthoring=true,Delete=true,DeletePreview=true,Playground=true,PlaygroundEnter=true,Play=true,SandboxPlay=true,Bootstrap=true}
  if type(action)~="string" or not allowed[action] then return {ok=false,message="Unknown world action"} end
  local state=self.requests[owner] or {last={}};self.requests[owner]=state
  if state.busy or os.clock()-(state.last[action] or -math.huge)<(if action=="Save" or action=="SaveAuthoring" then 0 else .8) then return {ok=false,message="Please wait a moment and try again."} end
@@ -148,21 +192,44 @@ function Service:request(player,action,payload)
  local ok,result=pcall(function()
   assert(self.isPresent(player),"Player left the experience")
   assert(not self.testHost or owner==self.testHost or action=="Bootstrap","Only the Team Test host can access saved worlds in this session. Wait for the host to load the world, then choose Play BattleWorks.")
-  if action=="List" then return {worlds=self.store:list(owner),editingAuthoring=true} end
+  if action=="List" then
+   local worlds=self.store:list(owner)
+   if self.authorizeDeletion and self.authorizeDeletion(owner) then
+    local ok,intents=pcall(function()return self:authoringStore():pendingDeletions(owner)end)
+    if ok then
+     local listed={}
+     for _,entry in worlds do
+      listed[entry.id]=true
+      if intents[entry.id] then entry.deletePending=true end
+     end
+     for id,intent in intents do
+      if not listed[id] then table.insert(worlds,{id=id,name=intent.name,revision=intent.worldRevision,deletePending=true}) end
+     end
+    end
+   end
+   return {worlds=worlds,editingAuthoring=true,trainingGrounds=self.playground==true
+    and self.authorizeDeletion~=nil and self.authorizeDeletion(owner)}
+  end
   if action=="LoadEditing" then return self:editingEntry(owner,payload) end
   if action=="Playground" then
    assert(self.playground,"Playground editing is unavailable in this mode")
+   local training=type(payload)=="table" and payload.training==true
+   if training then assert(self.authorizeDeletion and self.authorizeDeletion(owner),"Arena administrator permission required") end
    local launch=self.activePlayground
-   local preferred=if launch and launch.owner==owner then launch.id else "playground"
+   local preferred=if not training and launch and launch.owner==owner then launch.id else "playground"
    local entries=self.store:list(owner)
    for _,entry in entries do
     if entry.id==preferred then
-     if type(payload)=="table" and payload.authoring==true then return self:editingEntry(owner,entry.id) end
+     if type(payload)=="table" and payload.authoring==true then
+      local result=self:editingEntry(owner,entry.id)
+      result.trainingDraft=training
+      return result
+     end
      local saved=self.store:load(owner,entry.id)
      return {document=self:validate(saved.document),revision=saved.revision}
     end
    end
-   return {document=self:validate(require(game.ReplicatedStorage.Shared.PlaygroundWorld).new()),revision=0}
+   return {document=self:validate(require(game.ReplicatedStorage.Shared.PlaygroundWorld).new()),revision=0,trainingDraft=training}
   end
   if action=="Load" then
    local entry=self.store:load(owner,payload)
@@ -171,6 +238,11 @@ function Service:request(player,action,payload)
   end
   if action=="Save" then
    assert(type(payload)=="table","Missing world")
+   local id=type(payload.document)=="table" and payload.document.id
+   if id then
+    local checked,intent=pcall(function()return self:authoringStore():deletion(owner,id)end)
+    assert(not checked or not intent,"World deletion is pending")
+   end
    local document=self:validate(payload.document)
    for _,object in document.objects do assert(not object.tint,"Asset color overrides belong in a game configuration") end
    document.gameplay.sourceIdentity=nil
@@ -221,12 +293,8 @@ function Service:request(player,action,payload)
    end
    return store:save(owner,document,payload.revision,payload.requestId,existing.legacyRevision)
   end
-  if action=="Delete" then
-   assert(type(payload)=="table","Missing saved world")
-   local result=self.store:delete(owner,payload.id,payload.revision)
-   if self.sourceIdentities then self.sourceIdentities[tostring(owner)..":"..payload.id]=nil end
-   if self.activePlayground and self.activePlayground.owner==owner and self.activePlayground.id==payload.id then self.activePlayground=nil end
-   return result
+  if action=="Delete" or action=="DeletePreview" then
+   return self:deleteWorld(owner,payload,action=="DeletePreview")
   end
   if action=="Bootstrap" then
    local launch=self.pending[owner]
@@ -236,7 +304,12 @@ function Service:request(player,action,payload)
    local document,specs,settings=self:playableWorld(owner,entry,if launch.sandbox==true then launch else nil)
    if launch.sandbox~=true then require(game.ReplicatedStorage.Shared.WorldSettings).ready(settings) end
    assert(self.isPresent(player),"Player left the experience")
-   self.install(player,document,specs,settings,if launch.sandbox==true then "SandboxPlay" else nil)
+   local training=launch.sandbox==true and launch.trainingPreview==true
+   if training then
+    assert(self.playground and launch.id=="playground" and self.authorizeDeletion and self.authorizeDeletion(owner),
+     "Authorized Training Grounds draft required")
+   end
+   self.install(player,document,specs,settings,if training then "TrainingGroundsTest" elseif launch.sandbox==true then "SandboxPlay" else nil)
    self.pending[owner]=nil;self.ready[owner]=true
    return {launch=true,document=if launch.gameId then entry.document else document,revision=entry.revision,sandbox=launch.sandbox==true}
   end
@@ -256,18 +329,23 @@ function Service:request(player,action,payload)
    assert(entry.revision==payload.revision,"Open the latest saved revision before playing")
   end
   local sandbox=action=="SandboxPlay"
+  local training=sandbox and payload.trainingPreview==true
+  if training then
+   assert(self.playground and entry.document.id=="playground" and payload.gameId==nil and self.authorizeDeletion
+    and self.authorizeDeletion(owner),"Authorized Training Grounds draft required")
+  end
   local document,specs,settings=self:playableWorld(owner,entry,if sandbox then payload else nil)
   if not sandbox then require(game.ReplicatedStorage.Shared.WorldSettings).ready(settings) end
   assert(self.isPresent(player),"Player left the experience")
   if self.studio then
-   self.install(player,document,specs,settings,action)
+   self.install(player,document,specs,settings,if training then "TrainingGroundsTest" else action)
    if self.testHost then self.testReady=true end
    if self.playground then
     self.activePlayground=if action=="PlaygroundEnter" then {owner=owner,id=document.id,revision=entry.revision} else nil
    end
    return {launch=true}
   end
-  self.teleport(player,{battleWorksWorld=true,owner=owner,id=document.id,revision=entry.revision,playground=self.playground==true,sandbox=sandbox,
+  self.teleport(player,{battleWorksWorld=true,owner=owner,id=document.id,revision=entry.revision,playground=self.playground==true,sandbox=sandbox,trainingPreview=training,
    gameId=if sandbox then payload.gameId else nil,gameRevision=if sandbox then payload.gameRevision else nil})
   return {teleporting=true}
  end)

@@ -1,5 +1,12 @@
 -- Validated editor metadata; it never contains executable world behavior.
 local Settings={}
+local systemWorlds={default=true,playground=true,traininggrounds=true,training_ground=true,training_grounds=true}
+function Settings.isSystemWorld(id)
+ return type(id)=="string" and systemWorlds[id:lower()]==true
+end
+function Settings.isTrainingWorld(id)
+ return Settings.isSystemWorld(id) and id:lower()~="default"
+end
 local Geometry=require(script.Parent.WorldObjectGeometry)
 local Tunnel=require(script.Parent.WorldTunnel)
 local Heightfield=require(script.Parent.WorldHeightfield)

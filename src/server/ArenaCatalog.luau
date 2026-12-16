@@ -154,9 +154,12 @@ function Catalog:publish(kind,id,expected,draftRevision,publisher,value,summary)
   return {schemaVersion=1,kind=kind,id=id,version=version,previous=prior and prior.version,
    draftRevision=draftRevision,publisher=publisher,value=Data.copy(value)}
  end)
- local entry={id=id,version=version,revision=expected+1,draftRevision=draftRevision,active=true,summary=Data.copy(summary)}
+ local source=value.source
+ local keyForSource=source and sourceKey(source.owner,source.id,source.identity)
+ local entry={sourceKey=keyForSource,id=id,version=version,revision=expected+1,draftRevision=draftRevision,active=true,summary=Data.copy(summary)}
  local confirmed,reason=pcall(update,self.store,"index:"..kind,function(index)
   index=index or {schemaVersion=1,entries={}}
+  assert(not (index.retiredSources and index.retiredSources[keyForSource]),"World source was deleted")
   local current=index.entries[id]
   assert((current and current.revision or 0)==expected,"Arena publication revision conflict")
   index.entries[id]=entry
@@ -170,12 +173,39 @@ function Catalog:publish(kind,id,expected,draftRevision,publisher,value,summary)
  return Data.copy(entry)
 end
 
+-- Mark the source and withdraw all of its pointers in the same catalog
+-- transaction. Immutable snapshots remain available by their exact version.
+function Catalog:retireSource(kind,owner,id,sourceIdentity)
+ local key=sourceKey(owner,id,sourceIdentity)
+ local legacy={}
+ for _,entry in self:list(kind) do
+  if not entry.sourceKey then
+   local snapshot=self:getVersion(kind,entry.id,entry.version)
+   local source=snapshot and snapshot.value.source
+   if source and sourceKey(source.owner,source.id,source.identity)==key then legacy[entry.id]=true end
+  end
+ end
+ update(self.store,"index:"..kind,function(index)
+  index=index or {schemaVersion=1,entries={}}
+  index.retiredSources=index.retiredSources or {}
+  index.retiredSources[key]=true
+  for entryId,entry in index.entries do
+   if entry.sourceKey==key or (not entry.sourceKey and legacy[entryId]) then
+    entry.sourceKey=key
+    if entry.active then entry.active=false;entry.revision+=1 end
+   end
+  end
+  return index
+ end)
+end
+
 function Catalog:setActive(kind,id,expected,active)
  identity(kind,id)
  assert(type(active)=="boolean","Invalid rotation status")
  local index=update(self.store,"index:"..kind,function(current)
   local entry=current and current.entries[id]
   assert(entry and entry.revision==expected,"Arena publication revision conflict")
+  assert(not (active and current.retiredSources and current.retiredSources[entry.sourceKey]),"World source was deleted")
   entry.revision+=1
   entry.active=active
   return current

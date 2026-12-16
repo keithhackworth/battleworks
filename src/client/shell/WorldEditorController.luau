@@ -87,7 +87,10 @@ function Controller.new(context)
  end
  arenaTrace("current WorldEditorController constructed","Games visible",view.gamesMenu.Visible,"world transport",context.worldRequest~=nil)
  self.library.onStatus=function(message) view:message(message) end
+ self.library.onSavedWorldChanged=function() self:updateDeleteWorldAction() end
+ self.library.onResumeDeletion=function(id) self:deleteSavedWorld(id) end
  self.library.onSaveStatus=function(message,failed)
+  self:updateDeleteWorldAction()
   view.saveStatus.Text=if failed then "Save failed" else message
   if view.arenaDialog.ruleSaveStatus then view.arenaDialog.ruleSaveStatus.Text=view.saveStatus.Text end
   view.saveStatus.TextColor3=if failed then Color3.fromRGB(255,135,125)
@@ -372,6 +375,7 @@ function Controller.new(context)
    view:confirmExit(function() view.flushWorld(create) end,"Start a new world? This replaces the current draft and its in-session game edits.","New World")
   else view.flushWorld(create) end
  end)
+ action(view.deleteWorld.Activated,function() self:deleteSavedWorld() end)
  action(view.openWorld.Activated,function()
   self:cancel()
   local function open() self.library:open(self.gameContexts:global(),"open") end
@@ -1225,6 +1229,39 @@ function Controller:toggleAttachment()
  self:cancel();self.attaching=entry.id
  self.view:message("Click or tap the parent asset. The Sound Block keeps its current offset.")
 end
+function Controller:deleteSavedWorld(resumeId)
+ local world=self.gameContexts:global()
+ if (not resumeId and not self.library.revisions[world.id]) or self.library.writing then return end
+ self:cancel()
+ task.spawn(function()
+  local ok,preview=pcall(self.library.call,self.library,"DeletePreview",{id=resumeId or world.id})
+  if not self.active or self.gameContexts:global()~=world then return end
+  if not ok then self.view:message(tostring(preview),true);return end
+  self.view:confirmExit(function()
+   if self.gameContexts:global()~=world then return end
+   preview.confirmed=true
+   self.library.saveGeneration=(self.library.saveGeneration or 0)+1
+   task.spawn(function()
+    local success,result=pcall(self.library.call,self.library,"Delete",preview)
+    if not success then
+     if self.active then self.view:message(tostring(result),true) end
+     return
+    end
+    local id=preview.id
+    for _,records in {self.library.revisions,self.library.saved,self.library.authoringSaved,
+     self.library.authoringPending,self.library.globalPending,self.library.autosaveWorlds} do records[id]=nil end
+    if world.id==id and self.gameContexts:global()==world then
+     local draft=self.gameContexts:envelope()
+     draft.global.id="world_"..Http:GenerateGUID(false):gsub("-","")
+     draft.global.gameplay.sourceIdentity=nil
+     self:replaceDocument(draft.global,draft)
+     self.view:message("World deleted. The current draft can be saved as a new world.")
+    elseif self.active then self.view:message("World deleted.") end
+   end)
+  end,string.format("Are you really sure? Delete “%s” and its %d named games?",preview.name,preview.games),"Delete World")
+ end)
+end
+
 function Controller:replaceDocument(document,authoring)
  self:cancel()
  local previous=self.state:snapshot()
@@ -1562,7 +1599,14 @@ function Controller:tunnelClick(point)
  end
  self:refreshTunnel()
 end
+function Controller:updateDeleteWorldAction()
+ local worldId=self.gameContexts:global().id
+ self.view.deleteWorld.Visible=self.view.gamesMenu.Visible and (self.library.revisions[worldId] or 0)>0
+  and not require(Shared.WorldSettings).isSystemWorld(worldId)
+end
+
 function Controller:refresh()
+ self:updateDeleteWorldAction()
  self.view.finishPaint.Visible=self.gesture~=nil and self.gesture.kind=="PaintSoundTrail" and self.gesture.lastStamp~=nil
  local audio=self:selected()
  local swatch=if not self.drawingShape and audio and audio.shape then audio.shape.color else self.drawColor
@@ -3073,6 +3117,7 @@ function Controller:refreshArenaPermissions()
    elseif ok then "missing response" else tostring(response)
   arenaTrace("permissions response","valid",valid,"developer",developer,"detail",detail)
   self.view:setArenaDeveloper(developer)
+  self:updateDeleteWorldAction()
   arenaTrace("current menu rendered","Games visible",self.view.gamesMenu.Visible,"editor visible",self.frame.Visible)
   if not valid and attempt<3 then task.delay(attempt,function() refresh(attempt+1) end) end
  end

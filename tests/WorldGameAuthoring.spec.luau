@@ -359,10 +359,11 @@ private.options.launch=function(config,runtime,_,keys)
 end
 room.rules={}
 room.bots={}
+room.privateStartDelay=10
 room.members={[1]={tankId="owned",ready=private:readiness(1,tank,{"cannon"},privateConfig)}}
 private:start(official,room)
 assert(room.match.config.world.document.name=="Shared arena" and room.match.config.rules.raceLaps==2)
-assert(not room.match.config.rules.weapons)
+assert(not room.match.config.rules.weapons and room.match.config.privateStartDelay==10)
 print("Published private launch pins the chosen version and reserves equipment passed")
 
 -- The reserved host consumes the transported configuration without consulting
@@ -380,7 +381,7 @@ reserved.record=record
 reserved.admitted[1]=true
 reserved:poll()
 assert(reserved.match and reserved.match.config.publicationId==firstRace.id and reserved.match.config.modeVersion==firstRace.version)
-assert(reserved.match.config.mode.goals[1].scope=="EachParticipant")
+assert(reserved.match.config.mode.goals[1].scope=="EachParticipant" and reserved.match.config.privateStartDelay==10)
 print("Reserved host restored the pinned authored race and goal scope passed")
 
 -- Materialize explicit legacy pairings without editing existing snapshots or

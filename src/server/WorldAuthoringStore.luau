@@ -62,6 +62,43 @@ function Store:load(owner,id)
  return {revision=0,document=Authoring.load(legacy.document),legacyRevision=legacy.revision}
 end
 
+function Store:pendingDeletions(owner)
+ return profile(self.backend:read(ownerKey(owner))).deletions or {}
+end
+
+function Store:deletion(owner,id)
+ local state=profile(self.backend:read(ownerKey(owner)))
+ return state.deletions and state.deletions[id],state.lastDeletion
+end
+
+function Store:beginDeletion(owner,id,sourceIdentity,worldRevision,gameRevision,name)
+ local saved=self.backend:update(ownerKey(owner),function(previous)
+  local state=profile(previous)
+  local intent=state.deletions and state.deletions[id]
+  local entry=state.worlds[id]
+  assert(not intent or intent.sourceIdentity==sourceIdentity,"A different saved world has an unfinished deletion")
+  assert((entry and entry.revision or 0)==gameRevision,"Game configurations changed. Reopen the world first.")
+  state.deletions=state.deletions or {}
+  state.deletions[id]={sourceIdentity=sourceIdentity,worldRevision=worldRevision,gameRevision=gameRevision,name=name}
+  return state
+ end)
+ return saved.deletions[id]
+end
+
+function Store:finishDeletion(owner,id,intent)
+ self.backend:update(ownerKey(owner),function(previous)
+  local state=profile(previous)
+  local current=state.deletions and state.deletions[id]
+  if not current then return state end
+  assert(equal(current,intent),"World deletion changed")
+  assert((state.worlds[id] and state.worlds[id].revision or 0)==intent.gameRevision,"Game configurations changed during deletion")
+  state.worlds[id]=nil
+  state.lastDeletion={id=id,sourceIdentity=intent.sourceIdentity,worldRevision=intent.worldRevision,gameRevision=intent.gameRevision}
+  state.deletions[id]=nil
+  return state
+ end)
+end
+
 -- Sidecars follow a saved world's stable source identity, not a reusable name.
 function Store:discard(owner,id,expected,identity)
  local key=ownerKey(owner)
@@ -73,7 +110,8 @@ function Store:discard(owner,id,expected,identity)
   assert(old.revision==expected and old.document.global.gameplay.sourceIdentity==identity,"World authoring revision conflict")
   local worlds=table.clone(current.worlds)
   worlds[id]=nil
-  return {schemaVersion=1,worlds=worlds}
+  current.worlds=worlds
+  return current
  end)
 end
 
@@ -102,6 +140,7 @@ function Store:save(owner,raw,expected,requestId,legacyRevision)
  local nextIds=Authoring.identities(document)
  local saved=self.backend:update(key,function(previous)
   local current=profile(previous)
+  assert(not (current.deletions and current.deletions[id]),"World deletion is pending")
   local old=current.worlds[id]
   if old and old.requestId==requestId then
    assert(old.revision==expected+1 and old.legacyRevision==legacyRevision and equal(old.document,document),
@@ -122,7 +161,8 @@ function Store:save(owner,raw,expected,requestId,legacyRevision)
   for _ in worlds do count+=1 end
   assert(old or count<99,"Authoring world limit reached")
   worlds[id]={revision=expected+1,document=document,retired=retired,requestId=requestId,legacyRevision=legacyRevision}
-  local result={schemaVersion=1,worlds=worlds}
+  current.worlds=worlds
+  local result=current
   assert(#self.encode(result)<=3000000,"World authoring storage limit reached")
   return result
  end)

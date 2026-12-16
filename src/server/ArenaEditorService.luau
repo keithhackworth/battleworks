@@ -217,7 +217,7 @@ function Editor:request(player,action,payload)
     table.sort(games,function(a,b)return a.name:lower()<b.name:lower() end)
     result[world.id]=games
    end
-   return {games=result,owner=player.DisplayName or player.Name}
+   return {games=result,owner=player.DisplayName or player.Name,trainingGrounds=developer and self.trainingGrounds==true}
   end
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
@@ -408,7 +408,7 @@ function Editor.connect(worlds,configuration,studio)
  local useReviewRace=false
  local function loadWorld(owner,id,revision,identity) return worlds:loadArenaSource(owner,id,revision,identity) end
  local editor=Editor.new({
-  authorize=authorize,requireIdentity=true,allocateModeIds=true,
+  authorize=authorize,requireIdentity=true,allocateModeIds=true,trainingGrounds=worlds.playground,
   enableReviewRace=if studio then function()
    if useReviewRace or (service and service.catalogScope=="Studio review") then return end
    if service then
@@ -460,6 +460,19 @@ function Editor.connect(worlds,configuration,studio)
   end,
  })
  worlds.arenaPublicationService=editor.service
+ worlds.authorizeDeletion=function(actor) return authorize(actor,"admin",{}) end
+ worlds.retireWorldPublications=function(actor,id,identity)
+  local current=editor.service()
+  local catalogs={current.catalog}
+  if current.catalogScope=="Studio review" and not worlds.store.temporary then
+   table.insert(catalogs,Service.roblox("Studio",current).catalog)
+  end
+  for _,catalog in catalogs do
+   catalog:retireSource("game",actor,id,identity)
+   catalog:retireSource("world",actor,id,identity)
+  end
+  if worlds.arenaPublic then worlds.arenaPublic.cache={} end
+ end
  local busy=setmetatable({},{__mode="k"})
  local lastList=setmetatable({},{__mode="k"})
  return function(player,action,payload)

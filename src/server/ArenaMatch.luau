@@ -41,6 +41,8 @@ end
 local function configuration(input)
  assert(Data.id(input.id) and classes[input.classification],"Invalid match identity or classification")
  assert(input.publicationId==nil or Data.id(input.publicationId),"Invalid published game identity")
+ assert(input.privateStartDelay==nil or (input.classification=="Private" and Data.finite(input.privateStartDelay)
+  and input.privateStartDelay%1==0 and input.privateStartDelay>=0 and input.privateStartDelay<=30),"Invalid private start delay")
  assert(not input.testPossession or input.classification=="EditorTest","Possession requires an editor test")
  assert(type(input.world)=="table" and type(input.world.document)=="table" and type(input.world.version)=="string","Match needs a pinned world snapshot")
  assert(type(input.mode)=="table" and Data.id(input.mode.id) and type(input.rules)=="table","Match needs a resolved mode and rules")
@@ -344,7 +346,7 @@ function Match:beginRound()
  self.roundElapsed=0
  local seconds=if self.race then self.config.rules.raceCountdown else self:hook("countdown",self.round) or 0
  assert(Data.finite(seconds) and seconds>=0,"Invalid countdown")
- self.countdown=seconds
+ self.countdown=seconds+(if self.round==1 then self.config.privateStartDelay or 0 else 0)
  self:transition("Countdown")
 end
 

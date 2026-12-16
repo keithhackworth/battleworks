@@ -219,3 +219,57 @@ do
   "different Global content never overwrites the committed revision")
 end
 print(string.format("Player world validation, persistence and isolation passed: %d assertions",count))
+
+do
+ local authoring=require("WorldAuthoringStore")
+ local Catalog=require("ArenaCatalog")
+ local service=Service.new(options(true,false))
+ local serial=0
+ local catalog=Catalog.new(Catalog.memory(),function()serial+=1;return "delete_version_"..serial end)
+ service.authorizeDeletion=function(actor)return actor==alice.UserId end
+ local interrupted=true
+ service.retireWorldPublications=function(owner,id,identity)
+  catalog:retireSource("game",owner,id,identity)
+  if interrupted then interrupted=false;error("simulated storage interruption") end
+  catalog:retireSource("world",owner,id,identity)
+ end
+ local source=State.copy(normalized)
+ source.id="delete_fixture"
+ source.gameplay.sourceIdentity="delete_source"
+ service.store:save(alice.UserId,source,0)
+ local envelope={authoringVersion=1,global=source,games={{id="one",name="One"}}}
+ service:authoringStore():save(alice.UserId,envelope,0,"delete_test_game",1)
+ local value={source={owner=alice.UserId,id=source.id,identity=source.gameplay.sourceIdentity}}
+ local gamePointer=catalog:publish("game","first_game",0,1,alice.UserId,value,{name="One"})
+ catalog:publish("world","legacy",0,1,alice.UserId,value,{name="Legacy"})
+ check(not service:request(bob,"DeletePreview",{id=source.id}).ok,"deletion requires administration")
+ check(not pcall(service.deleteWorld,service,alice.UserId,{id="training_grounds"},true),"system world protected")
+ local preview=service:request(alice,"DeletePreview",{id=source.id})
+ check(preview.ok and preview.games==1,"preview returns the saved named game count")
+ preview.confirmed=true
+ check(not service:request(alice,"Delete",preview).ok,"interrupted withdrawal leaves the deletion recoverable")
+ check(not catalog:getPointer("game","first_game").active,"partial deletion withdraws the named game")
+ check(not pcall(catalog.publish,catalog,"game","second_game",0,1,alice.UserId,value,{}),"a fenced source cannot acquire a new publication")
+ local result=service:deleteWorld(alice.UserId,preview,false)
+ check(result.deleted and #service.store:list(alice.UserId)==0 and not next(service:authoringStore():list(alice.UserId)),"retry removes Global and its game sidecar")
+ check(not catalog:getPointer("world","legacy").active and catalog:getVersion("game","first_game",gamePointer.version)~=nil,"withdrawal retains immutable pinned games")
+ check(service:deleteWorld(alice.UserId,preview,false).deleted,"a repeated confirmation acknowledges the completed deletion")
+end
+
+do
+ local configuration=options(true,false)
+ local installedAs
+ configuration.playground=true
+ configuration.install=function(_,_,_,_,action) installedAs=action end
+ configuration.authorizeDeletion=function(actor)return actor==alice.UserId end
+ local service=Service.new(configuration)
+ local source=State.copy(normalized)
+ source.id="playground"
+ service.store:save(alice.UserId,source,0)
+ local opened=service:request(alice,"Playground",{training=true,authoring=true})
+ check(opened.ok and opened.trainingDraft and opened.document.id=="playground","training editing opens the existing Playground source")
+ check(not service:request(bob,"Playground",{training=true}).ok,"training editing requires the authorized developer")
+ check(not service:privateCompetitionAllowed(alice.UserId,{document=source}),"training source cannot enter private Arena")
+ check(service:request(alice,"SandboxPlay",{id="playground",revision=1,trainingPreview=true}).ok
+  and installedAs=="TrainingGroundsTest" and not service.activePlayground,"Save & Play routes an isolated training preview")
+end

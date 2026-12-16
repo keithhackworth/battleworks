@@ -34,3 +34,9 @@ Source boundary: `WorldEditorDocument`, `WorldAuthoringStore`, `PlayerWorldServi
 The authoring envelope wraps the existing world document as Global. A game stores stable identity, additions, exclusions, and typed `set`/`clear` operations. It does not store a flattened world copy. Whole-property replacement applies to arrays and unsupported nested structures. Stable IDs and ID tombstones prevent reuse from binding old references to new entities. Legacy reads remain available and the first authoring write forks a checked legacy baseline without changing the legacy record.
 
 Acceptance covers ambiguous acknowledgement, identical retry, conflict preservation, separate Global/game revision advancement, Global-success/game-failure retry, sidecar read failure, owner isolation, Save As, close/reopen, two-client conflicts, and a Save & Play launch from the acknowledged revision.
+
+## Delete a saved world
+
+**File → Delete World** is available to the administrator who owns the open save. The confirmation uses the saved name, named-game count and exact Global and game revisions. System worlds are protected.
+
+The authoring store records a deletion intent before withdrawing matching game and legacy world publication pointers. The catalog fences that source identity against new publication in the same indexed update that withdraws its pointers. The Global provider then deletes the exact revision. The authoring store clears the sidecar and records the latest completion receipt. If a service interrupts the operation, retry the confirmation to resume it. If another server committed a newer Global revision before deletion, review and confirm that revision before retrying. Exact published snapshots remain readable for matches that already pinned them.
