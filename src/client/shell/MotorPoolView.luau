@@ -1171,7 +1171,7 @@ local function mount(context)
  end
  local function deploy()
   if arenaFormat then
-   context.router:navigate("competitions",{arenaFormat=arenaFormat,tankId=selectedId})
+   context.router:navigate("competitions",{arenaFormat=arenaFormat,tankId=selectedId,arenaGameType=context.params.arenaGameType,arenaGameTypeName=context.params.arenaGameTypeName})
    return
   end
   if arena then

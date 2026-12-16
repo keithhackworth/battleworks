@@ -12,7 +12,7 @@ Before handoff, revalidate eligibility, tank/equipment readiness, world and game
 
 Start with `ArenaQueue`, `ArenaVoting`, `ArenaPublicMatchmaking`, `ArenaPrivateLobby`, `ArenaTransport`, and `ArenaRobloxTransport`. Target `ArenaTransport.spec.luau` and the Arena phase groups.
 
-The public pre-match screen can request aggregate waiting counts by format. Counts exclude expired entries and participants already assigned to offers. Reads are shared and throttled per origin server. Arena has no open public match browser. Maps become available after the server forms a roster and resolves the game policy.
+The public pre-match screen can request aggregate waiting counts by format. Counts exclude expired entries and participants already assigned to offers. Reads are shared and throttled per origin server. Find a Match displays eligible approved game types for the selected format, with waiting rosters grouped by type and ordered by remaining wait. Players can queue for a specific type or any eligible type. The public browser exposes waiting groups only. Invitations and limited pending publications use the private catalog. Maps become available after the server forms a roster and resolves the game policy.
 
 ## Timed public fill
 
@@ -52,7 +52,7 @@ Acceptance includes simultaneous formation workers, same-platform and mixed-plat
 
 ## Configuration and rollout
 
-`ArenaQueueCapacity` defaults to 40 (2–40) under `ServerStorage/BattleWorksStudio`. Public formation, the map ballot and preparation use fixed 30-, 8- and 30-second deadlines. Updated servers use a separate queue record so older jobs do not apply earlier phase rules to a new offer. The existing distributed admission and match leases are shared.
+`ArenaQueueCapacity` defaults to 40 (2–40) under `ServerStorage/BattleWorksStudio`. Public formation, the map ballot and preparation use fixed 30-, 8- and 30-second deadlines. Typed queues use a separate queue record so older jobs cannot combine incompatible playlists. A selected type travels with Queue Again and the existing offer and ballot lifecycle. The existing distributed admission and match leases are shared.
 
 For public acceptance, use two Studio clients and a cross-job hosted session. Capture the waiting roster, ballot and preparation at desktop and compact sizes. Verify thumbnails, voting and abstention, Drop From Game, a timeout with an open Motor Pool draft, and automatic battlefield entry. Exercise no maps, an autonomous fill, publication changes and a departure in each phase.
 

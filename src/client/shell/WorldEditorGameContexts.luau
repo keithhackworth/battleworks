@@ -348,6 +348,7 @@ function Games:details(game)
    if #self.games>=64 then dialog.status.Text="This world already has 64 games.";return end
    local id=self:nextId("game_")
    self:update({id=id,name=title,category=if group~="" then group else nil})
+   self.editor.gameEditor.newTypeGame=id
    self:requestSwitch(id)
    self.editor.library:autosave()
   end

@@ -19,7 +19,7 @@ function Service.new(options)
  return setmetatable({catalog=assert(options.catalog),registry=assert(options.registry),catalogScope=options.catalogScope,
   authorize=assert(options.authorize),loadWorld=assert(options.loadWorld),
   loadGameSource=options.loadGameSource,opponentProfile=options.opponentProfile,validateWorld=options.validateWorld,checkDeployment=options.checkDeployment,
-  authoredRotation=options.authoredRotation~=false,authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
+  canCreateType=options.canCreateType,friend=options.friend,authoredRotation=options.authoredRotation~=false,authorizePrivate=options.authorizePrivate,filterText=options.filterText,clock=options.clock or os.time},Service)
 end
 
 -- A server-only factory. The caller supplies the developer permission policy
@@ -265,6 +265,94 @@ function Service:legacyGameMigration(actor,request)
  return result
 end
 
+local builtinTypes={
+ Race={id="Race",name="Race",approved=true},
+ IndividualBattle={id="IndividualBattle",name="Individual Battle",approved=true},
+ TeamBattle={id="TeamBattle",name="Team Battle",approved=true},
+}
+
+function Service:gameTypes()
+ local entries=self.catalog:gameTypes()
+ for id,entry in builtinTypes do entries[id]=Data.copy(entry) end
+ return entries
+end
+
+function Service:gameType(actor,entry)
+ if not entry then return false end
+ if entry.approved or actor==entry.creator then return true end
+ if not actor then return false end
+ if self.authorize(actor,"admin",{}) then return true end
+ if not self.friend then return false end
+ local ok,friend=pcall(self.friend,actor,entry.creator)
+ return ok and friend==true
+end
+
+function Service:manageGameTypes(actor,verb,request)
+ local admin=self.authorize(actor,"admin",{})==true
+ assert(admin or (self.canCreateType and self.canCreateType(actor)),"World creator permission required")
+ if verb=="Create" then
+  Data.keys(request,{name=true,description=true,defaults=true})
+  Data.text(request.name,64,true)
+  Data.text(request.description or "",400,false)
+  local name=publicText(self,actor,request.name:match("^%s*(.-)%s*$"),64)
+  Data.text(name,64,true)
+  local description=publicText(self,actor,request.description or "",400)
+  assert(request.defaults==nil or type(request.defaults)=="table","Expected default rules")
+  local schema=self.registry:get(WorldGame.runtime,1)
+  local defaults=WorldGame.typeDefaults(request.defaults,schema.rules,true)
+  local entry={id="t_"..self.catalog.newVersion(),name=name,description=description,
+   creator=actor,approved=admin,defaults=defaults}
+  assert(Data.id(entry.id),"Invalid generated game type ID")
+  self.catalog:updateGameTypes(function(entries)
+   for _,directory in {entries,builtinTypes} do
+    for _,other in directory do assert(other.name:lower()~=name:lower(),"A game type with that name already exists") end
+   end
+   assert(not entries[entry.id],"Game type ID already exists")
+   entries[entry.id]=entry
+  end)
+  return {gameType=entry}
+ elseif verb=="Approve" then
+  assert(admin,"Arena developer permission required")
+  Data.keys(request,{id=true})
+  self.catalog:updateGameTypes(function(entries)
+   assert(entries[request.id],"Game type is unavailable").approved=true
+  end)
+ elseif verb=="Reclassify" then
+  assert(admin,"Arena developer permission required")
+  Data.keys(request,{id=true,revision=true,gameTypeId=true})
+  local pointer=assert(self.catalog:getPointer("game",request.id),"Published game is unavailable")
+  assert(pointer.active and pointer.revision==request.revision,"Refresh the published game before reclassifying")
+  local entries=self:gameTypes()
+  local source=entries[pointer.summary.gameTypeId]
+  local destination=entries[request.gameTypeId]
+  assert(source and not source.approved and destination and destination.approved,"Choose a pending game and an approved type")
+  local snapshot=assert(self:getPublished("game",pointer.id,pointer.version),"Published revision is unavailable")
+  snapshot.value.gameTypeId=destination.id
+  pointer.summary.originalGameTypeId=source.id
+  pointer.summary.gameTypeId=destination.id
+  self.catalog:publish("game",pointer.id,pointer.revision,snapshot.draftRevision,actor,snapshot.value,pointer.summary)
+ elseif verb~="List" then
+  error("Unknown game type action")
+ end
+ local types={}
+ for _,entry in self:gameTypes() do
+  if entry.approved or entry.creator==actor or admin then table.insert(types,entry) end
+ end
+ table.sort(types,function(a,b)return a.name:lower()<b.name:lower() end)
+ local proposals={}
+ if admin and request.review==true then
+  local entries=self:gameTypes()
+  for _,pointer in self:listPublished("game") do
+   local info=entries[pointer.summary.gameTypeId]
+   if pointer.active and info and not info.approved then
+    table.insert(proposals,{id=pointer.id,revision=pointer.revision,name=pointer.summary.name,
+     worldName=pointer.summary.worldName,gameTypeId=info.id})
+   end
+  end
+ end
+ return {gameTypes=types,administrator=admin,proposals=proposals}
+end
+
 function Service:gamePublication(actor,request,publish)
  Data.keys(request,{worldId=true,worldRevision=true,gameRevision=true,gameId=true,publicationRevision=true})
  assert(Authoring.validWorldId(request.worldId) and Data.id(request.gameId),"Select a saved game")
@@ -276,7 +364,8 @@ function Service:gamePublication(actor,request,publish)
   assert(Data.finite(expected) and expected%1==0 and expected>=0,"Refresh the publication before publishing")
  end
  local source={owner=actor,id=request.worldId,revision=request.worldRevision,gameRevision=request.gameRevision,gameId=request.gameId}
- self:check(actor,"publishGame",{source=source})
+ local official=self.authorize(actor,"publishGame",{source=source})==true
+ assert(official or (self.canCreateType and self.canCreateType(actor)),"World creator permission required")
  local envelope,identity=self.loadGameSource(actor,source.id,source.revision,source.gameRevision)
  source.identity=identity
  local id=self.catalog:gameIdentity(actor,identity,request.gameId,false)
@@ -342,10 +431,19 @@ function Service:gamePublication(actor,request,publish)
  local teamNames=Data.copy(draft.teamNames)
  for team,name in teamNames or {} do teamNames[team]=publicText(self,actor,name,40) end
  local category=publicText(self,actor,draft.category,64)
+ local gameTypeId=draft.gameTypeId
+ assert(official or gameTypeId,"Only an Arena administrator can publish an official game")
+ if gameTypeId then
+  local prior=id and self.catalog:getPointer("game",id)
+  if prior and prior.summary.originalGameTypeId==gameTypeId then gameTypeId=prior.summary.gameTypeId end
+  local entry=assert(self:gameTypes()[gameTypeId],"Game type is unavailable")
+  assert(entry.approved or entry.creator==actor,"Only its creator can publish a game with this pending type")
+  assert(official or (entry.creator==actor and not entry.approved),"Only an Arena administrator can publish an official game")
+ end
  id=id or self.catalog:gameIdentity(actor,identity,request.gameId,true)
  return self.catalog:publish("game",id,request.publicationRevision,source.gameRevision,actor,
-  {source=source,mode=mode,document=document,metadata=metadata,category=category,teamNames=teamNames,worldPolicy=policy,autonomous=autonomous},
-  {name=mode.name,worldName=document.name,category=category,formats=formats,thumbnail=mode.thumbnail or policy.thumbnail,
+  {source=source,mode=mode,document=document,metadata=metadata,category=category,gameTypeId=gameTypeId,teamNames=teamNames,worldPolicy=policy,autonomous=autonomous},
+  {name=mode.name,worldName=document.name,category=category,gameTypeId=gameTypeId,originalGameTypeId=if gameTypeId~=draft.gameTypeId then draft.gameTypeId else nil,formats=formats,thumbnail=mode.thumbnail or policy.thumbnail,
    restrictions=restrictions,specificTankStarts=#authoredStarts>0,privateCompetition=policy.privateCompetition,worldRevision=source.revision,gameRevision=source.gameRevision})
 end
 

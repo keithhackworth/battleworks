@@ -88,6 +88,13 @@ function Lobby:world(service,lobby)
   assert(pointer and pointer.active,"Published game is unavailable")
   local snapshot=assert(service:getPublished("game",choice.id,choice.version),"Published game version unavailable")
   local value=snapshot.value
+  if value.gameTypeId then
+   local classification=service:gameTypes()[value.gameTypeId]
+   assert(service:gameType(lobby.host,classification),"Game type is unavailable")
+   for member in lobby.members or {} do
+    assert(service:gameType(member,classification),"A participant cannot access this game type")
+   end
+  end
   assert(not value.worldPolicy or value.worldPolicy.privateCompetition~=false,"This game’s published world does not allow private competition.")
   local document,specs=self.options.setup.validateWorld(value.document)
   value.document=document
@@ -124,9 +131,17 @@ function Lobby:worldChoices(service,actor,developer)
   end
  end
  if service.authoredRotation==true then
+  local types
   for _,item in service:listPublished("game") do
    if item.active and item.summary.privateCompetition~=false then
-    table.insert(worlds,{kind="Game",id=item.id,version=item.version,name=item.summary.name,
+    local classification
+    if item.summary.gameTypeId then
+     types=types or service:gameTypes()
+     classification=types[item.summary.gameTypeId]
+     if not service:gameType(actor,classification) then continue end
+    end
+    table.insert(worlds,{gameTypeId=item.summary.gameTypeId,
+     gameType=classification and (classification.name..(if classification.approved then "" else " (Pending Approval)")),kind="Game",id=item.id,version=item.version,name=item.summary.name,
      worldName=item.summary.worldName,category=item.summary.category,thumbnail=item.summary.thumbnail})
    end
   end
@@ -517,6 +532,10 @@ function Lobby:request(service,actor,action,args,developer)
   lobby=invite.lobby
   assert(invite.userId==actor and invite.expires>self.options.clock() and not lobby.closed,"Invitation is unavailable")
   assert(not lobby.busy and (not lobby.match or lobby.match.terminal),"The host is starting a match")
+  if lobby.world and lobby.world.gameTypeId then
+   service=service or (self.options.service and self.options.service())
+   assert(service and service:gameType(actor,service:gameTypes()[lobby.world.gameTypeId]),"Game type is unavailable")
+  end
   local count=0
   for _ in lobby.members do count+=1 end
   assert(count<capacity(lobby),"Lobby is full")
@@ -586,7 +605,7 @@ function Lobby:request(service,actor,action,args,developer)
      if args.kind==world.kind and args.id==world.id and (world.kind~="Game" or args.version==world.version) then choice=world;break end
     end
     assert(choice,"World unavailable")
-    local _,_,identity=self:world(service,{world=choice,host=actor})
+    local _,_,identity=self:world(service,{world=choice,host=actor,members=lobby.members})
     lobby.world=choice;lobby.sourceIdentity=identity
     lobby.mode=nil;lobby.format=nil;lobby.shape=nil;lobby.rules={};lobby.ruleLabels=nil;lobby.bots={}
     reset(lobby)

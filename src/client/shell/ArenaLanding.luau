@@ -77,7 +77,7 @@ function Landing.mount(parent,actions)
   individuals.AutomaticSize=Enum.AutomaticSize.None
   individuals.Size=UDim2.new(1,0,0,M.large)
   selectors.no_teams=paint
-  local find=button(formats,"Find a Match","Primary",function() actions.public(format) end,{size="Large"})
+  local find=button(formats,"Find a Match","Primary",function() actions.browse(format) end,{size="Large"})
   find.AutomaticSize=Enum.AutomaticSize.None
   find.Size=UDim2.new(1,0,0,M.large)
 
@@ -181,10 +181,43 @@ function Landing.mount(parent,actions)
   return Controls.text(footer,"","Caption")
  end
 
+ local function browse(result,selectedFormat)
+  open("Browse")
+  Controls.text(content,"Find a Match · "..Formats.label(selectedFormat),"Heading2")
+  local status=Controls.text(footer,"","Caption")
+  local toolbar=Controls.toolbar(footer)
+  button(toolbar,"Back","Secondary",actions.back)
+  button(toolbar,"Refresh","Secondary",function() actions.browse(selectedFormat) end)
+  button(toolbar,"Any Game Type","Secondary",function() actions.public(selectedFormat) end)
+  if not result or not result.groups or #result.groups==0 then
+   status.Text="No eligible games are available for this format."
+  end
+  for _,group in result and result.groups or {} do
+   local card=Controls.card(content)
+   local rows=Controls.column(card,S.sm)
+   local heading
+   heading=button(card,group.name.." ▾","Secondary",function()
+    rows.Visible=not rows.Visible
+    heading.Text=group.name..(if rows.Visible then " ▾" else " ▸")
+   end)
+   rows.LayoutOrder=1
+   for _,match in group.matches do
+    local names={}
+    for _,member in match.members do table.insert(names,member.name or "Player") end
+    Controls.text(rows,string.format("%d/%d · %ds · %s",#names,match.capacity,match.remaining,table.concat(names,", ")),"Body")
+   end
+   button(rows,if #group.matches==0 then "Start Matchmaking" else "Join Matchmaking","Primary",function()
+    actions.public(group.format,group.id,group.name)
+   end)
+  end
+  return status
+ end
+
  local function catalog(result)
   open("Catalog")
   local saved=result and result.saved
   Controls.text(content,if saved then "My Saved Worlds" elseif result and result.individualOnly then "No Teams Races" else "Choose a Game","Heading2")
+  local filters=Controls.column(content,S.sm)
   local list=Controls.grid(content,190,182,4)
   local buttons={}
   local status=Controls.text(footer,"","Caption")
@@ -205,8 +238,15 @@ function Landing.mount(parent,actions)
     else "No eligible games are published for private matches. You can still join with an invitation code."
    Controls.text(content,message,"Body","TextSecondary")
   end
+  local cards,choices,seen={},{},{}
   for _,game in (result and result.games or {}) do
+   local classification=game.gameType or (if game.individualFormat then "Race" else "Team Battle")
+   if not seen[classification] then
+    seen[classification]=true
+    table.insert(choices,classification)
+   end
    local card=Controls.card(list)
+   table.insert(cards,{card=card,game=game,classification=classification})
    card.Size=UDim2.fromScale(1,1)
    card.AutomaticSize=Enum.AutomaticSize.None
    if game.thumbnail and tostring(game.thumbnail):match("^%d+$") then
@@ -229,11 +269,36 @@ function Landing.mount(parent,actions)
     selectButton.Text=if active then "Selected" else "Select"
    end
   end
+  if not saved and #choices>0 then
+   table.sort(choices)
+   local selectedType
+   local randomButton,enableRandom=button(filters,"Random Game","Secondary",function()
+    local eligible={}
+    for _,item in cards do
+     if item.classification==selectedType then table.insert(eligible,item.game) end
+    end
+    if #eligible>0 then actions.create(eligible[math.random(#eligible)]) end
+   end,{disabled=true})
+   table.insert(choices,1,"Choose a game type")
+   Controls.dropdown(filters,"Game Type",choices,1,function(value)
+    selectedType=if value==choices[1] then nil else value
+    selection=nil
+    status.Text=""
+    enable(false)
+    enableRandom(selectedType~=nil)
+    for _,item in cards do
+     item.card.Visible=item.classification==selectedType
+     buttons[item.game.id](false)
+    end
+   end,touch)
+   randomButton.LayoutOrder=1
+   for _,item in cards do item.card.Visible=false end
+  end
   return status
  end
 
  return {
-  root=root, catalog=catalog, prepare=prepare, pickTank=pickTank,
+  root=root, browse=browse, catalog=catalog, prepare=prepare, pickTank=pickTank,
   deactivate=function()
    view=nil
   end,

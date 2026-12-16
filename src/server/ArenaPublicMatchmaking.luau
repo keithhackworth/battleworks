@@ -21,15 +21,24 @@ function Public:note(kind,message)
  if #self.history>40 then table.remove(self.history,1) end
 end
 
-function Public:availability(format,refresh)
+local function playlist(format,gameTypeId)
+ return if gameTypeId then format..":"..gameTypeId else format
+end
+
+function Public:availability(format,refresh,gameTypeId)
  local now=self.options.clock()
- local cache=self.cache[format]
+ local key=playlist(format,gameTypeId)
+ local cache=self.cache[key]
  if not refresh and cache and cache.untilTime>now then return cache.slots,cache.individualSizes,cache.diagnostics,cache.filledSizes end
- local modes,diagnostics=self.selection:eligible(format,nil,false)
+ local modes,diagnostics=self.selection:eligible(format,nil,false,nil,nil,nil,gameTypeId)
  local slots,sizes,filledSizes,gameType=nil,{},{},nil
+ local classifications={}
  for _,mode in modes do
   local sample=mode.worlds[1] and mode.worlds[1].presentation
-  if sample then gameType=if gameType==nil or gameType==sample.gameType then sample.gameType else false end
+  if sample then
+   gameType=if gameType==nil or gameType==sample.gameType then sample.gameType else false
+   if sample.gameTypeId then classifications[sample.gameTypeId]=sample.gameType end
+  end
   local maximum=#mode.slots
   for count=1,maximum do
    if Selection.fitsRoster(mode,count,false) then sizes[tostring(count)]=true end
@@ -38,7 +47,7 @@ function Public:availability(format,refresh)
   end
   if not slots or maximum>#slots then slots=mode.slots end
  end
- self.cache[format]={slots=slots,individualSizes=sizes,filledSizes=filledSizes,diagnostics=diagnostics,gameType=gameType,untilTime=now+(if slots then 30 else 15)}
+ self.cache[key]={classifications=classifications,slots=slots,individualSizes=sizes,filledSizes=filledSizes,diagnostics=diagnostics,gameType=gameType,untilTime=now+(if slots then 30 else 15)}
  return slots,sizes,diagnostics,filledSizes
 end
 
@@ -107,7 +116,7 @@ function Public:advance(state,id)
   local update,unavailable
   local fillIndividuals=lobby.fillIndividuals or (lobby.format~="no_teams" and self.options.fillAfter~=nil)
   if phase=="SelectMode" and self.options.preMatch then
-   local candidates=self.selection:mapCandidates(lobby.format,lobby.humans,fillIndividuals,self.options.bot~=nil,self.random)
+   local candidates=self.selection:mapCandidates(lobby.format,lobby.humans,fillIndividuals,self.options.bot~=nil,self.random,lobby.gameTypeId)
    if #candidates>0 then
     update=self:ballot("VoteWorld",candidates)
     update.modeName=candidates[1].display.gameType
@@ -116,7 +125,7 @@ function Public:advance(state,id)
    end
   elseif phase=="SelectMode" then
    local candidates={}
-   for _,mode in self.selection:eligible(lobby.format,nil,false,lobby.humans,fillIndividuals,self.options.bot~=nil) do
+   for _,mode in self.selection:eligible(lobby.format,nil,false,lobby.humans,fillIndividuals,self.options.bot~=nil,lobby.gameTypeId) do
     table.insert(candidates,{id=mode.id,version=mode.version,game=mode.game,display=mode.display})
    end
    if #candidates==1 then
@@ -124,11 +133,11 @@ function Public:advance(state,id)
    elseif #candidates>1 then
     update=self:ballot("VoteMode",candidates)
    else
-    self.cache[lobby.format]={untilTime=self.options.clock()+15}
+    self.cache[playlist(lobby.format,lobby.gameTypeId)]={untilTime=self.options.clock()+15}
    end
   elseif phase=="SelectWorld" then
    local selected=lobby.selection or self:display(lobby.ballot.id)[lobby.winner]
-   local mode=self.selection:eligible(lobby.format,selected,false,lobby.humans,fillIndividuals,self.options.bot~=nil)[1]
+   local mode=self.selection:eligible(lobby.format,selected,false,lobby.humans,fillIndividuals,self.options.bot~=nil,lobby.gameTypeId)[1]
    if mode then
     if #mode.worlds==1 or mode.required then
      update={phase="Pin",duration=50,selection=mode.worlds[1].reference,
@@ -147,17 +156,22 @@ function Public:advance(state,id)
    local reference=lobby.selection or self:display(lobby.ballot.id)[lobby.winner].reference
    local mode,world=self.selection:snapshots(reference,true)
    local ok,resolved=pcall(self.selection.resolve,self.selection,reference,lobby.format,mode,world)
+   local classification
+   if ok and world.value.gameTypeId then
+    classification=self.options.service():gameTypes()[world.value.gameTypeId]
+    ok=classification~=nil and classification.approved==true
+   end
    if ok and Selection.fitsRoster(resolved,lobby.humans,fillIndividuals and (resolved.autonomous~=nil or (self.options.bot~=nil and Selection.canFillIndividuals(resolved.checked.rules))))
     and (not self.options.playlistAllows or self.options.playlistAllows(lobby.format,reference)) then
     local value=world.value
     local display=Selection.presentation(resolved,value.category,
-     if reference.game then value.mode.thumbnail or (value.worldPolicy and value.worldPolicy.thumbnail) else nil)
+     if reference.game then value.mode.thumbnail or (value.worldPolicy and value.worldPolicy.thumbnail) else nil,classification)
     local rules=resolved.checked.rules
     display.rules={equipment=rules.equipment}
     for _,category in BusLimits.categories do display.rules[category.rule]=rules[category.rule] end
     local presentation=self:storeDisplay(display,7200)
     -- Check rotation again after snapshot writes, before committing the pin.
-    if self.selection:active(reference) then
+    if self.selection:active(reference) and (not lobby.gameTypeId or display.gameTypeId==lobby.gameTypeId) then
      update={phase="Prepare",duration=if self.options.preMatch then 30 else self.options.preparation,selection=reference,presentation=presentation,
       teams=resolved.slots,worldSkipped=lobby.worldSkipped}
     end
@@ -306,7 +320,7 @@ function Public:deploy(state,id,lobby)
   local feasible,issue=Goals.checkOccupancy(config)
   assert(feasible,issue)
   if self.options.localLaunch then return self.options.localLaunch(config,resolved.runtime) end
-  return transport:provision(config,keys,{place=self.options.place,public=true,format=lobby.format},
+  return transport:provision(config,keys,{place=self.options.place,public=true,format=lobby.format,gameTypeId=lobby.gameTypeId},
    self.options.timeout,self.options.reconnect)
  end)
  local changed,finished=pcall(self.queue.finish,self.queue,id,lobby.worker,ok,"Deployment failed. Returned to queue.")
@@ -360,7 +374,7 @@ function Public:continueJoin(actor)
    self.queue:close(entry.lobby)
   elseif lobby and lobby.phase=="Allocating" then
    return
-  elseif not entry.terminal and entry.job==options.job and entry.format==request.format and entry.tank==request.tankId then
+  elseif not entry.terminal and entry.job==options.job and entry.format==request.format and entry.gameTypeId==request.gameTypeId and entry.tank==request.tankId then
    self.cached=state
    self.localUsers[user]=true
    self.pendingJoins[user]=nil
@@ -369,7 +383,7 @@ function Public:continueJoin(actor)
    self.queue:leave(user,entry.job)
   end
  end
- local ok,state=pcall(self.queue.join,self.queue,user,options.job,request.format,request.tankId,options.name(actor))
+ local ok,state=pcall(self.queue.join,self.queue,user,options.job,request.format,request.tankId,options.name(actor),request.gameTypeId)
  if not ok then
   self.pendingJoins[user]=nil
   self.notices[user]="Matchmaking could not start. Try Start Battle again."
@@ -381,6 +395,44 @@ function Public:continueJoin(actor)
  self:note("Queued",request.format)
 end
 
+function Public:browse(actor,format)
+ assert(Queue.supports(format),"Unsupported public format")
+ self:availability(format)
+ local cache=self.cache[format]
+ local state=self.queue:read()
+ local now=self.options.clock()
+ local groups={}
+ for id,name in cache.classifications or {} do
+  groups[id]={id=id,name=name,format=format,matches={}}
+ end
+ local waiting={}
+ for user,entry in state and state.entries or {} do
+  if entry.format~=format or not groups[entry.gameTypeId] or entry.lobby or entry.terminal or entry.expires<=now then continue end
+  local entries=waiting[entry.gameTypeId] or {}
+  waiting[entry.gameTypeId]=entries
+  table.insert(entries,{userId=tonumber(user),name=entry.name,joined=entry.joined})
+ end
+ for id,entries in waiting do
+  table.sort(entries,function(a,b)
+   return if a.joined==b.joined then a.userId<b.userId else a.joined<b.joined
+  end)
+  local capacity=Queue.formats[format] or (cache.slots and #cache.slots) or 1
+  for index=1,#entries,capacity do
+   local roster={}
+   for nextIndex=index,math.min(index+capacity-1,#entries) do
+    local entry=entries[nextIndex]
+    table.insert(roster,{name=entry.name,you=entry.userId==actor})
+   end
+   table.insert(groups[id].matches,{remaining=math.max(0,entries[index].joined+(self.options.fillAfter or 0)-now),
+    members=roster,capacity=capacity})
+  end
+ end
+ local result={}
+ for _,group in groups do table.insert(result,group) end
+ table.sort(result,function(a,b)return a.name:lower()<b.name:lower() end)
+ return {groups=result}
+end
+
 function Public:request(actor,verb,args,developer)
  local options=self.options
  local user=tostring(actor)
@@ -390,6 +442,7 @@ function Public:request(actor,verb,args,developer)
   assert(verb=="State","This server only hosts the assigned Arena match")
   return {available=true}
  end
+ if verb=="Browse" then return self:browse(actor,args.format) end
  if verb=="Diagnostics" then
   assert(developer,"Arena developer permission required")
   local state=self.queue:read()
@@ -400,14 +453,20 @@ function Public:request(actor,verb,args,developer)
  local grant
  if verb=="AutoJoin" then
   grant=assert(options.transport:read("q:"..user),"Queue Again request expired")
-  args={format=grant.format,tankId=grant.tank}
+  args={format=grant.format,tankId=grant.tank,gameTypeId=grant.gameTypeId}
   verb="Join"
  end
  if verb=="Join" then
-  Data.keys(args,{format=true,tankId=true})
+  Data.keys(args,{format=true,tankId=true,gameTypeId=true})
   assert(options.present(actor),"Player session is unavailable")
   assert(Queue.supports(args.format),"Unsupported public format")
-  local slots,_,diagnostics=self:availability(args.format,self.cache[args.format] and not self.cache[args.format].slots)
+  if args.gameTypeId~=nil then
+   assert(Data.id(args.gameTypeId),"Select a game type")
+   local entry=options.service():gameTypes()[args.gameTypeId]
+   assert(entry and entry.approved,"Game type is unavailable for public matchmaking")
+  end
+  local cache=self.cache[playlist(args.format,args.gameTypeId)]
+  local slots,_,diagnostics=self:availability(args.format,cache and not cache.slots,args.gameTypeId)
   if not slots and diagnostics and diagnostics.reason then
    self:note("No Teams launch check",diagnostics.rejectedGame..": "..diagnostics.reason)
   end
@@ -418,7 +477,7 @@ function Public:request(actor,verb,args,developer)
   assert(options.ownsTank(actor,args.tankId),"Select an owned tank")
   self.notices=self.notices or {}
   self.notices[user]=nil
-  self.pendingJoins[user]={format=args.format,tankId=args.tankId,deadline=options.clock()+90}
+  self.pendingJoins[user]={format=args.format,gameTypeId=args.gameTypeId,tankId=args.tankId,deadline=options.clock()+90}
   self:continueJoin(actor)
   if grant then
    options.transport:change("q:"..user,180,function(old,now)
@@ -502,7 +561,7 @@ function Public:view(actor,summary)
   return response
  end
  if entry and entry.job==self.options.job then
-  local cachedContent=self.cache[entry.format]
+  local cachedContent=self.cache[playlist(entry.format,entry.gameTypeId)]
   local lackContent=cachedContent and not cachedContent.slots
   response.entry={format=entry.format,tankId=entry.tank,joined=entry.joined,
    notice=if lackContent then "No eligible published content for this format." else entry.notice}
@@ -511,7 +570,7 @@ function Public:view(actor,summary)
    local waiting={}
    local now=self.options.clock()
    for id,member in state.entries do
-    if member.format==entry.format and not member.lobby and not member.terminal and member.expires>now then
+    if member.format==entry.format and member.gameTypeId==entry.gameTypeId and not member.lobby and not member.terminal and member.expires>now then
      table.insert(waiting,{id=id,name=member.name,joined=member.joined,you=id==user})
     end
    end
@@ -540,7 +599,7 @@ function Public:view(actor,summary)
    if entry.format~="no_teams" or deadline>self.options.clock() then
     response.entry.fillDeadline=deadline
    elseif cachedContent and cachedContent.filledSizes and not response.entry.notice then
-    local waiting=response.waiting and response.waiting.no_teams or 0
+    local waiting=#waiting
     local fits=false
     for count=1,waiting do
      if cachedContent.filledSizes[tostring(count)] then fits=true;break end
@@ -596,7 +655,7 @@ function Public:poll()
   invalid[user]=entry.ready and entry.ready.revision~=options.revision(actor)
   local lobby=entry.lobby and state.lobbies[entry.lobby]
   if not lobby then
-   if not entry.terminal then available[entry.format]=true end
+   if not entry.terminal then available[playlist(entry.format,entry.gameTypeId)]=entry end
   elseif lobby.phase=="Travel" then
    local record=options.transport:read("m:"..entry.lobby)
    if not record or record.phase=="Closed" or record.phase=="Active" then
@@ -661,17 +720,18 @@ function Public:poll()
   end
   state=updated
  end
- for format in available do
+ for _,entryType in available do
+  local format,gameTypeId=entryType.format,entryType.gameTypeId
   local count,oldest=0,math.huge
   for _,entry in state and state.entries or {} do
-   if entry.format==format and not entry.lobby and not entry.terminal and entry.expires>now then count+=1;oldest=math.min(oldest,entry.joined) end
+   if entry.format==format and entry.gameTypeId==gameTypeId and not entry.lobby and not entry.terminal and entry.expires>now then count+=1;oldest=math.min(oldest,entry.joined) end
   end
-  local slots,individualSizes,_,filledSizes=self:availability(format)
+  local slots,individualSizes,_,filledSizes=self:availability(format,false,gameTypeId)
   if options.preMatch and not slots then
-   state=self.queue:unavailable(format,options.job,"No eligible published maps are available for this format.")
+   state=self.queue:unavailable(format,options.job,"No eligible published maps are available for this format.",gameTypeId)
   elseif slots and (count>=#slots or (options.fillAfter and now>=oldest+options.fillAfter)) then
    local id=options.id()
-   state=self.queue:form(format,id,slots,individualSizes,filledSizes)
+   state=self.queue:form(format,id,slots,individualSizes,filledSizes,gameTypeId)
    self:note(if state.lobbies[id] then "Match formed" else "Claim lost",format)
   end
  end

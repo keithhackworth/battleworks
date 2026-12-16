@@ -179,6 +179,14 @@ function Editor:request(player,action,payload)
    end
    return Opponents.library(profile,packageIds)
   end
+  if action:sub(1,13)=="ArenaGameType" then
+   local result=self.service():manageGameTypes(actor,action:sub(14),payload or {})
+   if action=="ArenaGameTypeApprove" or action=="ArenaGameTypeReclassify" then
+    local matchmaking=self.publicQueue and self.publicQueue()
+    if matchmaking then matchmaking.cache={} end
+   end
+   return result
+  end
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
   end
@@ -354,6 +362,16 @@ function Editor.connect(worlds,configuration,studio)
   end
   return policy(actor,action,subject)
  end
+ local lastCreators,creatorPolicy
+ local function creator(actor)
+  local setting=configuration and configuration:FindFirstChild("ArenaCreatorUserIds")
+  local value=if setting and setting:IsA("StringValue") then setting.Value else nil
+  if not creatorPolicy or value~=lastCreators then
+   creatorPolicy=Authorization.new(value)
+   lastCreators=value
+  end
+  return creatorPolicy(actor,"creator",{})
+ end
  local service
  local useReviewRace=false
  local function loadWorld(owner,id,revision,identity) return worlds:loadArenaSource(owner,id,revision,identity) end
@@ -381,9 +399,13 @@ function Editor.connect(worlds,configuration,studio)
   service=function()
    if service then return service end
    local options={
-    authorize=authorize,loadWorld=loadWorld,registry=Definitions.new(),
+    authorize=authorize,canCreateType=creator,loadWorld=loadWorld,registry=Definitions.new(),
     loadGameSource=function(...) return worlds:loadArenaGameSource(...) end,
     opponentProfile=worlds.arenaOpponentProfile,
+    friend=function(actor,creator)
+     local player=game:GetService("Players"):GetPlayerByUserId(actor)
+     return player and player:IsFriendsWithAsync(creator)
+    end,
     validateWorld=function(document) return worlds:validate(document) end,
     checkDeployment=require(script.Parent.ArenaEditorHost).checkDeployment,
     authoredRotation=not (configuration and configuration:GetAttribute("DisableWorldGameRotation")==true),

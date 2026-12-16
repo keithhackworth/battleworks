@@ -138,7 +138,7 @@ function Coordinator:state(actor,verb)
    assert(tank,"Your selected tank is unavailable")
    local token=self.transport.options.id()
    self.transport:change("q:"..actor,180,function(_,now)
-    return {token=token,format=record.origin.format,tank=tank,expires=now+180}
+    return {token=token,format=record.origin.format,gameTypeId=record.origin.gameTypeId,tank=tank,expires=now+180}
    end)
   end
   return {traveling=self:returnPlayer(actor,verb=="QueueAgain")}

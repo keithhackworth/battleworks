@@ -59,7 +59,7 @@ local function clean(state,now,preMatch)
 end
 
 function Queue:change(fn)
- return self.adapter:change(if self.options.preMatch then "public_queue_v3" else "public_queue_v2",7200,function(state,now)
+ return self.adapter:change(if self.options.typedQueue then "public_queue_v4" elseif self.options.preMatch then "public_queue_v3" else "public_queue_v2",7200,function(state,now)
   state=state or {entries={},lobbies={}}
   clean(state,now,self.options.preMatch)
   if fn then fn(state,now) end
@@ -67,9 +67,9 @@ function Queue:change(fn)
  end)
 end
 
-function Queue:read() return self.adapter:read(if self.options.preMatch then "public_queue_v3" else "public_queue_v2") end
+function Queue:read() return self.adapter:read(if self.options.typedQueue then "public_queue_v4" elseif self.options.preMatch then "public_queue_v3" else "public_queue_v2") end
 
-function Queue:join(user,job,format,tank,name)
+function Queue:join(user,job,format,tank,name,gameTypeId)
  assert(Queue.supports(format),"Unsupported public format")
  return self:change(function(state,now)
   assert(not state.entries[user],"You already have a queue or match assignment")
@@ -77,7 +77,7 @@ function Queue:join(user,job,format,tank,name)
   for _ in state.entries do count+=1 end
   assert(count<(self.options.capacity or 40),"The public queue is at capacity. Try again shortly.")
   state.expires=now+7200
-  state.entries[user]={job=job,format=format,tank=tank,name=name,joined=now,expires=now+self.options.presence}
+  state.entries[user]={job=job,format=format,tank=tank,name=name,gameTypeId=gameTypeId,joined=now,expires=now+self.options.presence}
  end)
 end
 
@@ -110,14 +110,14 @@ function Queue:heartbeat(job,users,invalid)
  end)
 end
 
-function Queue:form(format,id,teams,individualSizes,filledSizes)
+function Queue:form(format,id,teams,individualSizes,filledSizes,gameTypeId)
  local individual=format=="no_teams"
  assert(if individual then individualSizes and #teams>=1 and #teams<=individualLimit else #teams==Queue.formats[format],
   "Roster does not fill the selected format")
  return self:change(function(state,now)
   local candidates={}
   for user,entry in state.entries do
-   if entry.format==format and not entry.lobby and not entry.terminal then table.insert(candidates,user) end
+   if entry.format==format and entry.gameTypeId==gameTypeId and not entry.lobby and not entry.terminal then table.insert(candidates,user) end
   end
   table.sort(candidates,function(a,b)
    local first,second=state.entries[a],state.entries[b]
@@ -168,7 +168,7 @@ function Queue:form(format,id,teams,individualSizes,filledSizes)
    roster=balanced
   end
   local auto=self.options.fillAfter~=nil
-  state.lobbies[id]={format=format,phase=if auto then "SelectMode" else "Accept",deadline=now+(if auto then 50 else self.options.acceptance),
+  state.lobbies[id]={format=format,gameTypeId=gameTypeId,phase=if auto then "SelectMode" else "Accept",deadline=now+(if auto then 50 else self.options.acceptance),
    humans=humans,fillIndividuals=if fillIndividuals then true else nil}
   for index,user in roster do
    local entry=state.entries[user]
@@ -293,10 +293,10 @@ function Queue:commit(user,job,id,tank,snapshot,revision,expectedTank)
  end)
 end
 
-function Queue:unavailable(format,job,message)
+function Queue:unavailable(format,job,message,gameTypeId)
  return self:change(function(state)
   for _,entry in state.entries do
-   if entry.job==job and entry.format==format and not entry.lobby and not entry.terminal then
+   if entry.job==job and entry.format==format and entry.gameTypeId==gameTypeId and not entry.lobby and not entry.terminal then
     entry.terminal=true;entry.notice=message
    end
   end

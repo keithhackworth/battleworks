@@ -894,3 +894,39 @@ do
  assert(game.definition.goals[1].objectives[1]=="pad" and game.bindings.pad[1]=="zone")
  assert(#sibling.definition.goals==2 and sibling.definition.goals[2].dependsOn[1]=="first")
 end
+
+do
+ local typeCatalog=Catalog.new(Catalog.memory(),id)
+ local envelope=fixture(3).authoring
+ local draft=envelope.games[1]
+ local function instance()
+  return Service.new({catalog=typeCatalog,registry=registry,authorize=Service.developerPolicy({[1]=true}),
+   canCreateType=function(actor) return actor==2 end,friend=function(actor,creator) return actor==3 and creator==2 end,
+   loadWorld=function() return envelope.global end,validateWorld=function(doc) return doc end,
+   loadGameSource=function() return Data.copy(envelope),"type_fixture" end})
+ end
+ local arena=instance()
+ local approved=arena:manageGameTypes(1,"Create",{name="Trials",defaults={weapons=false}}).gameType
+ local proposal=arena:manageGameTypes(2,"Create",{name="Bridge Circuit"}).gameType
+ assert(approved.approved and proposal.creator==2 and not proposal.approved)
+ assert(not pcall(arena.manageGameTypes,arena,1,"Create",{name=" trials "}))
+ assert(not pcall(arena.manageGameTypes,arena,4,"List",{}))
+ assert(not pcall(arena.manageGameTypes,arena,2,"Approve",{id=proposal.id}))
+ assert(not pcall(arena.manageGameTypes,arena,1,"Create",{name="Invalid",defaults={weapons=2}}))
+ assert(arena:gameType(1,proposal) and arena:gameType(2,proposal) and arena:gameType(3,proposal))
+ assert(not arena:gameType(4,proposal) and not arena:gameType(nil,proposal))
+ assert(instance():gameTypes()[approved.id].defaults.weapons==false)
+ assert(next(Config.typeDefaults({raceRoute="course"},schema.rules))==nil)
+ draft.gameTypeId=proposal.id
+ local req={worldId=envelope.global.id,worldRevision=1,gameRevision=1,gameId=draft.id,publicationRevision=0}
+ local original=arena:gamePublication(2,req,true)
+ local selector=Selection.new({service=function()return arena end,setup=options})
+ assert(#selector:eligible("no_teams")==0,"pending games must not enter a public ballot")
+ arena:manageGameTypes(1,"Reclassify",{id=original.id,revision=original.revision,gameTypeId=approved.id})
+ local result=selector:eligible("no_teams",nil,false,nil,nil,nil,approved.id)
+ assert(#result==1 and result[1].worlds[1].presentation.gameType=="Trials")
+ assert(arena:getPublished("game",original.id,original.version).value.gameTypeId==proposal.id)
+ assert(#selector:eligible("no_teams",nil,false,nil,nil,nil,"Race")==0)
+ arena:manageGameTypes(1,"Approve",{id=proposal.id})
+ assert(instance():gameTypes()[proposal.id].approved)
+end

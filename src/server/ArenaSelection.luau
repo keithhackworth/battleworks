@@ -99,20 +99,21 @@ function Selection.describe(name,value)
  return {name=name,description=value.description,thumbnail=value.thumbnail}
 end
 
-function Selection.presentation(resolved,category,thumbnail)
+function Selection.presentation(resolved,category,thumbnail,classification)
  local mode,world,rules=resolved.mode,resolved.world,resolved.checked.rules
  local gameType=if rules.raceEnabled then "Race" elseif resolved.minPlayers then "Individual Battle" else "Team Battle"
  return {
   name=world.document.name,worldName=world.document.name,modeName=mode.name,
-  category=if category and category~="" then category else gameType,gameType=gameType,
+  gameTypeId=classification and classification.id or (if rules.raceEnabled then "Race" elseif resolved.minPlayers then "IndividualBattle" else "TeamBattle"),
+  category=if category and category~="" then category else gameType,gameType=classification and classification.name or gameType,
   thumbnail=(if thumbnail and thumbnail~="" then thumbnail else nil) or world.metadata.thumbnail or mode.thumbnail,
   format=resolved.format,highlights=Summary.lines(rules,mode),instructions=mode.instructions,
  }
 end
 
-function Selection:mapCandidates(format,humans,fill,legacyBot,random)
+function Selection:mapCandidates(format,humans,fill,legacyBot,random,gameTypeId)
  local groups,keys={},{}
- for _,mode in self:eligible(format,nil,false,humans,fill,legacyBot) do
+ for _,mode in self:eligible(format,nil,false,humans,fill,legacyBot,gameTypeId) do
   local key=mode.family
   if not groups[key] then groups[key]={maps={},seen={}};table.insert(keys,key) end
   local group=groups[key]
@@ -164,9 +165,10 @@ function Selection.fitsRoster(shape,humans,canFill)
  return (humans>=(shape.minPlayers or maximum) or canFill) and occupancyFits(shape,humans,maximum)
 end
 
-function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,legacyBot)
+function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,legacyBot,gameTypeId)
  local service=self.options.service()
  local modes={}
+ local types
  local individual=format=="no_teams"
  local diagnostics=if individual then {scope=service.catalogScope,rotation=service.authoredRotation==true,
   published=0,teamGames=0,excluded=0,rejected=0} else nil
@@ -189,6 +191,12 @@ function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,leg
    end
    if not snapshot then continue end
    local value=snapshot.value
+   local classification
+   if value.gameTypeId then
+    types=types or service:gameTypes()
+    classification=types[value.gameTypeId]
+    if not classification or not classification.approved then continue end
+   end
    if individual then
     -- The pinned definition owns formats. Older catalog summaries can be incomplete.
     local found=false
@@ -216,16 +224,19 @@ function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,leg
     diagnostics.reason=tostring(resolved):sub(1,240)
    end
    if ok and Selection.fitsRoster(resolved,humans,fillIndividuals and (resolved.autonomous~=nil or (legacyBot~=false and Selection.canFillIndividuals(resolved.checked.rules)))) then
+    local presentation=Selection.presentation(resolved,value.category,value.mode.thumbnail or (value.worldPolicy and value.worldPolicy.thumbnail),classification)
+    if gameTypeId and presentation.gameTypeId~=gameTypeId then continue end
     local display=Selection.describe(value.mode.name,value.mode)
+    display.gameType=presentation.gameType
     display.worldName=value.document.name
     display.category=value.category
     display.formats=Formats.ids(value.mode.formats)
     local rules=resolved.checked.rules
     display.rules={equipment=rules.equipment,weapons=rules.weapons,weaponDamage=rules.weaponDamage,duration=rules.duration,scoreLimit=rules.scoreLimit}
     table.insert(modes,{id=pointer.id,game=true,version=snapshot.version,display=display,
-     family=resolved.mode.implementation..":"..tostring(rules.raceEnabled==true),
+     family=presentation.gameTypeId,
      worlds={{reference=reference,worldKey=tostring(value.source and value.source.owner or "")..":"..reference.world,
-      presentation=Selection.presentation(resolved,value.category,value.mode.thumbnail or (value.worldPolicy and value.worldPolicy.thumbnail))}},slots=resolved.slots,required=true,minPlayers=resolved.minPlayers,maxPlayers=resolved.maxPlayers,
+      presentation=presentation}},slots=resolved.slots,required=true,minPlayers=resolved.minPlayers,maxPlayers=resolved.maxPlayers,
      mode=resolved.mode,teams=resolved.teams,order=resolved.order,checked=resolved.checked,autonomous=resolved.autonomous,canFillIndividuals=Selection.canFillIndividuals(resolved.checked.rules)})
     if firstOnly then return modes,diagnostics end
    end
@@ -250,17 +261,19 @@ function Selection:eligible(format,selected,firstOnly,humans,fillIndividuals,leg
    if self.options.playlistAllows and not self.options.playlistAllows(format,reference) then continue end
    local ok,result=pcall(self.resolve,self,reference,format,snapshot,world.snapshot)
    if ok and Selection.fitsRoster(result,humans,fillIndividuals and (result.autonomous~=nil or (legacyBot~=false and Selection.canFillIndividuals(result.checked.rules)))) then
+    local presentation=Selection.presentation(result)
+    if gameTypeId and presentation.gameTypeId~=gameTypeId then continue end
     local display=Selection.describe(result.world.document.name,result.world.metadata)
     local rules=result.checked.rules
     display.rules={equipment=rules.equipment,duration=rules.duration,scoreLimit=rules.scoreLimit}
-    table.insert(compatible,{reference=reference,display=display,presentation=Selection.presentation(result)})
+    table.insert(compatible,{reference=reference,display=display,presentation=presentation})
     resolved=resolved or result
     if firstOnly then break end
    end
   end
   if resolved then
    table.insert(modes,{id=pointer.id,version=pointer.version,display=Selection.describe(resolved.mode.name,resolved.mode),
-    family=resolved.mode.implementation..":"..tostring(resolved.checked.rules.raceEnabled==true),
+    family=compatible[1].presentation.gameTypeId,
     worlds=compatible,slots=resolved.slots,mode=resolved.mode,teams=resolved.teams,order=resolved.order,checked=resolved.checked,autonomous=resolved.autonomous,canFillIndividuals=Selection.canFillIndividuals(resolved.checked.rules),required=resolved.mode.selection.policy=="RequiredWorld"})
    if firstOnly then break end
   end

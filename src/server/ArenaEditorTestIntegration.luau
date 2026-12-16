@@ -186,6 +186,7 @@ function Integration.install(options)
  end
  worlds.arenaCoordinator=coordinator
  worlds.arenaPrivate=Lobby.new({
+  service=function() return worlds.arenaPublicationService() end,
   transport=transport,coordinator=coordinator,job=game.JobId,place=game.PlaceId,
   checkQueue=function(actor)
    assert(not worlds.arenaPublic or not worlds.arenaPublic:owns(actor),"Cancel public matchmaking first")
@@ -261,6 +262,7 @@ function Integration.install(options)
    }
   end
   worlds.arenaPublic=Public.new({
+   typedQueue=true,
    transport=queueTransport,coordinator=coordinator or {},job=game.JobId,place=game.PlaceId,clock=os.time,id=setup.newId,setup=setup,
    localLaunch=if coordinator then nil else function(config,runtime)
     local members={}

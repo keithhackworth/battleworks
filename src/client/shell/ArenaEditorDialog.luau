@@ -126,7 +126,7 @@ function Dialog:send(action,payload,onSuccess,onStale,onError)
  end)
 end
 
-function Dialog:beginRulesLayout(detail)
+function Dialog:beginRulesLayout(detail,showType)
  if not detail then self.editingGameRules=true end
  self.panelLimit.MaxSize=if detail then Vector2.new(784,760) else Vector2.new(1320,900)
  self.title.TextSize=17
@@ -150,7 +150,12 @@ function Dialog:beginRulesLayout(detail)
   self.ruleSaveStatus.Size=UDim2.new(.35,-12,0,28)
   return
  end
- self.ruleToolbar=make("Frame",self.panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(8,48),Size=UDim2.new(1,-16,0,60)})
+ local top=116
+ if showType then
+  self.ruleType=make("Frame",self.panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(8,48),Size=UDim2.new(1,-16,0,30)})
+  top+=34
+ end
+ self.ruleToolbar=make("Frame",self.panel,{BackgroundTransparency=1,Position=UDim2.fromOffset(8,top-68),Size=UDim2.new(1,-16,0,60)})
  self.ruleNav=make("ScrollingFrame",self.panel,{BackgroundColor3=Color3.fromRGB(20,24,16),BorderSizePixel=0,
   AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=3,
   ScrollingDirection=Enum.ScrollingDirection.Y})
@@ -160,10 +165,10 @@ function Dialog:beginRulesLayout(detail)
   self.ruleCount.Visible=self.panel.AbsoluteSize.X>=530
   local reserve=if self.ruleCount.Visible then 352 else 244
   self.ruleSaveStatus.Size=UDim2.new(1,-reserve,0,28)
-  self.ruleNav.Position=UDim2.fromOffset(8,116)
-  self.ruleNav.Size=UDim2.new(0,navWidth,1,-192)
-  self.list.Position=UDim2.fromOffset(navWidth+18,116)
-  self.list.Size=UDim2.new(1,-navWidth-26,1,-192)
+  self.ruleNav.Position=UDim2.fromOffset(8,top)
+  self.ruleNav.Size=UDim2.new(0,navWidth,1,-(top+76))
+  self.list.Position=UDim2.fromOffset(navWidth+18,top)
+  self.list.Size=UDim2.new(1,-navWidth-26,1,-(top+76))
  end
  self.ruleResize=self.panel:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
  fit()
@@ -183,6 +188,7 @@ function Dialog:endRulesLayout()
  self.title.TextColor3=Skin.ink
  self.header.Size=UDim2.new(1,-16,0,27)
  self.close.BackgroundColor3=Skin.recess
+ if self.ruleType then self.ruleType:Destroy();self.ruleType=nil end
  if self.ruleToolbar then self.ruleToolbar:Destroy();self.ruleToolbar=nil end
  self.ruleSaveStatus:Destroy();self.ruleSaveStatus=nil;self.ruleReadiness=nil
  if self.ruleNav then self.ruleNav:Destroy();self.ruleNav=nil end

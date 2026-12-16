@@ -49,6 +49,8 @@ local function mount(context)
  layout.Padding=UDim.new(0,6);layout.Parent=panel
  local inset=Instance.new("UIPadding");inset.PaddingLeft=UDim.new(0,9);inset.PaddingTop=UDim.new(0,9);inset.Parent=panel
  local state,choices,public
+ local browseLoaded
+ local publicType,publicTypeName,browseResult=context.params and context.params.arenaGameType,context.params and context.params.arenaGameTypeName
  local publicFormat,publicTank=(context.params and context.params.arenaFormat) or "one_vs_one",(context.params and context.params.tankId) or lastPublicTank
  local queueAgainAttempt,publicStage,publicEntered,publicEntering,autoEnterAttempt
  local countDisplay
@@ -231,6 +233,7 @@ local function mount(context)
  local landing
  local function openEntry(nextView)
   entryView=nextView
+  browseLoaded=false
   pickLoaded=false
   if nextView~="Catalog" then catalogLoaded=false end
   draw()
@@ -304,13 +307,13 @@ local function mount(context)
    openEntry("Public")
   end,
   configure=function()
-   context.router:navigate("motor_pool",{arenaFormat=publicFormat,tankId=publicTank})
+   context.router:navigate("motor_pool",{arenaFormat=publicFormat,tankId=publicTank,arenaGameType=publicType,arenaGameTypeName=publicTypeName})
   end,
   start=function()
    if entryBusy or (public and public.joining) or not publicTank then return end
    entryBusy=true
    status.Text="Joining "..Format.label(publicFormat).." matchmaking…"
-   publicAct("Join",{format=publicFormat,tankId=publicTank})
+   publicAct("Join",{format=publicFormat,tankId=publicTank,gameTypeId=publicType})
    if public and public.entry then lastPublicTank=publicTank end
    entryBusy=false
   end,
@@ -328,9 +331,18 @@ local function mount(context)
     stage.Destroying:Once(function() preview:destroy() end)
    end)
   end,
-  public=function(format)
+  browse=function(format)
    if entryBusy then return end
-   publicFormat=format
+   entryBusy=true
+   local result=publicRequest("Browse",{format=format})
+   entryBusy=false
+   if not active then return end
+   publicFormat,browseResult=format,result
+   openEntry("Browse")
+  end,
+  public=function(format,gameTypeId,gameTypeName)
+   if entryBusy then return end
+   publicFormat,publicType,publicTypeName=format,gameTypeId,gameTypeName
    openEntry("Public")
    task.spawn(function()
     local snapshot=publicRequest("State",{queueSummary=true})
@@ -380,10 +392,12 @@ local function mount(context)
    countDisplay=nil
    if entryView=="Catalog" then
     if not catalogLoaded then status=landing.catalog(catalogResult);catalogLoaded=true end
+   elseif entryView=="Browse" then
+    if not browseLoaded then status=landing.browse(browseResult,publicFormat);browseLoaded=true end
    elseif entryView=="Public" then
     ownedTanks()
     local counts=public and public.waiting
-    status=landing.prepare({id=publicTank,name=tankName(publicTank),format=Format.label(publicFormat),
+    status=landing.prepare({id=publicTank,name=tankName(publicTank),format=Format.label(publicFormat)..(if publicTypeName then " · "..publicTypeName else ""),
      waiting=if counts then counts[publicFormat] or 0 else nil,
      joining=public and public.joining,notice=public and public.notice})
    elseif entryView=="PickTank" then

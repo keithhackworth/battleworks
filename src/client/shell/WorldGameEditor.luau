@@ -1740,6 +1740,104 @@ function Editor:readinessIssue(issue)
  end)
 end
 
+local function typeCaption(entry)
+ return entry.name..(if entry.approved then "" else " (Pending Approval)")
+end
+
+function Editor:setGameType(entry,apply,page)
+ self:change(function(game,definition)
+  game.gameTypeId=entry.id
+  if apply then
+   for id,value in entry.defaults or {} do definition.rules[id]=value end
+  end
+ end)
+ self.newTypeGame=nil
+ self:refresh(self.owner:selected())
+ self:page(page)
+end
+
+function Editor:chooseGameType(page,newGame)
+ local dialog=self.dialog
+ local gameId=self:active().id
+ local function back() self:page(page) end
+ local function choose(entry)
+  if newGame then self:setGameType(entry,true,page);return end
+  self:detail("CHANGE GAME TYPE",back,"Cancel")
+  dialog:label(typeCaption(entry))
+  dialog:action("Apply Game Type Defaults",function() self:setGameType(entry,true,page) end)
+  dialog:action("Change Type Only — Keep Existing Rules",function() self:setGameType(entry,false,page) end)
+ end
+ local function render(response)
+  self.gameTypes={}
+  for _,entry in response.gameTypes do self.gameTypes[entry.id]=entry end
+  self:detail("GAME TYPE",back,"Cancel")
+  local rows={}
+  local search=dialog:input("Search game types","",function(query)
+   for _,row in rows do row.control.Visible=row.name:find(query:lower(),1,true)~=nil end
+  end)
+  local function create()
+   self:detail("NEW GAME TYPE",function() render(response) end,"Cancel")
+   local name=dialog:input("Name","",function() end)
+   local description=dialog:input("Description (optional)","",function() end)
+   local capture=false
+   dialog:toggle("Capture current rule values",false,function(value) capture=value end)
+   dialog:action("Create and select",function()
+    local defaults
+    if capture then
+     local values={}
+     for id,spec in self.schema.rules do values[id]=spec.default end
+     for id,value in self:mode().rules do values[id]=value end
+     defaults=Config.typeDefaults(values,self.schema.rules)
+    end
+    dialog:send("ArenaGameTypeCreate",{name=name.Text,description=description.Text,defaults=defaults},function(reply)
+     if self.contexts.active~=gameId then return end
+     self.gameTypes[reply.gameType.id]=reply.gameType
+     choose(reply.gameType)
+    end)
+   end)
+  end
+  dialog:action("+ New Type",create)
+  for _,entry in response.gameTypes do
+   local label=typeCaption(entry)
+   local control=dialog:action(label,function() choose(entry) end)
+   table.insert(rows,{control=control,name=label:lower()})
+   if entry.id==self:active().gameTypeId then
+    dialog:action("Apply Game Type Defaults",function() self:setGameType(entry,true,page) end)
+   end
+   if response.administrator and not entry.approved then
+    dialog:action("Review "..entry.name,function()
+     self:detail("REVIEW GAME TYPE",function() render(response) end,"Back")
+     dialog:label(typeCaption(entry))
+     dialog:label(entry.description or "")
+     dialog:label("Creator user ID "..entry.creator)
+     for _,id in sorted(entry.defaults) do
+      dialog:label(self.schema.rules[id].label.." · "..tostring(entry.defaults[id]))
+     end
+     for _,proposal in response.proposals or {} do
+      if proposal.gameTypeId~=entry.id then continue end
+      dialog:action("Reclassify "..proposal.worldName.." / "..proposal.name,function()
+       self:detail("RECLASSIFY "..proposal.name,function() render(response) end,"Cancel")
+       for _,choice in response.gameTypes do
+        if not choice.approved then continue end
+        dialog:action(choice.name,function()
+         dialog:send("ArenaGameTypeReclassify",{id=proposal.id,revision=proposal.revision,gameTypeId=choice.id},render)
+        end)
+       end
+      end)
+     end
+     dialog:action("Approve Game Type",function()
+      dialog:send("ArenaGameTypeApprove",{id=entry.id},render)
+     end)
+    end)
+   end
+  end
+  search:CaptureFocus()
+ end
+ dialog:send("ArenaGameTypeList",{review=true},function(response)
+  if self.contexts.active==gameId then render(response) end
+ end)
+end
+
 function Editor:page(page,selectedId)
  if page=="Scoring & objectives" or page=="Racing" then page="Objectives" end
  local dialog=self.dialog
@@ -1792,7 +1890,25 @@ function Editor:page(page,selectedId)
   self:detailAction("Review publication",function() self:publication() end)
   return
  end
- local nav=dialog:beginRulesLayout()
+ local nav=dialog:beginRulesLayout(false,not dialog.editingGlobal)
+ if dialog.ruleType then
+  inside(dialog,dialog.ruleType,function()
+   local entry=self.gameTypes and self.gameTypes[game.gameTypeId]
+   local button=dialog:action("Game Type · "..(if entry then typeCaption(entry) elseif game.gameTypeId then "Choose or view type" else "Automatic"),function()
+    self:chooseGameType(page,self.newTypeGame==game.id)
+   end)
+   button.Size=UDim2.fromScale(1,1)
+   button.TextTruncate=Enum.TextTruncate.AtEnd
+   if game.gameTypeId and not entry and not self.gameTypes then
+    dialog:send("ArenaGameTypeList",{},function(response)
+     self.gameTypes={}
+     for _,item in response.gameTypes do self.gameTypes[item.id]=item end
+     local current=self.gameTypes[game.gameTypeId]
+     if current and button.Parent then button.Text="Game Type · "..typeCaption(current) end
+    end)
+   end
+  end)
+ end
  local global=self.contexts:global()
  local viewKey=(global.gameplay.sourceIdentity or global.id).."/"..game.id
  inside(dialog,nav,function()

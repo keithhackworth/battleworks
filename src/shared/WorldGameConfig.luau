@@ -98,6 +98,20 @@ function Config.activeRequirements(mode)
  return result
 end
 
+-- References belong to the source game and cannot be copied to another game.
+function Config.typeDefaults(values,schema,strict)
+ local defaults={}
+ for id,value in values or {} do
+  local rule=schema[id]
+  if rule and rule.kind~="id" and rule.kind~="reference" and Rules.valueAllowed(rule,value) then
+   defaults[id]=value
+  elseif strict then
+   error("Invalid game type default for "..tostring(id))
+  end
+ end
+ return defaults
+end
+
 function Config.prepare(game,defaults)
  local mode=Config.makeMode(game,defaults)
  mode.objectiveRequirements=Config.activeRequirements(mode)

@@ -41,6 +41,19 @@ function Catalog.new(store,newVersion)
  return setmetatable({store=store,newVersion=newVersion},Catalog)
 end
 
+function Catalog:gameTypes()
+ local registry=read(self.store,"gameTypes")
+ return registry and registry.entries or {}
+end
+
+function Catalog:updateGameTypes(change)
+ return update(self.store,"gameTypes",function(registry)
+  registry=registry or {schemaVersion=1,entries={}}
+  change(registry.entries)
+  return registry
+ end).entries
+end
+
 function Catalog:getDraft(kind,id)
  identity(kind,id)
  return Data.copy(read(self.store,"d:"..kind:sub(1,1)..":"..id))

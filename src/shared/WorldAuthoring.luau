@@ -201,10 +201,11 @@ function Authoring.load(raw)
  Data.array(raw.games,64)
  local games={}
  for _,game in raw.games do
-  Data.keys(game,{id=true,name=true,category=true,teamNames=true,autonomous=true,definition=true,bindings=true,additions=true,exclusions=true,overrides=true})
+  Data.keys(game,{id=true,name=true,category=true,gameTypeId=true,teamNames=true,autonomous=true,definition=true,bindings=true,additions=true,exclusions=true,overrides=true})
   assert(Data.id(game.id) and game.id:lower()~="global" and not games[game.id],"Invalid or duplicate game identifier")
   games[game.id]=true
   Data.text(game.name,100,true)
+  assert(game.gameTypeId==nil or Data.id(game.gameTypeId),"Invalid game type ID")
   if game.category~=nil then Data.text(game.category,64,false) end
   if game.teamNames then
    Data.keys(game.teamNames,{alpha=true,bravo=true})
