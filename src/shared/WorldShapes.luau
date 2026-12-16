@@ -1,5 +1,6 @@
 local Data=require(script.Parent.ArenaData)
 local Geometry=require(script.Parent.WorldObjectGeometry)
+local Terrain=require(script.Parent.WorldTerrainSurface)
 local Shapes={asset="Builtin/BW_authored_shape",id="builtin.authored_shape",maxVertices=32}
 Shapes.item={id=Shapes.id,model=Shapes.asset,available=true,solid=true,
  collider={widthFraction=1,heightFraction=1,depthFraction=1,explicitCollision=true,fit="faces"}}
@@ -16,7 +17,9 @@ local function intersects(a,b,c,d)
 end
 
 function Shapes.compile(shape)
- Data.keys(shape,{points=true,color=true,thickness=true})
+ Data.keys(shape,{points=true,color=true,thickness=true,transparency=true,followTerrain=true})
+ assert(shape.transparency==nil or (Data.finite(shape.transparency) and shape.transparency>=0 and shape.transparency<=1),"Transparency must be 0–100%")
+ assert(shape.followTerrain==nil or type(shape.followTerrain)=="boolean","Invalid terrain marking")
  Data.array(shape.points,Shapes.maxVertices)
  Data.array(shape.color,3)
  assert(#shape.points>=3 and #shape.color==3,"Add at least three outline points and an RGB color")
@@ -121,6 +124,37 @@ function Shapes.pose(model,spec)
  model:PivotTo(CFrame.fromMatrix(box.position,box.right,box.up,box.back))
 end
 
+local function faceParts(model,shape,a,b,c,height)
+ local ab,ac,bc=b-a,c-a,c-b
+ if ab.Magnitude>ac.Magnitude and ab.Magnitude>bc.Magnitude then a,b,c=c,a,b
+ elseif ac.Magnitude>bc.Magnitude then a,b,c=b,a,c end
+ local back=(c-b).Unit
+ local right=(c-a):Cross(b-a).Unit
+ local up=back:Cross(right)
+ local size=(a-b):Dot(up)
+ local split=b+back*(a-b):Dot(back)
+ local function wedge(length,pose)
+  if length<=.0001 then return end
+  local p=Instance.new("Part");p.Shape=Enum.PartType.Wedge;p.Name="ShapeFace"
+  p.Size=Vector3.new(height,size,length);p.CFrame=pose
+  p.Color=Color3.fromRGB(table.unpack(shape.color));p.Transparency=shape.transparency or 0
+  p.Anchored=true;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false;p.Parent=model
+ end
+ wedge((split-b).Magnitude,CFrame.fromMatrix((a+b)*.5,right,up,back))
+ wedge((c-split).Magnitude,CFrame.fromMatrix((a+c)*.5,right*-1,up,back*-1))
+end
+
+function Shapes.terrainModel(spec)
+ local shape=spec.shape
+ local model=Instance.new("Model")
+ local stretch=spec.stretch or {1,1,1}
+ local width,depth=spec.bounds[1]*stretch[1]*spec.scale,spec.bounds[3]*stretch[3]*spec.scale
+ for _,face in Terrain.markingFaces(spec.terrainSettings,spec.position,math.rad(spec.rotation.Y),width,depth) do
+  faceParts(model,shape,face[1],face[2],face[3],.025)
+ end
+ return model
+end
+
 function Shapes.model(shape,stretch,scale)
  local bounds,faces=Shapes.compile(shape)
  local model=Instance.new("Model")
@@ -131,31 +165,15 @@ function Shapes.model(shape,stretch,scale)
   part.Name="ShapeFace"
   part.Size=Vector3.new(bounds[1]*f[1],bounds[2]*f[2],bounds[3]*f[3])*scale
   part.CFrame=CFrame.new()
-  part.Color=Color3.fromRGB(table.unpack(shape.color))
+  part.Color=Color3.fromRGB(table.unpack(shape.color));part.Transparency=shape.transparency or 0
   part.Anchored=true;part.CanCollide=false;part.CanTouch=false;part.CanQuery=false
   part.Parent=model
   return model,bounds
  end
- local function wedge(size,pose)
-  if size.Z<=.0001 then return end
-  local p=Instance.new("Part");p.Shape=Enum.PartType.Wedge;p.Name="ShapeFace"
-  p.Size=size;p.CFrame=pose;p.Color=Color3.fromRGB(table.unpack(shape.color))
-  p.Anchored=true;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false;p.Parent=model
- end
  local width,height,depth=bounds[1]*f[1]*scale,bounds[2]*f[2]*scale,bounds[3]*f[3]*scale
  for _,face in faces do
   local a,b,c=table.unpack(face)
-  a,b,c=Vector3.new(a[1]*width,0,a[3]*depth),Vector3.new(b[1]*width,0,b[3]*depth),Vector3.new(c[1]*width,0,c[3]*depth)
-  local ab,ac,bc=b-a,c-a,c-b
-  if ab.Magnitude>ac.Magnitude and ab.Magnitude>bc.Magnitude then a,b,c=c,a,b
-  elseif ac.Magnitude>bc.Magnitude then a,b,c=b,a,c end
-  local back=(c-b).Unit
-  local right=(c-a):Cross(b-a).Unit
-  local up=back:Cross(right)
-  local size=(a-b):Dot(up)
-  local split=b+back*(a-b):Dot(back)
-  wedge(Vector3.new(height,size,(split-b).Magnitude),CFrame.fromMatrix((a+b)*.5,right,up,back))
-  wedge(Vector3.new(height,size,(c-split).Magnitude),CFrame.fromMatrix((a+c)*.5,right*-1,up,back*-1))
+  faceParts(model,shape,Vector3.new(a[1]*width,0,a[3]*depth),Vector3.new(b[1]*width,0,b[3]*depth),Vector3.new(c[1]*width,0,c[3]*depth),height)
  end
  return model,bounds
 end

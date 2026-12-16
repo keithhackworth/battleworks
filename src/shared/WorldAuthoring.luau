@@ -22,7 +22,7 @@ local nested={
  sound={targets="table",trail="table"},
  durability={initialHealth="number",resistance="number",sources="table",behavior="string",replacement="string",
   linked="table",visibility="string",visibilityRange="number",bunnyHealth="boolean",objective="boolean",restoreHealth="number"},
- shape={color="table",thickness="number",points="table"},
+ shape={color="table",thickness="number",points="table",transparency="number",followTerrain="boolean"},
 }
 for key,value in ContactEffects.defaults do nested.contactEffects[key]=type(value) end
 for key,value in Sound.Default do nested.sound[key]=type(value) end

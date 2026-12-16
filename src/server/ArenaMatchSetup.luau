@@ -134,8 +134,9 @@ function Setup.options(service,options,actor,developer,input)
   local descriptor=service.registry:get(mode.implementation,mode.implementationVersion)
   local result={id=mode.id,name=mode.name,builtin=entry.builtin,version=entry.version,draftRevision=entry.draftRevision,teamNames=entry.teamNames,autonomous=entry.autonomous~=nil,formats={},rules={}}
   for _,format in Formats.ids(mode.formats) do
-   local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true,authored=input.authoring~=nil})
    local shape=Formats.find(mode,format,descriptor)
+   local fill=developer and input.quickTest==true and (not entry.autonomous or (entry.autonomous.enabled and entry.autonomous.fill))
+   local check=service:evaluate(mode,world.document.id,world,format,{editorTest=true,authored=input.authoring~=nil,fillRaceGrid=fill})
    verifyDeployment(options,world,mode,shape,check,entry.autonomous)
    if entry.teamNames then
     for index,issue in check.issues do
@@ -154,7 +155,7 @@ function Setup.options(service,options,actor,developer,input)
 end
 
 function Setup.editor(service,options,actor,developer,input)
- Data.keys(input,{document=true,authoring=true,gameId=true,mode=true,format=true,rules=true,participants=true,testRoster=true})
+ Data.keys(input,{document=true,authoring=true,gameId=true,mode=true,format=true,rules=true,participants=true,testRoster=true,quickTest=true})
  local entry,world
  if input.authoring then entry,world=resolveAuthored(service,options,input,actor)
  else entry=resolveMode(Setup.modes(service,actor,developer),input.mode) end
@@ -166,18 +167,37 @@ function Setup.editor(service,options,actor,developer,input)
  local compatibility=service:evaluate(mode,world.document.id,world,input.format,{
   editorTest=true,authored=input.authoring~=nil,privateRules=input.rules,
   racePlayers=if type(input.participants)=="table" then #input.participants else nil,
-  fillRaceGrid=developer and input.testRoster~=nil,
+  fillRaceGrid=developer and (input.testRoster~=nil or (input.quickTest==true and (not entry.autonomous or (entry.autonomous.enabled and entry.autonomous.fill)))),
  })
  verifyDeployment(options,world,mode,format,compatibility)
  assert(compatibility.eligible,table.concat(compatibility.issues,"; "))
  local teams,maxPlayers=format.teams,format.maxPlayers
  local requested=input.participants
+ local quick=input.quickTest==true
+ if quick then
+  assert(developer and input.authoring and not input.testRoster and options.quickTank,"Quick test requires an authorized authored game")
+  local order={}
+  for team in teams do table.insert(order,team) end
+  table.sort(order)
+  requested={{id="test_player",kind="Player",team=order[1],userId=actor}}
+  if not entry.autonomous then
+   local kind=if compatibility.rules.bunny~=false then "Bunny" else "Stationary"
+   local function fill(team,capacity)
+    for index=1,capacity do
+     if index~=1 or team~=order[1] then
+      table.insert(requested,{id="test_"..#requested,kind=kind,team=team})
+     end
+    end
+   end
+   if maxPlayers then fill(nil,maxPlayers) else for _,team in order do fill(team,teams[team]) end end
+  end
+ end
  local testRoster=if entry.autonomous then nil else input.testRoster
  local authored=Specific.compile(world.document,mode.id,Specific.geometry(world.bodies))
  local authoredSlots,claimed
  if #authored>0 then
   local seats={}
-  if testRoster then
+  if testRoster or quick then
    for _,entry in authored do
     if entry.affiliation=="Player" then table.insert(seats,{userId=actor,team=entry.team});break end
    end
@@ -191,6 +211,7 @@ function Setup.editor(service,options,actor,developer,input)
    end
   end
   authoredSlots,claimed=Specific.slots(authored,seats,teams,compatibility.rules)
+  if quick then requested={} end
   testRoster=nil
  end
  if testRoster then
@@ -242,7 +263,9 @@ function Setup.editor(service,options,actor,developer,input)
   else
    assert((slot.kind=="Bunny" or slot.kind=="Stationary") and not slot.userId,"Unsupported test participant")
   end
-  local tank,reason=options.resolveTank(actor,slot,mode,compatibility.rules,testRoster and testRoster.behavior)
+  local tank,reason
+  if quick then tank,reason=options.quickTank(actor,slot,mode,compatibility.rules,runtime,format)
+  else tank,reason=options.resolveTank(actor,slot,mode,compatibility.rules,testRoster and testRoster.behavior) end
   if testRoster and testRoster.behavior=="Bunny" then assert(tank and tank.source,reason or "Choose a tank with a compatible assigned Bunny program") end
   assert(tank,reason or "Tank configuration is unavailable")
   if runtime.validateTank then

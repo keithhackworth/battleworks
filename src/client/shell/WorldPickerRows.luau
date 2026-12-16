@@ -37,4 +37,23 @@ function Rows.fill(row,world)
  end
 end
 
+function Rows.hierarchy(worlds,query,catalog,allowed)
+ local matches={}
+ query=query:lower()
+ for _,world in worlds do
+  local match=world.name:lower():find(query,1,true)~=nil
+  if not match then
+   for _,game in catalog[world.id] or {} do
+    if game.name:lower():find(query,1,true) then match=true;break end
+   end
+  end
+  if match and allowed(world) then table.insert(matches,world) end
+ end
+ table.sort(matches,function(a,b)
+  local x,y=a.name:lower(),b.name:lower()
+  return if x==y then a.id<b.id else x<y
+ end)
+ return matches
+end
+
 return Rows

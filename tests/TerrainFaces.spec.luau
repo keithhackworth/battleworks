@@ -143,3 +143,41 @@ local bevel=G.faces(G.from({0,0,0},{0,0,0},{1,1,1},1),{{{-.5,-.5,0},{-.5,.5,.1},
 check(G.canTraverse(bevel,Vector3.zero,10) and not G.support(bevel,0,0,10),"short rock bevels respect the existing step allowance without becoming fake support")
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt
 print(string.format("GLB terrain faces and authoritative collision passed: %d assertions",count))
+
+do
+ local Surface=require("WorldTerrainSurface")
+ local Heightfield=require("WorldHeightfield")
+ local settings={width=40,depth=40}
+ local field=Heightfield.new(settings.width,settings.depth)
+ settings.terrain=field
+ for z=0,field.rows do
+  for x=0,field.columns do
+   field.heights[Heightfield.index(field,x,z)]=(x+((x+z)%3))*Heightfield.Unit
+  end
+ end
+ local yaw=math.rad(32)
+ local width,depth=29,13
+ local faces=Surface.markingFaces(settings,Vector3.zero,yaw,width,depth)
+ local area=0
+ for _,triangle in faces do
+  for _,p in triangle do
+   assert(math.abs(p.Y-.11-Heightfield.sample(field,40,40,p.X,p.Z))<.001,"each marking vertex follows a terrain triangle")
+  end
+  local a,b,c=table.unpack(triangle)
+  area+=math.abs((b-a):Cross(c-a).Y)/2
+ end
+ assert(#faces>2 and math.abs(area-width*depth)<.001,"marking preserves its rotated footprint over uneven ground")
+ local Shapes=require("WorldShapes")
+ local shape=Shapes.draft("Rectangle",{{-4,-2},{4,2}},{20,60,200},.2)
+ shape.transparency=1
+ local original=Instance.new
+ local part
+ Instance.new=function(class)
+  local item=original(class)
+  if class=="Part" then part=item end
+  return item
+ end
+ local _,bounds=Shapes.model(shape,nil,1)
+ Instance.new=original
+ assert(bounds[1]==8 and bounds[3]==4 and part.Transparency==1)
+end

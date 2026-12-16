@@ -105,6 +105,7 @@ function Controller.new(context)
  end
  local function action(event,fn) view:on(event,function(...) if self.active then fn(...) end end) end
  action(view.authoringContext.Activated,function() self:cancel();self.gameContexts:menu() end)
+ action(view.gameMenu.Activated,function() self:cancel();self.gameContexts:gameMenu() end)
  action(view.restoreInheritance.Activated,function() self.gameContexts:restoreMenu(self:selected()) end)
  action(view.gameReadiness.Activated,function() self.gameEditor:open("Readiness") end)
  action(view.gameObjectRules.Activated,function()
@@ -332,7 +333,7 @@ function Controller.new(context)
   self.brush.paintRadius=radius
   view.brushFields.paintRadius.Text=tostring(radius)
  end
- local bounds={radius={2,160},paintRadius={1,Heightfield.MaxPaintRadius},strength={.5,96},falloff={0,1},elevation={Heightfield.MinHeight,Heightfield.MaxHeight},depth={.25,32}}
+ local bounds={radius={1,160},paintRadius={1,Heightfield.MaxPaintRadius},strength={.5,96},falloff={0,1},elevation={Heightfield.MinHeight,Heightfield.MaxHeight},depth={.25,32}}
  for key,field in view.brushFields do
   action(field.FocusLost,function()
    local value=tonumber(field.Text);local range=bounds[key]
@@ -429,15 +430,32 @@ function Controller.new(context)
   local current=table.find(AssetPlacement.modes,self.placementSettings.mode)
   self:setPlacementMode(AssetPlacement.modes[current%#AssetPlacement.modes+1])
  end)
+ action(view.autoSnapRepeat.Activated,function() self:setPlacementMode("Auto-Snap Repeat") end)
  view.onPlacementChanged=function(key,value)
   local item=self.placing or self:selectedCatalogAsset()
   if not item then return end
-  if key=="alignment" or key=="spacing" or key=="tolerance" then
+  if key=="yawOffset" then
+   self.placementYawOffset=value
+  elseif key=="alignment" or key=="spacing" or key=="tolerance" then
    self.placementSettings[key]=value
   else
    self:placementPropertiesFor(item)[key]=value
   end
   self.placementCache=nil
+ end
+ view.previewShapeTransparency=function(value)
+  local entry=self:selected()
+  local record=entry and entry.shape and self.scene and self.scene.models[entry.id]
+  if not record then return end
+  for _,part in record.model:GetDescendants() do
+   if part:IsA("BasePart") then part.Transparency=value end
+  end
+ end
+ view.commitShapeTransparency=function(value)
+  local entry=self:selected()
+  if entry and entry.shape and (entry.shape.transparency or 0)~=value then
+   self:perform(function() entry.shape.transparency=value end,"Shape transparency updated.")
+  end
  end
  view.onPlacementCancelled=function() self:cancelPlacementStage() end
  view.onPlacementColor=function()
@@ -960,13 +978,10 @@ function Controller.new(context)
     dialog:hide()
     require(script.Parent.Parent.UI.WorldEditorAccess).openPrivateLobby()
    end)
-  end,self.gameEditor:testInput(),function(dialog)
+  end,self.gameEditor:testInput(),function(dialog,quickFormat)
    local gameId=self.gameContexts.active
    local world=self.gameContexts:global()
-   if not self.library:isAutosaved(world.id) then
-    dialog.status.Text="Save this world in My Worlds first, then use Save & Play This Game."
-    return
-   end
+   local explicit=not self.library:isAutosaved(world.id)
    if self.library.flushAction then dialog.status.Text="A save is already in progress. Try again when it finishes.";return end
    local epoch=dialog.epoch
    dialog.busy=true
@@ -983,8 +998,9 @@ function Controller.new(context)
     for index=#authored.games,1,-1 do
      if authored.games[index].id~=gameId then table.remove(authored.games,index) end
     end
-    dialog:openAuthoredTest(authored.global,{authoring=authored,gameId=gameId})
-   end)
+    if quickFormat then dialog:startQuickTest({authoring=authored,gameId=gameId},quickFormat)
+    else dialog:openAuthoredTest(authored.global,{authoring=authored,gameId=gameId}) end
+   end,explicit)
   end)
  end)
  return self
@@ -1575,6 +1591,7 @@ function Controller:refresh()
   self.scene:sync(self.state.document,self.catalog)
  end
  local selected=self:selected();self.view:selection(selected,selected and self.catalog.byPath[selected.asset]);self:refreshSound(selected)
+ if selected and selected.shape then self.view.setShapeTransparency(selected.shape.transparency or 0) end
  self.gameContexts:display();self.gameContexts:selection(selected)
  self.gameEditor:refresh(selected)
  self.view.assetTint.Visible=self.gameContexts.active~=nil and selected~=nil and Document.canTint(self.catalog.byPath[selected.asset])
@@ -1771,6 +1788,11 @@ function Controller:browse()
  self:showPlacementSettings()
 end
 function Controller:choose(item)
+ if self.placementSettings.mode=="Auto-Snap Repeat" then
+  self.placementSettings.mode="Single"
+  self.view.repeatPlacement.Text="Mode · Single"
+  self.view:setControlSelected(self.view.repeatPlacement,false)
+ end
  if not item.available then
   self.view:message(item.model..": "..(item.loadError or "Native model is unavailable."))
   return
@@ -1893,6 +1915,7 @@ function Controller:pointer(mouse,motion)
  if self.drawingShape and self.drawingShape.paint then
   -- Reuse fitted world surfaces and ignore editor-only markers when painting.
   local support,onAsset=self.scene:markerSupport(origin,direction,point,function(value)return value end)
+  self.drawingShape.overAsset=onAsset
   if onAsset then point=support end
  elseif self.placingStart or self.placingMarker then
   local support,onAsset=self.scene:markerSupport(origin,direction,point,function(value)return self.state:snapValue(value) end)
@@ -2081,11 +2104,31 @@ end
 
 function Controller:showPlacementSettings()
  local item=self.placing or self:selectedCatalogAsset()
- self.view:showPlacementSettings(item,item and self:placementPropertiesFor(item),self.placementSettings)
+ if self.placementSettings.mode=="Auto-Snap Repeat" then
+  self.view:showPlacementSettings(self.placing,{yawOffset=self.placementYawOffset or 0},self.placementSettings)
+ else
+  self.view:showPlacementSettings(item,item and self:placementPropertiesFor(item),self.placementSettings)
+ end
 end
 
 function Controller:setPlacementMode(mode)
- self:cancelPlacementStage()
+ if mode=="Auto-Snap Repeat" then
+  local anchor=self:selected()
+  local item=anchor and self.catalog.byPath[anchor.asset]
+  self:cancel()
+  if not item or not Document.isPlaceable(item) or not item.available or item.zone or anchor.shape or anchor.sound then
+   self.view:message("Select an existing asset to start Auto-Snap Repeat.",true)
+   return
+  end
+  if self.mode~="Assets" then self:setMode("Assets") end
+  self.placementSource=anchor.id
+  self.placementYawOffset=0
+  self.placing=item
+ elseif self.placementSource then
+  self:cancel()
+ else
+  self:cancelPlacementStage()
+ end
  self.placementSettings.mode=mode
  -- Preserve the boolean used by callers of the original Repeat control.
  self.repeatPlacement=mode=="Repeat"
@@ -2094,6 +2137,7 @@ function Controller:setPlacementMode(mode)
  local item=self:selectedCatalogAsset()
  if item and not self.placing then self:choose(item) end
  self:showPlacementSettings()
+ if self.placementSource then self.view:message("Click toward either end of the selected anchor to lock the next asset.") end
 end
 
 function Controller:cancelPlacementStage()
@@ -2130,8 +2174,15 @@ end
 
 function Controller:placementPlan(point)
  local settings=self.placementSettings
- local entry=self:candidate(if self.placementPivot then self.placementPivot.basePoint else point,self.placementAnchor~=nil)
- if self.placementPivot then return {AssetPlacement.pivot(entry,self.placementPivot,point)} end
+ if self.placementSource then
+  if not self.placementPivot then return {} end
+  local source=self.state:find(self.placementSource)
+  local entry={id="placement_preview",type=source.type,asset=source.asset,
+   position=source.position,rotation=source.rotation,scale=source.scale,bounds=source.bounds,stretch=source.stretch,
+   tint=source.tint,transparent=source.transparent,solid=source.solid,destructible=source.destructible,hp=source.hp}
+  return {AssetPlacement.pivot(entry,self.placementPivot,point,self.placementYawOffset)}
+ end
+ local entry=self:candidate(point,self.placementAnchor~=nil)
  if not self.placementAnchor then return {entry} end
  return AssetPlacement.line(entry,self.placementAnchor.point,point,self.state.document.settings,
   if self.placing.zone then {alignment="Level",spacing=settings.spacing} else settings,
@@ -2159,27 +2210,32 @@ function Controller:placeAsset(point,origin,direction)
   self.view:message("Move to preview the line, then click to place. Right-click cancels.")
   return
  end
- if not self.placementPivot and mode=="Auto-Snap Repeat" then
-  local target=self:placementTarget(point,origin,direction)
-  if target then
-   local lock=AssetPlacement.lock(self:candidate(point),target,point)
-   if lock then
-    lock.basePoint=point
-    self.placementPivot=lock
-    self.placementCache=nil
-    return
-   end
-  end
+ if mode=="Auto-Snap Repeat" and not self.placementPivot then
+  local source=self.placementSource and self.state:find(self.placementSource)
+  if not source then self.view:message("Select an existing asset to start Auto-Snap Repeat.",true);return end
+  self.placementPivot=AssetPlacement.lock(source,point)
+  self.placementCache=nil
+  if not self.placementPivot then self.view:message("Click toward one end of the anchor.",true) end
+  return
  end
  local entries,problem=self:placementPlan(point)
  local valid,reason=pcall(self.checkPlacement,self,entries)
  if problem or not valid then self.view:message(problem or tostring(reason),true);return end
- local anchor,pivot=self.placementAnchor,self.placementPivot
+ local anchor,pivot,source,yawOffset=self.placementAnchor,self.placementPivot,self.placementSource,self.placementYawOffset
+ local placedId
  local committed=self:perform(function()
-  for _,entry in entries do self.state:add(item,nil,nil,nil,true,entry) end
+  for _,entry in entries do placedId=self.state:add(item,nil,nil,nil,true,entry) end
  end,if #entries==1 then "Placed "..item.name else string.format("Placed %d assets",#entries))
  if not committed or mode~="Single" then self.placing=item end
- if not committed then self.placementAnchor,self.placementPivot=anchor,pivot;return end
+ if not committed then
+  self.placementAnchor,self.placementPivot,self.placementSource,self.placementYawOffset=anchor,pivot,source,yawOffset
+  return
+ end
+ if source then
+  self.placementSource=placedId
+  self.placementYawOffset=0
+  self:showPlacementSettings()
+ end
  local previous=table.find(self.recentAssets,item.model)
  if previous then table.remove(self.recentAssets,previous) end
  table.insert(self.recentAssets,1,item.model)
@@ -2213,6 +2269,7 @@ function Controller:finishShape()
   local id=self.state:add(Shapes.item,{x,0,z},Shapes.compile(shape),1,true)
   local entry=self.state:find(id)
   entry.shape=shape
+  if drawing.paint and drawing.terrain then entry.shape.followTerrain=true end
   entry.position={x,drawing.height+(if drawing.paint then .07 else 0),z}
   entry.stretch={1,1,1}
   if drawing.paint then entry.solid=false end
@@ -2271,6 +2328,7 @@ function Controller:place(point,origin,direction)
  if self.drawingShape and point then
   local drawing=self.drawingShape
   if #drawing.points>=Shapes.maxVertices or (drawing.kind~="Polygon" and #drawing.points>=2) then self:finishShape();return end
+  if not drawing.height then drawing.terrain=drawing.paint and not drawing.overAsset end
   drawing.height=drawing.height or point.Y
   table.insert(drawing.points,if drawing.paint then {point.X,point.Z} else {self.state:snapValue(point.X),self.state:snapValue(point.Z)})
   if self.scene then self.scene:shapeOutline(drawing.points,drawing.height) end
@@ -2312,6 +2370,7 @@ function Controller:cancel()
   if self.scene then self.scene.draggingSnap=false;self.scene:sync(self.state.document,self.catalog) end
  end
  self.placementPivot=nil;self.placementAnchor=nil;self.placementCache=nil;self.placementPoint=nil
+ self.placementSource=nil;self.placementYawOffset=nil
  self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.markerPlacementProperties=nil;self.placementElevation=nil;self.markerSupportBlocked=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
  self.snapPreview=nil
  if self.scene then self.scene:snapFeedback(nil);self.scene:clearEdgeTargets();self.scene:setSnap(self.edgeSnap,self.state.pins,self.snapSide) end
@@ -2752,8 +2811,12 @@ function Controller:key(input,processed)
  elseif control and input.KeyCode==Enum.KeyCode.Z then self:history(shift)
  elseif control and input.KeyCode==Enum.KeyCode.Y then self:history(true)
  elseif self.placing and (input.KeyCode==Enum.KeyCode.LeftBracket or input.KeyCode==Enum.KeyCode.RightBracket) then
-  local properties=self:placementPropertiesFor(self.placing)
-  properties.yaw=(properties.yaw+(if input.KeyCode==Enum.KeyCode.RightBracket then 15 else -15))%360
+  local delta=if input.KeyCode==Enum.KeyCode.RightBracket then 15 else -15
+  if self.placementSource then self.placementYawOffset=(self.placementYawOffset+delta)%360
+  else
+   local properties=self:placementPropertiesFor(self.placing)
+   properties.yaw=(properties.yaw+delta)%360
+  end
   self.placementCache=nil
   self:showPlacementSettings()
  elseif control and input.KeyCode==Enum.KeyCode.D then self:duplicateSelection()
@@ -2962,18 +3025,17 @@ function Controller:step(dt)
    if not old or (old-point).Magnitude>.005 then self.placementPoint=point end
   end
   local cursor=self.placementPoint
-  if cursor and (not self.placementCache or self.placementCache~=cursor) then
+  if cursor and (not self.placementSource or self.placementPivot) and self.placementCache~=cursor then
    self.placementCache=cursor
    local entries,problem=self:placementPlan(cursor)
    local ok,reason=pcall(self.checkPlacement,self,entries)
-   local visual,visualError=scene:placementGhosts(entries,self.placing,ok and not problem)
+   local visual,visualError=scene:placementGhosts(entries,self.placing,ok and not problem,self.placementSource~=nil)
    local pivot=self.placementPivot
    local anchor=self.placementAnchor
    local locked=if pivot then pivot.point elseif anchor and anchor.snapped then anchor.point else nil
    scene:snapFeedback(locked and {point={locked.X,locked.Y,locked.Z}},ok and not problem)
    local hint=if pivot then "Click to place at the locked pivot. Right-click cancels."
     elseif anchor then string.format("%d assets · Click to place line. Right-click cancels.",#entries)
-    elseif self.placementSettings.mode=="Auto-Snap Repeat" then "Click near a connection to lock the pivot. Shift bypasses snapping."
     elseif self.placementSettings.mode=="Continuous Line" then "Click to start the line. Shift bypasses snapping."
     else "Click to place. Use [ and ] to rotate."
    self.view:message(problem or (if not visual then tostring(visualError) elseif not ok then tostring(reason) else hint),problem~=nil or not ok or not visual)

@@ -5,6 +5,7 @@ local Http=game:GetService("HttpService")
 local Filter=require(game.ReplicatedStorage.Shared.ArenaWorldFilter)
 local Style=require(script.Parent.Parent.UI.InteractionStyle)
 local Skin=require(script.Parent.WorldEditorSkin)
+local Controls=require(script.Parent.Parent.UI.Components.Controls)
 local Rows=require(script.Parent.WorldPickerRows)
 local Library={};Library.__index=Library
 local function make(class,parent,props)
@@ -80,7 +81,7 @@ function Library:buildPicker()
  self.picker=picker
  local header=Skin.header(picker,"OPEN WORLD  /  MY WORLDS")
  header.Position=UDim2.fromOffset(10,8);header.Size=UDim2.new(1,-20,0,28)
- self.search=make("TextBox",picker,{Name="SearchWorlds",Text="",PlaceholderText="Search by name or world ID",ClearTextOnFocus=false,
+ self.search=make("TextBox",picker,{Name="SearchWorlds",Text="",PlaceholderText="Search by world or game name",ClearTextOnFocus=false,
   Position=UDim2.fromOffset(12,45),Size=UDim2.new(1,-116,0,30),Font=Skin.font})
  self.pickerStatus=make("TextLabel",picker,{Name="PickerStatus",Text="",Position=UDim2.new(0,12,1,-85),
   Size=UDim2.new(1,-24,0,38),BackgroundTransparency=1,TextColor3=Skin.ink,TextWrapped=true,TextSize=12,
@@ -89,28 +90,21 @@ function Library:buildPicker()
  self.pickerStyle=style
  Skin.field(style,self.search)
  local refresh=button(picker,"Refresh",0,45,88);refresh.Position=UDim2.new(1,-96,0,44)
- local columns=make("Frame",picker,{BackgroundTransparency=1,Position=UDim2.fromOffset(12,83),Size=UDim2.new(1,-24,0,26)})
- local function column(caption,x,width,key)
-  local control=button(columns,caption,0,0,0)
-  control.Position=UDim2.new(x,1,0,0);control.Size=UDim2.new(width,-2,1,0)
-  Skin.button(style,control)
-  control.Activated:Connect(function()
-   self.ascending=if self.sortKey==key then not self.ascending else true
-   self.sortKey=key
-   self:renderPicker()
-  end)
- end
- for _,spec in Rows.columns do column(table.unpack(spec)) end
+ self.publishedFilter=button(picker,"Published only",12,80,132)
+ Skin.button(style,self.publishedFilter)
+ self.publishedFilter.Activated:Connect(function()
+  self.publishedOnly=not self.publishedOnly
+  self.publishedFilter.Text=if self.publishedOnly then "✓ Published only" else "Published only"
+  self:renderPicker()
+ end)
  self.pickerList=make("ScrollingFrame",picker,{Name="WorldResults",Position=UDim2.fromOffset(12,112),Size=UDim2.new(1,-24,1,-202),
   BackgroundColor3=Skin.recess,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,
   ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4})
  make("UIListLayout",self.pickerList,{SortOrder=Enum.SortOrder.LayoutOrder})
  local cancel=button(picker,"Cancel",0,0,72);cancel.Position=UDim2.new(1,-84,1,-40)
- self.pickerOpen=button(picker,"Open",0,0,72);self.pickerOpen.Position=UDim2.new(1,-164,1,-40)
  self.pickerDelete=button(picker,"Delete",12,0,112);self.pickerDelete.Position=UDim2.new(0,12,1,-40)
- for _,control in {refresh,cancel,self.pickerOpen,self.pickerDelete} do Skin.button(style,control) end
+ for _,control in {refresh,cancel,self.pickerDelete} do Skin.button(style,control) end
  self:buildArenaFilters(picker,style)
- self.pickerOpen.Activated:Connect(function() self:openSelected() end)
  cancel.Activated:Connect(function() self:hide() end)
  refresh.Activated:Connect(function() self:run(function(epoch) self:fetch(epoch) end) end)
  self.search:GetPropertyChangedSignal("Text"):Connect(function() if picker.Visible then self:renderPicker() end end)
@@ -195,6 +189,13 @@ function Library:fetchArena(epoch)
  if self.arenaLoading==epoch then return end
  self.arenaLoading=epoch
  task.spawn(function()
+  local catalogOk,catalog=pcall(self.request,"ArenaOpenWorldGames")
+  if not self:current(epoch) or not self.picker.Visible then return end
+  if catalogOk and catalog and catalog.ok then
+   self.worldGames=catalog.games
+   self.worldOwner=catalog.owner
+   self:renderPicker()
+  end
   local ok,response=pcall(self.request,"ArenaListWorlds")
   if self.arenaLoading==epoch then self.arenaLoading=nil end
   if not self:current(epoch) or not self.picker.Visible then return end
@@ -260,35 +261,55 @@ function Library:selectWorld(world)
  for item,row in pairs(self.pickerRows or {}) do
   row.BackgroundColor3=if item==world then Skin.active else Skin.recess
  end
- self.pickerOpen.Interactable=world~=nil
  self.pickerDelete.Interactable=world~=nil
  self:updateArenaActions(world)
- Skin.refresh(self.pickerOpen);Skin.refresh(self.pickerDelete)
+ Skin.refresh(self.pickerDelete)
 end
 function Library:renderPicker()
  for _,row in self.pickerList:GetChildren() do if row:IsA("GuiObject") then row:Destroy() end end
  self.pickerRows={}
  self.lastClick=nil
  local query=self.search.Text:lower()
- local worlds=Rows.search(self.worlds or {},query,self.sortKey or "name",self.ascending,function(world)
-  return Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {})
+ local catalog=self.worldGames or {}
+ local function published(world)
+  local info=self.arena and self.arena[world.id]
+  if info and info.publication and info.publication.active then return true end
+  for _,game in catalog[world.id] or {} do if game.publication=="Published" then return true end end
+  return false
+ end
+ local worlds=Rows.hierarchy(self.worlds or {},query,catalog,function(world)
+  return (not self.publishedOnly or published(world)) and Filter.matches(self.arena and self.arena[world.id],self.arenaFilters or {})
  end)
  local selected
  local id=self.selectedWorld and self.selectedWorld.id
- for index,world in ipairs(worlds) do
-  local row=button(self.pickerList,"",0,0,0)
-  row.Name="SavedWorldRow";row.Size=UDim2.new(1,-5,0,30);row.LayoutOrder=index
+ for index,world in worlds do
+  local row=Controls.card(self.pickerList)
+  row.Name="SavedWorldRow"
+  row.LayoutOrder=index
   self.pickerRows[world]=row
   if world.id==id then selected=world end
-  Rows.fill(row,world)
-  row.Activated:Connect(function()
+  Controls.text(row,world.name,"Heading3")
+  Controls.text(row,(self.worldOwner or "Your save").." · "..(if published(world) then "Published" else "Unpublished"),"Caption")
+  for _,game in catalog[world.id] or {} do
+   if self.publishedOnly and game.publication~="Published" then continue end
+   local labels,seen={},{}
+   for _,format in game.formats do
+    local label=if ArenaFormats.isIndividual(format) then "No Teams" else ArenaFormats.label(format)
+    if not seen[label] then seen[label]=true;table.insert(labels,label) end
+   end
+   local gameRow=Controls.column(row)
+   Controls.padding(gameRow,Style.spacing.md,0)
+   Controls.text(gameRow,game.name,"Body")
+   Controls.text(gameRow,game.gameType.." · "..game.publication.." · "..table.concat(labels,", "),"Caption","TextSecondary")
+  end
+  Controls.button(row,"Open","Primary",function()
    if self.busy then return end
-   local now=os.clock()
-   local double=self.selectedWorld==world and self.lastClick and now-self.lastClick<=.35
    self:selectWorld(world)
-   self.lastClick=now
-   if double then self:openSelected() end
+   self:openSelected()
   end)
+  if self.arena and self.arena[world.id] then
+   Controls.button(row,"Publication details","Secondary",function() self:selectWorld(world) end)
+  end
  end
  self:selectWorld(selected)
  if not self.busy and not (selected and self.arena and self.arena[selected.id]) then
@@ -413,6 +434,7 @@ function Library:open(document,mode)
  if self.picker.Visible then
   self.busy=true
   self.selectedWorld=nil;self.worlds=nil;self.pickerStorage=nil;self.search.Text=""
+  self.worldGames=nil;self.worldOwner=nil;self.publishedOnly=false;self.publishedFilter.Text="Published only"
   self.arena=nil;self.arenaFilters={};self.arenaDeveloper=false;self.arenaError=nil
   self:setArenaFiltersVisible(false)
   self:renderPicker()
@@ -529,7 +551,7 @@ function Library:flush(callback,explicit)
     self.rerun=false
     local action=self.flushAction
     startedAction=action
-    local override=action and action.explicit
+    local override=action and type(action.explicit)=="table" and action.explicit or nil
     if override and not self:current(override.epoch) then return nil end
     local envelope=self.gameContexts:envelope()
     if override then envelope.global.id,envelope.global.name=override.id,override.name end

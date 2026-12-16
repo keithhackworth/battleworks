@@ -45,6 +45,10 @@ function Store.roblox(namespace,loadLegacy,validateWorld)
  },loadLegacy,validateWorld,function(value) return http:JSONEncode(value) end)
 end
 
+function Store:list(owner)
+ return profile(self.backend:read(ownerKey(owner))).worlds
+end
+
 function Store:load(owner,id)
  local key=ownerKey(owner)
  assert(Authoring.validWorldId(id),"Invalid authoring world ID")

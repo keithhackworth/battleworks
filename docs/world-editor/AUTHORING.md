@@ -37,7 +37,7 @@ Every registered rule and objective parameter has contextual help. Enumerations 
 
 Game Rules detail views share its section cards, inline help and bordered inputs. Objective detail separates general information, completion requirements, targets, advanced parameters, prerequisites and ordering. Back and Close stay in the footer with autosave status. Remove objective sits apart from navigation. Target selectors keep draft changes in the picker until Apply targets. Cancel restores the previous detail view without editing bindings.
 
-The [setting coverage and legacy cutover audit](GAME_RULE_COVERAGE.md) records the schema mapping and runtime consumers. Import legacy Arena setup from the context menu to copy eligible explicit pairings into the current world’s drafts. The import reports ambiguous, conflicting and unsupported pairs for review. Legacy publications and rotation eligibility are preserved.
+The [setting coverage and legacy cutover audit](GAME_RULE_COVERAGE.md) records the schema mapping and runtime consumers. Import legacy Arena setup from the Game menu in Global to copy eligible explicit pairings into the current world’s drafts. The import reports ambiguous, conflicting and unsupported pairs for review. Legacy publications and rotation eligibility are preserved.
 
 New Game and Manage Game display the optional category as **Listing label**. The label appears alongside the game name and has no gameplay effect.
 

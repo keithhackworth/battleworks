@@ -187,6 +187,38 @@ function Editor:request(player,action,payload)
    end
    return result
   end
+  if action=="ArenaOpenWorldGames" then
+   local service=self.service()
+   local types=service:gameTypes()
+   local published=pointers(service,"game")
+   local result={}
+   local authoring=if self.listAuthoring then self.listAuthoring(actor) else {}
+   for _,world in self.listWorlds(actor) do
+    local entry=authoring[world.id]
+    if not entry then continue end
+    local envelope=entry.document
+    local identity=envelope.global.gameplay and envelope.global.gameplay.sourceIdentity
+    local games={}
+    for _,draft in envelope.games do
+     local publicationId=identity and service.catalog:gameIdentity(actor,identity,draft.id,false)
+     local pointer=published[publicationId]
+     local definition=draft.definition or {}
+     local formats=pointer and pointer.active and pointer.summary.formats or Formats.ids(definition.formats or {"one_vs_one"})
+     local race=(definition.rules or {}).raceEnabled
+     if race==nil then race=envelope.defaults and envelope.defaults.rules and envelope.defaults.rules.raceEnabled end
+     local classification=types[(pointer and pointer.active and pointer.summary.gameTypeId) or draft.gameTypeId]
+     local individual=false
+     for _,format in formats do if Formats.isIndividual(format) then individual=true;break end end
+     local category=if classification then classification.name..(if classification.approved then "" else " (Pending Approval)")
+      elseif race then "Race" elseif individual then "Individual Battle" else "Team Battle"
+     table.insert(games,{name=draft.name,gameType=category,formats=formats,
+      publication=if pointer then (if pointer.active then "Published" else "Withdrawn") else "Draft"})
+    end
+    table.sort(games,function(a,b)return a.name:lower()<b.name:lower() end)
+    result[world.id]=games
+   end
+   return {games=result,owner=player.DisplayName or player.Name}
+  end
   if action=="ArenaGameAuthoringSchema" then
    return {schema=require(script.Parent.ArenaDefinitions).worldAuthoring()}
   end
@@ -394,6 +426,7 @@ function Editor.connect(worlds,configuration,studio)
   isPresent=function(player) return worlds.isPresent(player) and (not worlds.testHost or worlds.testHost==player.UserId) end,
   loadWorld=loadWorld,
   listWorlds=function(actor) return worlds.store:list(actor) end,
+  listAuthoring=function(actor) return worlds:authoringStore():list(actor) end,
   newModeId=function() return "m_"..game:GetService("HttpService"):GenerateGUID(false) end,
   newWorldId=function() return "w_"..game:GetService("HttpService"):GenerateGUID(false) end,
   service=function()

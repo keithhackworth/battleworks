@@ -54,7 +54,13 @@ function Document.checkEntry(doc,catalog,o)
  assert(item and item.id==o.type and Paths.valid(o.asset),"Asset identity is missing or conflicting")
  assert((o.asset==Shapes.asset)==(o.shape~=nil),"Invalid authored shape")
  local faces
- if o.shape then o.bounds,faces=Shapes.compile(o.shape) end
+ if o.shape then
+  o.bounds,faces=Shapes.compile(o.shape)
+  if o.shape.followTerrain then
+   assert(Shapes.isRectangle(o.shape,o.bounds) and not o.solid and not o.destructible and not o.motion and not o.spin,
+    "Terrain markings must be non-colliding rectangles")
+  end
+ end
  assert(type(o.id)=="string" and o.id:match("^[a-zA-Z][a-zA-Z0-9_-]*$") and #o.id<=64,"Invalid instance ID")
  assert(o.name==nil or (type(o.name)=="string" and #o.name<=100 and o.name:find("%S") and not o.name:find("%c")),"Invalid asset instance name")
  assert(type(o.solid)=="boolean" and type(o.destructible)=="boolean","Collision and destructibility must be boolean")

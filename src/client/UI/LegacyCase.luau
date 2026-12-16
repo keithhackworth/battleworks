@@ -91,6 +91,7 @@ function LegacyCase.new(playerGui,content,shell,homeScreen)
   screen=name
   visibility()
   if not name then return end
+  layout:setPlayground(false,name=="WorldEditor")
   local focused=name=="Battle" or name=="WorldEditor" or name=="Garage"
   layout:setNavigationPresentation(if focused then "Retracted" else "Expanded",
    if name=="Battle" then "gameplay" else "workspace")

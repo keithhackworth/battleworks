@@ -24,6 +24,8 @@ Autonomous Opponents diagnostics link to Controls. The server checks all classes
 
 ## Test modes
 
+For an immediate named-game test, choose **Test → Test this game** and select an eligible format. The editor saves the current world and game before launching. The server chooses compatible player and autonomous configurations under the format and game rules. Authored opponent pools and Specific Tank Starts keep their existing precedence. Editor tests remain progression-disabled. The existing **Save & Play This Game** path provides explicit developer roster configuration.
+
 | Mode | Revision source | Competitive requirements | Persistence and authority |
 |---|---|---|---|
 | Global sandbox | Acknowledged Global revision, or the current draft after an explicit save path | No Arena eligibility, teams, objectives, or legacy five-start requirement | Private snapshot, no catalog write, temporary stock tank and safe fallback start when no authored start is usable |

@@ -316,6 +316,33 @@ function Dialog:openAuthoredTest(document,authored)
  end)
 end
 
+function Dialog:quickFormats(authored,saveAndLaunch)
+ local request=table.clone(authored)
+ request.quickTest=true
+ self:send("ArenaTestOptions",request,function(response)
+  self:clear()
+  self.title.Text="MATCH FORMAT"
+  local mode=response.modes[1]
+  local count=0
+  for _,id in keys(mode and mode.formats or {}) do
+   if mode.formats[id].eligible then
+    count+=1
+    self:action(caption(id),function() saveAndLaunch(self,id) end)
+   end
+  end
+  if count==0 then self:label("Review the game’s Setup Checklist for eligible match formats.") end
+ end)
+end
+
+function Dialog:startQuickTest(authored,format)
+ self:send("ArenaTestStart",{authoring=authored.authoring,gameId=authored.gameId,format=format,quickTest=true},function(response)
+  self:showMatch(response.match,response.developer)
+  if response.match.state~="Results" and self.onTestJoin then self.onTestJoin() end
+ end,function(response)
+  pcall(self.request,"ArenaTestReturn",{matchId=response.match.id})
+ end)
+end
+
 function Dialog:openTest(document,sandbox,friends,authored,saveGame)
  if not self:hide() then return end
  self:clear();self.frame.Visible=true;self.status.Text=""
@@ -325,7 +352,7 @@ function Dialog:openTest(document,sandbox,friends,authored,saveGame)
  if not self.request then return end
  if authored then
   self:action("Test this game",function()
-   self:openAuthoredTest(document,authored)
+   if saveGame then self:quickFormats(authored,saveGame) else self:openAuthoredTest(document,authored) end
   end)
   if saveGame then self:action("Save & Play This Game",function() saveGame(self) end) end
  end

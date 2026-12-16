@@ -17,7 +17,7 @@ end
 
 function Sessions:optionsFor(service,actor,developer,input)
  local choices=Setup.options(service,self.options,actor,developer,input)
- return {modes=choices,participants=if #choices>0 and input.readiness~=true then self.options.participantChoices(actor) else {}}
+ return {modes=choices,participants=if #choices>0 and input.readiness~=true and input.quickTest~=true then self.options.participantChoices(actor) else {}}
 end
 
 function Sessions:matchFor(actor)

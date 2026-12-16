@@ -277,7 +277,7 @@ function Controls.dropdown(parent,label,choices,index,changed,touch)
  return column
 end
 
-function Controls.slider(parent,label,value,step,changed,touch,format)
+function Controls.slider(parent,label,value,step,changed,touch,format,committed)
  local card=Controls.card(parent,label)
  local palette=Style.palette(parent)
  local reading=Controls.text(card,"","Telemetry")
@@ -311,11 +311,15 @@ function Controls.slider(parent,label,value,step,changed,touch,format)
   if pointer and (pointer==event or (pointer.UserInputType==Enum.UserInputType.MouseButton1
    and event.UserInputType==Enum.UserInputType.MouseMovement)) then point(event.Position.X) end
  end)
- local ended=input.InputEnded:Connect(function(event) if event==pointer then pointer=nil end end)
+ local ended=input.InputEnded:Connect(function(event)
+  if event~=pointer then return end
+  pointer=nil
+  if committed then committed(value) end
+ end)
  track.Destroying:Connect(function() moving:Disconnect();ended:Disconnect() end)
  local row=Controls.toolbar(card)
- Controls.toolbarButton(row,"Decrease","Secondary",function() set(value-step,true) end,touch)
- Controls.toolbarButton(row,"Increase","Secondary",function() set(value+step,true) end,touch)
+ Controls.toolbarButton(row,"Decrease","Secondary",function() set(value-step,true);if committed then committed(value) end end,touch)
+ Controls.toolbarButton(row,"Increase","Secondary",function() set(value+step,true);if committed then committed(value) end end,touch)
  set(value,false)
  return card,function(nextValue) set(nextValue,false) end
 end

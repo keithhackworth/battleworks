@@ -6,7 +6,7 @@ Grid snap is off by default, starts at 1 stud, accepts 0.1–50 studs and also s
 
 The editor is a private desktop-first viewport scene. `WorldEditorController` owns session commands and leases; `WorldEditorView` owns native controls, layout, focus, dialogs, and text commit; `WorldEditorScene` owns the private WorldModel, camera, preview, picking, and viewport input. Shared state/document modules own draft state, history, and serialization. No editor action mutates the active battle or `Workspace.CurrentCamera`.
 
-The workspace has application menus, primary tools, contextual subtools, viewport, inspector, and status/save controls. Tools are Select/Navigate, Move, Rotate, Resize, Scale, Assets, Terrain, Audio, Motion, Physics, Gameplay Markers, and Drawn Assets. A tool owns its relevant properties; do not add duplicate controls in unrelated panels.
+The workspace has local editor menus, primary tools, contextual subtools, viewport, inspector, and status/save controls. Tools are Select/Navigate, Move, Rotate, Resize, Scale, Assets, Terrain, Audio, Motion, Physics, Gameplay Markers, and Drawn Assets. A tool owns its relevant properties; do not add duplicate controls in unrelated panels.
 
 | State or property | Owner and invariant |
 |---|---|
@@ -37,3 +37,5 @@ In the integrated editor, the outer menu takes cursor ownership only while expan
 On launch, editor teardown releases editor-owned text focus and native GUI selection before closing dialogs. The first unprocessed movement or tank-cycle key can recover gameplay keyboard focus if Studio misses the window-focus event. Text entry and gameplay modal protections still apply.
 
 Returning from a test clears stale editor dialogs and the test HUD, releases focused text fields other than the native chat field, and restores viewport input. Returning to the same acknowledged draft or from an Arena test preserves the orbit view when the scene is retained. Loading a different snapshot frames the world again.
+
+The context selector lists Global, New Game, and named games ordered by display name. A checkmark indicates the active context. The Game menu opens Game Rules and Manage This Game for the current named game. Open World shows saved worlds alphabetically with their owner, publication status, and nested games. Search matches world and game names. Published only filters the world list and nested games. Each world has one Open action.

@@ -197,11 +197,11 @@ function Scene:template(item) return self.assets and Paths.resolve(self.assets:F
 function Scene:make(entry,item,parent)
  local template=not entry.shape and self:template(item)
  if not entry.shape and not template then return nil,"Native template unavailable: "..item.model end
- local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,tint=entry.tint,template=item.model,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
+ local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,tint=entry.tint,template=item.model,terrainSettings=self.document.settings,bounds=entry.bounds,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
  if model then
   model:SetAttribute("EditorObjectId",entry.id)
   for _,p in model:GetDescendants() do if p:IsA("BasePart") then
-   p.CanQuery=Visual.visible(p)
+   p.CanQuery=entry.shape~=nil or Visual.visible(p)
    if entry.transparent then p.LocalTransparencyModifier=.65 end
    if Audio.isAsset(entry.asset) then
     p.Color=Color3.fromRGB(66,167,247);p.Transparency=.5
@@ -279,9 +279,13 @@ function Scene:sync(document,catalog,preview)
   retained[entry.id]=true
   local record=self.models[entry.id]
   local color=if entry.shape then entry.shape.color else entry.tint
-  local shapeColor=color and table.concat(color,",")
+  local shapeColor=color and table.concat(color,",")..":"..tostring(entry.shape and entry.shape.transparency)
   local stretchKey=if entry.stretch then table.concat(entry.stretch,",") else ""
-  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor or record.transparent~=entry.transparent or (entry.shape and (record.stretchKey~=stretchKey or record.objectScale~=entry.scale))) then
+  local terrainKey
+  if entry.shape and entry.shape.followTerrain then
+   terrainKey=table.concat(entry.position,",")..":"..table.concat(entry.rotation,",")..":"..settings.width..":"..settings.depth
+  end
+  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor or record.terrainKey~=terrainKey or (terrainKey and record.terrainGeneration~=self.terrainGeneration) or record.transparent~=entry.transparent or (entry.shape and (record.stretchKey~=stretchKey or record.objectScale~=entry.scale))) then
    if record.badge then record.badge:Destroy();self.soundMarkers[entry.id]=nil end
    if record.trailFolder then record.trailFolder:Destroy() end
    if record.traversalMarker then record.traversalMarker:Destroy() end
@@ -290,7 +294,7 @@ function Scene:sync(document,catalog,preview)
   end
   if not record then
    local item=catalog.byPath[entry.asset];local model,err=self:make(entry,item)
-   assert(model,err);record={model=model,scale=if entry.shape then 1 else self:template(item):GetScale(),shapeColor=shapeColor,transparent=entry.transparent};self.models[entry.id]=record
+   assert(model,err);record={model=model,scale=if entry.shape then 1 else self:template(item):GetScale(),shapeColor=shapeColor,terrainKey=terrainKey,terrainGeneration=self.terrainGeneration,transparent=entry.transparent};self.models[entry.id]=record
   end
   record.entry=entry;record.item=catalog.byPath[entry.asset]
   if Audio.isAsset(entry.asset) then
@@ -317,7 +321,9 @@ function Scene:sync(document,catalog,preview)
   if record.stretchKey~=stretchKey or record.x~=entry.position[1] or record.y~=entry.position[2] or record.z~=entry.position[3] or record.pitch~=entry.rotation[1] or record.yaw~=entry.rotation[2] or record.roll~=entry.rotation[3] or record.objectScale~=entry.scale then
    local pose={position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,
     stretch=entry.stretch,resizeAxes=record.item.resizeAxes,bounds=entry.bounds}
-   if entry.shape then Shapes.pose(record.model,pose) else Placement.pose(record.model,record.scale,pose) end
+   if not terrainKey then
+    if entry.shape then Shapes.pose(record.model,pose) else Placement.pose(record.model,record.scale,pose) end
+   end
    record.stretchKey=stretchKey
    record.snapGeometry=nil
    record.snapSource=nil
@@ -513,6 +519,11 @@ function Scene:markStructure(record,traction)
  record.traversalMarker=marker
 end
 function Scene:syncTerrain(settings,dirty)
+ if dirty or self.paintTerrainSource~=settings.terrain or self.paintTerrainTunnels~=settings.tunnels then
+  self.paintTerrainSource=settings.terrain
+  self.paintTerrainTunnels=settings.tunnels
+  self.terrainGeneration=(self.terrainGeneration or 0)+1
+ end
  local rebuild=self.terrainData~=settings.terrain or self.tunnelData~=settings.tunnels or (settings.terrain and (not self.terrain or self.terrain.settings~=settings))
  if rebuild then
   if self.terrain then self.terrain:destroy();self.terrain=nil end
@@ -715,7 +726,7 @@ function Scene:placementTargets(point,origin,direction,tolerance)
  return boxes,aim
 end
 
-function Scene:placementGhosts(entries,item,valid)
+function Scene:placementGhosts(entries,item,valid,inheritAppearance)
  if self.ghostPath~=item.model then self:clearGhost();self.ghostPath=item.model end
  self.ghosts=self.ghosts or {}
  local template=self:template(item)
@@ -727,8 +738,12 @@ function Scene:placementGhosts(entries,item,valid)
     local model,message=self:make(entry,item,self.world)
     assert(model,message)
     local parts=Visual.parts(model)
-    for _,p in parts do p.CanQuery=false;p.CanTouch=false;p.CanCollide=false end
-    record={model=model,parts=parts}
+    local nativeColors={}
+    for _,p in parts do
+     nativeColors[p]=p.Color
+     p.CanQuery=false;p.CanTouch=false;p.CanCollide=false
+    end
+    record={model=model,parts=parts,nativeColors=nativeColors}
     self.ghosts[i]=record
    end
    local poseKey=table.concat(entry.position,",")..":"..table.concat(entry.rotation,",")..":"..entry.scale..":"..table.concat(entry.stretch or {},",")
@@ -737,14 +752,14 @@ function Scene:placementGhosts(entries,item,valid)
      rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes})
     record.poseKey=poseKey
    end
-   local lookKey=tostring(valid)..":"..tostring(entry.transparent)..":"..table.concat(entry.tint or {},",")
+   local lookKey=tostring(valid)..":"..tostring(inheritAppearance)..":"..tostring(entry.transparent)..":"..table.concat(entry.tint or {},",")
    if record.lookKey~=lookKey then
     local color=if not valid then Color3.fromRGB(244,95,78) elseif entry.tint then Color3.fromRGB(table.unpack(entry.tint))
      elseif Audio.isAsset(item.model) then Color3.fromRGB(66,167,247) else Color3.fromRGB(94,224,171)
     for _,p in record.parts do
      p.Transparency=math.max(.6,p.Transparency or 0)
      p.LocalTransparencyModifier=if entry.transparent then .65 else 0
-     p.Color=color
+     p.Color=if valid and inheritAppearance and not entry.tint then record.nativeColors[p] else color
     end
     record.lookKey=lookKey
    end

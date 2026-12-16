@@ -153,6 +153,39 @@ function Integration.install(options)
    if not resolved or resolved.programError then return nil,reason or (resolved and resolved.programError) end
    return OwnedLoadout.snapshot(resolved,rules)
   end,
+  quickTank=function(actor,slot,mode,rules,runtime,format)
+   local function eligible(tank)
+    return tank and (not runtime.validateTank or runtime.validateTank(tank,mode,rules,slot)==true)
+   end
+   if slot.kind=="Player" then
+    local profile=worlds.arenaOpponentProfile(actor)
+    local ids={}
+    for id in profile and profile.tanks or {} do table.insert(ids,id) end
+    while #ids>0 do
+     local config=owned(actor,table.remove(ids,math.random(#ids)))
+     local tank=config and not config.programError and OwnedLoadout.snapshot(config,rules)
+     if eligible(tank) then return tank end
+    end
+   end
+   local combinations={}
+   for _,model in {"Boomer","Rattler"} do
+    for _,weapon in {"weapon.gatling","weapon.cannon"} do
+     if slot.kind=="Bunny" or rules.manual==false then
+      for _,program in (if format.maxPlayers and rules.raceEnabled then {RaceBot} else Programs) do
+       table.insert(combinations,{model,weapon,program})
+      end
+     else
+      table.insert(combinations,{model,weapon})
+     end
+    end
+   end
+   while #combinations>0 do
+    local model,weapon,program=table.unpack(table.remove(combinations,math.random(#combinations)))
+    local tank=stock(model,if program then "Bunny" else slot.kind,rules,program,weapon)
+    if eligible(tank) then tank.autoOnly=slot.kind=="Player" and rules.manual==false;return tank end
+   end
+   return nil,"No compatible tank is available for this test slot"
+  end,
   newId=function() return "m_"..options.http:GenerateGUID(false) end,
   createHost=function(config) return host:create(config) end,
   possessionHost=host,

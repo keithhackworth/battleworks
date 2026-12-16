@@ -72,27 +72,21 @@ function Placement.nearestTarget(boxes,point,tolerance)
  return best
 end
 
-function Placement.lock(entry,target,point)
- local box=Snap.box(entry)
- local outward=flat(target.outward)
- if outward.Magnitude<.001 then outward=flat(point-target.point) end
- if outward.Magnitude<.001 then outward=flat(box.back) end
- if outward.Magnitude<.001 then outward=Vector3.new(0,0,1) end
- outward=outward.Unit
- local best,score=nil,math.huge
- for _,choice in Placement.connections(box) do
-  local offset=choice.point-box.position
-  local reach=dot(offset,outward)
-  local vertical=math.abs(choice.point.Y-target.point.Y)
-  local perpendicular=(flat(offset)-outward*reach).Magnitude
-  local cost=reach+vertical*.25+perpendicular*.5
-  if reach<-.001 and cost<score then best,score=choice,cost end
- end
- if not best then return nil end
- return {point=target.point,source=best.localPoint,direction=outward}
+function Placement.lock(anchor,point)
+ local box=Snap.box(anchor)
+ local alongX=box.size.X>=box.size.Z
+ local axis=if alongX then box.right else box.back
+ local horizontal=flat(axis)
+ if horizontal.Magnitude<.001 then return nil end
+ local direction=flat(point-box.position)
+ if math.abs(dot(direction,horizontal.Unit))<.001 then return nil end
+ local sign=if dot(direction,horizontal)>0 then 1 else -1
+ local half=if alongX then box.size.X/2 else box.size.Z/2
+ local source=if alongX then Vector3.new(-sign,0,0) else Vector3.new(0,0,-sign)
+ return {point=box.position+axis*(sign*half),source=source,direction=horizontal.Unit*sign}
 end
 
-function Placement.pivot(entry,lock,point)
+function Placement.pivot(entry,lock,point,yawOffset)
  local box=Snap.box(entry)
  local half=box.size/2
  local source=Vector3.new(lock.source.X*half.X,lock.source.Y*half.Y,lock.source.Z*half.Z)
@@ -101,7 +95,7 @@ function Placement.pivot(entry,lock,point)
  local to=flat(point-lock.point)
  if to.Magnitude<.001 then to=lock.direction end
  if from.Magnitude>.001 then
-  local right,up,back=Geometry.axes({0,math.deg(heading(to)-heading(from)),0})
+  local right,up,back=Geometry.axes({0,math.deg(heading(to)-heading(from))+(yawOffset or 0),0})
   entry.rotation=Geometry.rotation(basisVector(right,up,back,box.right),basisVector(right,up,back,box.up),basisVector(right,up,back,box.back))
   box=Snap.box(entry)
  end

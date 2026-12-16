@@ -532,15 +532,14 @@ controller.library.request=originalRequest
 local picker=controller.library
 check(attemptedList==2 and #picker.worlds==1,"Open World automatically retries a busy service and shows saved worlds")
 picker.search.Text="no match";picker.search:GetPropertyChangedSignal("Text"):Fire()
-check(not picker.pickerOpen.Interactable and picker.pickerStatus.Text:find("No worlds match",1,true),"search filters the picker and disables Open with no match")
+check(picker.pickerStatus.Text:find("No worlds match",1,true),"search filters the picker and disables Open with no match")
 picker.search.Text="oaks";picker.search:GetPropertyChangedSignal("Text"):Fire()
 local row
 for _,node in picker.pickerList:GetChildren() do if node.Name=="SavedWorldRow" then row=node end end
 controller.state.document.objects={}
-local beforeSelect=#calls
-row.Activated:Fire()
-check(#calls==beforeSelect and picker.pickerOpen.Interactable,"single click selects without loading a world")
-picker.pickerOpen.Activated:Fire()
+local open
+for _,node in row:GetChildren() do if node:IsA("TextButton") and node.Text=="Open" then open=node end end
+open.Activated:Fire()
 check(#controller.state.document.objects==countBefore and picker.document==controller.state.document and not picker.frame.Visible,
  "Open restores the saved world and closes the picker")
 check(#controller.state.document.spawns==0,"sandbox fixture has no authored starts")
@@ -1070,27 +1069,42 @@ do
  check(#controller.state.document.objects==#beforeLine.document.objects+#plan,"one Redo restores the complete line")
  controller:history(false)
 
- controller:setPlacementMode("Auto-Snap Repeat")
+ controller.state.selection={}
+ view.autoSnapRepeat.Activated:Fire()
+ check(not controller.placing and view.statusMessage:find("Select an existing asset",1,true),"auto-snap requires a selection")
+ controller:setPlacementMode("Single")
  controller:choose(item)
- local realTarget=controller.placementTarget
- controller.placementTarget=function() return {point=Vector3.new(-65,0,-70),outward=Vector3.new(1,0,0)} end
  controller:place(Vector3.new(-65,0,-70))
- check(controller.placementPivot~=nil and #controller.state.document.objects==#beforeLine.document.objects,
-  "a snap click locks a preview instead of placing an asset")
- local firstPlan=controller:placementPlan(Vector3.new(-50,0,-70))
- local secondPlan=controller:placementPlan(Vector3.new(-65,0,-45))
+ local original=controller:selected()
+ controller:perform(function()
+  original.rotation={0,25,0}
+  original.tint={45,70,95}
+ end,"Configured the anchor.")
+ local saved=State.copy(original)
+ local unrelatedSearch=controller.placementTarget
+ controller.placementTarget=function() error("Auto-Snap Repeat must use only the selected anchor") end
+ view.autoSnapRepeat.Activated:Fire()
+ check(controller.placementSource==original.id and controller:selected().id==original.id,"the selected model remains highlighted as the anchor")
+ local count=#controller.state.document.objects
+ controller:place(Vector3.new(-65,0,-45))
+ check(controller.placementPivot~=nil and #controller.state.document.objects==count,"the first click locks a ghost without a write")
+ local firstPlan=controller:placementPlan(Vector3.new(-50,0,-45))
+ local secondPlan=controller:placementPlan(Vector3.new(-65,0,-40))
  check(firstPlan[1].rotation[2]~=secondPlan[1].rotation[2],"the locked preview rotates toward the pointer")
  local rightClick={UserInputType=Enum.UserInputType.MouseButton2}
  controller:beginCamera(rightClick,controller.view.viewport.AbsolutePosition+Vector2.new(50,50))
- check(not controller.cameraDrag and not controller.placementPivot and controller.placing==item
-  and #controller.state.document.objects==#beforeLine.document.objects,"right-click cancels the pivot without a camera drag or mutation")
+ check(not controller.cameraDrag and not controller.placementPivot and controller.placementSource==original.id
+  and #controller.state.document.objects==count,"right-click retains the highlighted anchor without a mutation")
  controller.placementCancelInput=nil
- controller:place(Vector3.new(-65,0,-70))
- controller:place(Vector3.new(-50,0,-70))
- check(#controller.state.document.objects==#beforeLine.document.objects+1 and controller.placing==item,
-  "Auto-Snap Repeat commits one asset and remains armed")
+ controller:place(Vector3.new(-65,0,-45))
+ controller:place(Vector3.new(-50,0,-45))
+ local chained=controller:selected()
+ check(#controller.state.document.objects==count+1 and controller.placementSource==chained.id and chained.id~=original.id,
+  "committing advances the anchor to the new independent asset")
+ check(State.equal(controller.state:find(original.id),saved) and chained.scale==saved.scale and State.equal(chained.tint,saved.tint),
+  "the existing rotated anchor stays fixed and supplies the copied scale and appearance")
+ controller.placementTarget=unrelatedSearch
  controller:history(false)
- controller.placementTarget=realTarget
  controller.placementSettings.mode="Single"
  controller.repeatPlacement=false
  controller.state:restore(priorPlacement)
@@ -1947,7 +1961,7 @@ do
  controller.state:select(bridge)
  local baseColor=State.copy(controller:selected().shape.color)
  local function dialogButton(text)
-  for _,panel in {view.authoringDropdown,view.arenaDialog.list} do
+  for _,panel in {view.authoringDropdown,view.gameDropdown,view.arenaDialog.list} do
    for _,node in panel:GetDescendants() do
     if node:IsA("TextButton") and node.Text==text then return node end
    end
@@ -1956,7 +1970,7 @@ do
  end
  local function game(name,category)
   view.authoringContext.Activated:Fire()
-  dialogButton("New game").Activated:Fire()
+  dialogButton("+ New Game").Activated:Fire()
   local modal=view.arenaDialog
   local outside=modal.frame:FindFirstChild("CancelOutside")
   check(modal.panel.Active and modal.panel.ZIndex>outside.ZIndex,"New Game controls are above the backdrop")
@@ -1989,7 +2003,7 @@ do
  controller:setMode("Resize")
  view.fields.sizeX.Text="38"
  view.fields.sizeX.FocusLost:Fire()
- context("Game A · Bridges")
+ context("Game A")
  local resized=controller.state:find(bridge)
  check(resized and math.abs(resized.bounds[1]*resized.stretch[1]-38)<.001 and State.equal(resized.shape.color,colorA),
   "the game inherits Global dimensions and keeps its color")
@@ -2003,9 +2017,9 @@ do
  check(State.equal(controller.state:find(bridge).shape.color,baseColor),"restore individual Color returns to Global")
  controller:history(false)
  check(State.equal(controller.state:find(bridge).shape.color,colorA),"undo restores the override")
- context("Game B · Racing")
+ context("Game B")
  check(not controller.state:find(bridge),"sibling excluded bridge stays absent after Global changes")
- view.authoringContext.Activated:Fire()
+ view.gameMenu.Activated:Fire()
  dialogButton("Excluded objects").Activated:Fire()
  dialogButton("Restore Bridge").Activated:Fire()
  view.arenaDialog:hide()
@@ -2014,20 +2028,20 @@ do
  local localRamp=rectangle("Game B ramp",55,75)
  check(view.objectActions.Text:find("Game only",1,true) and not controller.gameContexts.globalState:find(localRamp),
   "a game-local addition never enters Global")
- view.authoringContext.Activated:Fire()
- dialogButton("Manage this game").Activated:Fire()
+ view.gameMenu.Activated:Fire()
+ dialogButton("Manage This Game").Activated:Fire()
  dialogButton("Duplicate game").Activated:Fire()
  check(view.authoringContext.Text=="Game B copy" and not controller.state:find(localRamp)
   and #controller.state.document.objects==4,"duplicate allocates distinct IDs for game-local additions")
- view.authoringContext.Activated:Fire()
- dialogButton("Manage this game").Activated:Fire()
+ view.gameMenu.Activated:Fire()
+ dialogButton("Manage This Game").Activated:Fire()
  for _,node in view.arenaDialog.list:GetChildren() do
   if node:IsA("TextBox") and node.PlaceholderText=="Game name" then node.Text="Spare Course" end
  end
  dialogButton("Apply").Activated:Fire()
  check(view.authoringContext.Text=="Spare Course","rename updates the context label")
- view.authoringContext.Activated:Fire()
- dialogButton("Manage this game").Activated:Fire()
+ view.gameMenu.Activated:Fire()
+ dialogButton("Manage This Game").Activated:Fire()
  dialogButton("Delete game…").Activated:Fire()
  for _,node in view.frame:GetDescendants() do
   if node.Name=="Leave" and node.Text=="Delete Game" then node.Activated:Fire();break end
@@ -2063,10 +2077,10 @@ do
  library:run(function(epoch) library:loadWorld({id=document.id},epoch) end)
  library:hide()
  library.request=previous
- context("Game A · Bridges")
+ context("Game A")
  check(State.equal(controller.state:find(bridge).shape.color,colorA) and controller.state:find(bridge).stretch[1]>1,
   "reopen restores the saved override and inherited dimensions")
- context("Game B · Racing")
+ context("Game B")
  check(State.equal(controller.state:find(bridge),controller.gameContexts.globalState:find(bridge)),
   "reopen restores the sibling bridge and its inheritance")
  local timers={}

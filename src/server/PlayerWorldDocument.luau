@@ -66,7 +66,9 @@ function Adapter.validate(raw,items,assets)
   if object.stretch and item.resizeAxes then Placement.checkResizeSize(model,object.scale,object.stretch) end
   local spec={id=object.id,name=object.name,shape=object.shape,bounds=object.bounds,asset=item.model,source=item.source,template=item.model,
    position=Vector3.new(table.unpack(object.position)),rotation=Vector3.new(table.unpack(object.rotation)),scale=object.scale,stretch=object.stretch,resizeAxes=item.resizeAxes,motion=object.motion,spin=object.spin,traction=object.traction,transparent=object.transparent,tint=object.tint,contactEffects=object.contactEffects,sound=object.sound,attachment=object.attachment}
-  if item.collider then
+  if object.shape and object.shape.followTerrain then
+   spec.terrainSettings=settings
+  elseif item.collider then
    local c=item.collider
    spec.interaction={solid=ContactEffects.blocks(object),destructible=object.destructible,hp=object.hp,durability=if object.destructible then object.durability else nil,regenerates=object.regenerates,regenerationDelay=object.regenerationDelay,fractions=Vector3.new(c.widthFraction,c.heightFraction,c.depthFraction),fit=c.fit,boxes=c.boxes,faces=faces or c.faces,bases=c.bases,walls=walls or c.walls,sourceSize=c.sourceSize}
   end

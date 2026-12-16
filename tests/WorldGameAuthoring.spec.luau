@@ -930,3 +930,18 @@ do
  arena:manageGameTypes(1,"Approve",{id=proposal.id})
  assert(instance():gameTypes()[proposal.id].approved)
 end
+
+do
+ local input=fixture(1)
+ input.format="one_vs_one"
+ input.quickTest=true
+ local quick=table.clone(options)
+ quick.quickTank=function(actor,slot)
+  assert(actor==1 and (slot.kind=="Player" or slot.kind=="Bunny" or slot.kind=="Stationary"))
+  return {assembly={Weapon="weapon.cannon"},hardware={}}
+ end
+ local config=Setup.editor(service,quick,1,true,input)
+ assert(#config.participants==2 and config.participants[1].kind=="Player")
+ assert(config.participants[1].team~=config.participants[2].team and not config.rewardEligible)
+ assert(not pcall(Setup.editor,service,quick,1,false,input),"quick launch still requires an authorized developer")
+end

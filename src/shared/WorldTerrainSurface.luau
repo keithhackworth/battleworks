@@ -32,6 +32,69 @@ function Surface.waterAppearance(depth)
  return Color3.fromRGB(93-73*mix,197-136*mix,232-109*mix),.35-.13*mix
 end
 Surface.TraversalColors=colors
+-- Clip terrain triangles in the rectangle's local X/Z coordinates. Interpolating
+-- the complete vertices preserves the terrain's exact piecewise-linear height.
+function Surface.markingFaces(settings,position,yaw,width,depth)
+ local field=settings.terrain
+ local columns,rows=if field then field.columns else 1,if field then field.rows else 1
+ local dx,dz=settings.width/columns,settings.depth/rows
+ local cos,sin=math.cos(yaw),math.sin(yaw)
+ local function localX(p) return cos*(p.X-position.X)-sin*(p.Z-position.Z) end
+ local function localZ(p) return sin*(p.X-position.X)+cos*(p.Z-position.Z) end
+ local function clip(polygon,distance)
+  local result={}
+  local previous=polygon[#polygon]
+  if not previous then return result end
+  local a=distance(previous)
+  for _,point in polygon do
+   local b=distance(point)
+   if (a>=0)~=(b>=0) then table.insert(result,previous+(point-previous)*(a/(a-b))) end
+   if b>=0 then table.insert(result,point) end
+   previous,a=point,b
+  end
+  return result
+ end
+ local halfX,halfZ=width/2,depth/2
+ local rangeX,rangeZ=math.abs(cos)*halfX+math.abs(sin)*halfZ,math.abs(sin)*halfX+math.abs(cos)*halfZ
+ local function bounds(center,range,size,cell,count)
+  return math.max(0,math.floor((center-range+size/2)/cell)),math.min(count-1,math.floor((center+range+size/2)/cell))
+ end
+ local left,right=bounds(position.X,rangeX,settings.width,dx,columns)
+ local front,back=bounds(position.Z,rangeZ,settings.depth,dz,rows)
+ local function point(x,z)
+  return Vector3.new(x*dx-settings.width/2,(if field then H.height(field,x,z) else 0)+.11,z*dz-settings.depth/2)
+ end
+ local result={}
+ local tunnels=Tunnel.compile(settings)
+ local function emit(a,b,c)
+  local polygon=clip({a,b,c},function(p)return halfX+localX(p) end)
+  polygon=clip(polygon,function(p)return halfX-localX(p) end)
+  polygon=clip(polygon,function(p)return halfZ+localZ(p) end)
+  polygon=clip(polygon,function(p)return halfZ-localZ(p) end)
+  local fragments={polygon}
+  for _,tunnel in tunnels do
+   local remaining={}
+   for _,fragment in fragments do
+    if #fragment>=3 then Tunnel.cut(tunnel,fragment,remaining) end
+   end
+   fragments=remaining
+  end
+  for _,fragment in fragments do
+   for index=2,#fragment-1 do
+    local p,q,r=fragment[1],fragment[index],fragment[index+1]
+    if (q-p):Cross(r-p).Magnitude>1e-6 then table.insert(result,{p,q,r}) end
+   end
+  end
+ end
+ for z=front,back do
+  for x=left,right do
+   local a,b,c,d=point(x,z),point(x+1,z),point(x,z+1),point(x+1,z+1)
+   emit(a,b,c);emit(d,c,b)
+  end
+ end
+ return result
+end
+
 function Surface:chunk(cx,cz)
  local settings=self.settings
  local field=settings.terrain

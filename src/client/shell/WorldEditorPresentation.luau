@@ -152,6 +152,12 @@ function Presentation.install(view, context, ui)
 	view.paintRadiusSlider.Visible=false
 	view.transformSpace=Controls.button(groups.Placement,"Axes: World","Secondary",function() if view.toggleTransformSpace then view.toggleTransformSpace() end end)
 	view.assetTint.Parent=groups.Placement
+	view.shapeTransparency,view.setShapeTransparency=Controls.slider(groups.Placement,"Transparency",0,.01,function(value)
+		if view.previewShapeTransparency then view.previewShapeTransparency(value) end
+	end,Input.TouchEnabled,nil,function(value)
+		if view.commitShapeTransparency then view.commitShapeTransparency(value) end
+	end)
+	view.shapeTransparency.Visible=false
 	view.blockColor.Parent=groups.Placement
 	field("Physics", "hp")
 	put(groups.Physics, {view.fieldLabels.hp, view.fields.hp, view.regenerates, view.regenerationLabel,
@@ -240,14 +246,15 @@ function Presentation.install(view, context, ui)
 	view.markerList = markerList
 	Controls.padding(markerList, Style.spacing.xs, Style.spacing.xs)
 	Controls.stack(markerList, Style.spacing.xs)
-	local function row(parent, caption, order, activate)
-		local control, _, variant = Controls.button(parent, caption, "Secondary", activate,
+	local function row(parent, caption, order, activate, base)
+		base=base or "Secondary"
+		local control, _, variant = Controls.button(parent, caption, base, activate,
 			{size = "Large", touch = Input.TouchEnabled})
 		control.AutomaticSize = Enum.AutomaticSize.None
 		control.Size = UDim2.new(1, 0, 0, control.Size.Y.Offset)
 		control.TextWrapped = true
 		control.LayoutOrder = order
-		return control, variant
+		return control, function(state) variant(if state=="Secondary" then base else state) end
 	end
 	local hoveredMarker, focusedMarker
 	local function previewMarker()
@@ -278,14 +285,16 @@ function Presentation.install(view, context, ui)
 		end
 	end
 	for index, section in ipairs(Guides.sections) do
-		local group = Controls.column(markerList, Style.spacing.xs)
+		local group = Controls.card(markerList)
 		group.LayoutOrder = index
 		local header
 		local entries
 		header = row(group, section.name, 1, function()
 			view.markerSections[section.id].expand(not entries.Visible)
 		end)
+		Style.text(header,"Heading3")
 		entries = Controls.column(group, Style.spacing.xs)
+		Controls.padding(entries,Style.spacing.sm,0)
 		entries.LayoutOrder = 2
 		local function expand(open)
 			entries.Visible = open
@@ -306,7 +315,7 @@ function Presentation.install(view, context, ui)
 			local kind, requirement = zone[1], zone[2]
 			local caption = Markers.types[kind].label
 			if requirement then caption ..= " · " .. requirement end
-			local control, variant = row(entries, caption, i + 1)
+			local control, variant = row(entries, caption, i + 1,nil,if requirement and requirement:match("^Required") then "Primary" else "Secondary")
 			control.Name = "MarkerType_" .. kind
 			local choice = {kind = kind, button = control, variant = variant, section = section.id}
 			view.markerTypes[kind] = view.markerTypes[kind] or control
@@ -373,7 +382,7 @@ function Presentation.install(view, context, ui)
 	local menuShield = shield("EditorMenuBackdrop", 5)
 	menuShield.BackgroundTransparency = 1
 	local dropdowns, dropdownCounts = {}, {}
-	local menuNames = {"File", "World", "View", "Games", "Context", "Test"}
+	local menuNames = {"File", "World", "View", "Games", "Context", "Asset", "Game", "Test"}
 	local menuButtons = {}
 	local objectMenu
 	local function closeDropdown()
@@ -456,6 +465,9 @@ function Presentation.install(view, context, ui)
 	view.arenaGames = button(toolbar, "ArenaGameManager", "Game Mode Manager")
 	dropdown("Games", {view.arenaGames})
 	view.authoringDropdown=dropdown("Context", {})
+	view.autoSnapRepeat=button(toolbar,"AutoSnapRepeat","Auto-Snap Repeat")
+	dropdown("Asset",{view.autoSnapRepeat})
+	view.gameDropdown=dropdown("Game",{})
 	for _, name in ipairs(menuNames) do
 		local control = if name == "Test" then view.worlds else button(toolbar, name:gsub(" ", ""), name)
 		menuButtons[name] = control
@@ -465,7 +477,7 @@ function Presentation.install(view, context, ui)
 			control.TextColor3 = dark
 			control.BackgroundColor3 = gold
 			view:on(control.Activated, closeDropdown)
-		elseif dropdowns[name] and name~="Context" then
+		elseif dropdowns[name] and name~="Context" and name~="Game" then
 			view:on(control.Activated, function()
 				local wasOpen = dropdowns[name].Visible
 				closeDropdown()
@@ -478,11 +490,13 @@ function Presentation.install(view, context, ui)
 
 	view.fileMenu = menuButtons.File
 	view.authoringContext = menuButtons.Context
+	view.gameMenu = menuButtons.Game
 	view.authoringContext.Text = "Global"
 	view.authoringContext.TextTruncate = Enum.TextTruncate.AtEnd
  local authoringStyle={on=function(_,signal,callback) return signal:Connect(callback) end}
- function view:showAuthoringChoices(choices)
-  local dropdown=self.authoringDropdown
+ function view:showAuthoringChoices(choices,menuName)
+  menuName=menuName or "Context"
+  local dropdown=dropdowns[menuName]
   local wasOpen=dropdown.Visible
   closeDropdown()
   if wasOpen then return end
@@ -491,14 +505,15 @@ function Presentation.install(view, context, ui)
   for index,choice in choices do
    local row=if choice.action then button(dropdown,"ContextChoice",choice.text) else text(dropdown,"ContextNotice",choice.text,44)
    row.LayoutOrder=index
-   row.Size=UDim2.new(1,-4,0,if choice.action then 31 else 44)
+   row.Size=UDim2.new(1,-4,0,if choice.divider then Style.metrics.border else if choice.action then 31 else 44)
+   if choice.divider then Style.fill(row,Skin.edge) end
    if choice.action then
     Skin.button(authoringStyle,row,{size=13})
     row.TextTruncate=Enum.TextTruncate.AtEnd
     row.Activated:Connect(function() closeDropdown();choice.action() end)
    else row.TextWrapped=true end
   end
-  dropdownCounts.Context=#choices
+  dropdownCounts[menuName]=#choices
   dropdown.Visible=true
   menuShield.Visible=true
   self:layout()
@@ -726,7 +741,12 @@ function Presentation.install(view, context, ui)
      end
     end)
    end
-   if settings.mode=="Auto-Snap Repeat" or settings.mode=="Continuous Line" then
+   if settings.mode=="Auto-Snap Repeat" then
+    numberField("yawOffset","Rotation offset (degrees)",-360,360)
+    Controls.button(placementPanel,"Cancel Pending Placement","Secondary",function() view.onPlacementCancelled() end,{touch=placementTouch})
+    return
+   end
+   if settings.mode=="Continuous Line" then
     numberField("tolerance","Snap tolerance (studs)",.1,50)
     Controls.button(placementPanel,"Cancel Pending Placement","Secondary",function() view.onPlacementCancelled() end,{touch=placementTouch})
    end
@@ -1057,6 +1077,7 @@ function Presentation.install(view, context, ui)
 		end
 		catalogHeader.Visible = browsing
 		local selected = selection ~= nil
+		self.shapeTransparency.Visible=selected and selection.shape~=nil and current=="Placement" and not browsing
 		local primitive=selected and (selection.shape~=nil or selection.type=="builtin.block" or selection.type=="builtin.crate")
 		view.transformSpace.Parent=if toolMode=="Rotate" and not zone then groups.Rotation else groups.Placement
 		view.transformSpace.Visible=(primitive or zone) and (toolMode=="Move" or toolMode=="Rotate")
@@ -1180,7 +1201,7 @@ function Presentation.install(view, context, ui)
 		local center = math.max(0, w - left - right)
 		area(toolbar, 0, 0, w, top)
 		local offset = 5
-		local menuWidth = if compact then math.clamp(math.floor((w - 40) / #menuNames), 26, 81) else 96
+		local menuWidth = math.clamp(math.floor((w - 10) / #menuNames)-6, 26, if compact then 81 else 96)
 		for _, name in ipairs(menuNames) do
 			local control = menuButtons[name]
 			local x = if name == "Test" then w - menuWidth - 5 else offset

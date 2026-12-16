@@ -234,22 +234,34 @@ function Games:menu()
  if self.editor.library.authoringUnavailable[self:global().id] then
   add("Reopen this world to retry loading game configurations.")
  else
-  for _,game in self.games do
-   local caption=game.name..(if game.category and game.category~="" then " · "..game.category else "")
-   add(caption..(if game.id==self.active then " ✓" else ""),function() self:requestSwitch(game.id) end)
-  end
-  add("New game",function() self:details(nil) end)
-  if not self.active and view.gamesMenu.Visible and view.arenaDialog.request then
-   add("Import legacy Arena setup",function() self:legacyMigration() end)
-  end
-  local game=self:current()
-  if game then
-   add("Game Rules",function() self.editor.gameEditor:open() end)
-   add("Manage this game",function() self:details(self:current()) end)
-   if #(game.exclusions or {})>0 then add("Excluded objects",function() self:excludedMenu() end) end
+  table.insert(choices,{divider=true,text=""})
+  add("+ New Game",function() self:details(nil) end)
+  if #self.games>0 then table.insert(choices,{divider=true,text=""}) end
+  local games=table.clone(self.games)
+  table.sort(games,function(a,b)return a.name:lower()<b.name:lower() end)
+  for _,game in games do
+   add(game.name..(if game.id==self.active then " ✓" else ""),function() self:requestSwitch(game.id) end)
   end
  end
  view:showAuthoringChoices(choices)
+end
+
+function Games:gameMenu()
+ self:collect()
+ local view=self.editor.view
+ if not view.arenaDialog:hide() then return end
+ local game=self:current()
+ local choices={}
+ if game then
+  table.insert(choices,{text="Game Rules",action=function() self.editor.gameEditor:open() end})
+  table.insert(choices,{text="Manage This Game",action=function() self:details(self:current()) end})
+  if #(game.exclusions or {})>0 then table.insert(choices,{text="Excluded objects",action=function() self:excludedMenu() end}) end
+ elseif view.gamesMenu.Visible and view.arenaDialog.request then
+  table.insert(choices,{text="Import legacy Arena setup",action=function() self:legacyMigration() end})
+ else
+  table.insert(choices,{text="Select a named game to edit its rules."})
+ end
+ view:showAuthoringChoices(choices,"Game")
 end
 
 function Games:legacyMigration()

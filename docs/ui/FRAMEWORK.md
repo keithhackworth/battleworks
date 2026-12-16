@@ -264,11 +264,11 @@ The BattleWorks case is the universal access point. Expanded navigation displays
 
 The shell owns positioning, animation, layering, input gating and focus. Routes declare a preferred initial state and own their leave policy. Toggling only changes presentation. It never changes routes, exits gameplay, stops BW, or discards drafts. Choosing a destination invokes the existing leave or confirmation path. The accepted transition then applies the destination route's preference. Cancel preserves the active route and work. Individual screens do not add a second global menu. Local Back, Close, or return-to-activity actions retain their domain meaning.
 
-`UI/App` uses the persistent case for the routed player shell. `UI/LegacyCase` attaches the same layout to Classic and Innovation Lab through their existing screen manager. The integrated World Editor retains its viewport and leave-confirmation contract. See [route defaults and ownership](APPLICATION_SHELL.md#persistent-navigation-route-audit).
+`UI/App` uses the persistent case for the routed player shell. `UI/LegacyCase` attaches the same layout to Classic and Innovation Lab through their existing screen manager. The World Editor uses its local tools and File menu across the available safe-area viewport. File → Leave Editor retains its leave-confirmation contract. See [route defaults and ownership](APPLICATION_SHELL.md#persistent-navigation-route-audit).
 
 ### Shared components and examples
 
-Use or consolidate production components for text, buttons, icon buttons, workspace, modal, tabs, cards, form fields, dropdowns, sliders, checkboxes, scroll panels, status indicators, notifications and tooltips. Names are conceptual, not required new modules.
+The shared slider supports an optional commit callback on pointer release or step activation for controls that preview changes continuously. Use or consolidate production components for text, buttons, icon buttons, workspace, modal, tabs, cards, form fields, dropdowns, sliders, checkboxes, scroll panels, status indicators, notifications and tooltips. Names are conceptual, not required new modules.
 
 - Installed hardware: use compact rows with registered icons, component names, and installed equipment. Put Change or Configure beside eligible equipment. Display read-only rows as text, and disable Apply for a clean configuration.
 - Programs: browse saved programs with names, revisions, compatibility, a selected state, and meaningful empty results. Use Program loads in place; Edit in BW Code opens the selected source. Working file actions live in BW Code.

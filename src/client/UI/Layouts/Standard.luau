@@ -88,6 +88,19 @@ function Standard.new(parent, options, spacing)
 		return boxAsset ~= nil and (editor or not playground)
 	end
 	local function update()
+		if editor then
+			header.root.Visible=false
+			toggle.Visible=false
+			menu.root.Visible=false
+			menu:setRetracted(true,true)
+			setSurfaceVisible(false)
+			if overlayRail then overlayRail.Visible=false end
+			if lastState then layout:resize(lastState) end
+			if options.onEditorMenu then options.onEditorMenu(false) end
+			return
+		end
+		toggle.Visible=true
+		menu.root.Visible=true
 		if persistent then
 			toggle.Text=if artwork then "" else "Menu"
 			toggle.Name=if expanded then "Retract Main Menu" else "Expand Main Menu"
@@ -146,6 +159,13 @@ function Standard.new(parent, options, spacing)
 	function layout:resize(state)
 		lastState = state
 		local width = math.max(0, state.viewport.X - 2 * margin)
+		if editor then
+			local top=state.topbarBottom+margin
+			panel.Position=UDim2.fromOffset(margin,top)
+			panel.Size=UDim2.fromOffset(width,math.max(0,state.viewport.Y-top-margin))
+			menu.onTagHeightChanged=nil
+			return
+		end
 		if persistent then
 			local rail=math.min(width,math.max(state.navWidth,168))
 			local reserved,overlay=Standard.navigationGeometry(width,rail,surface,expanded)

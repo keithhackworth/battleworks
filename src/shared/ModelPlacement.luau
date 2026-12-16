@@ -125,6 +125,11 @@ function Placement.place(assets,spec,arena,destination,builtins)
   if type(spec.stretch)~="table" or #spec.stretch~=3 then return nil,"Invalid stretch factors" end
   for _,n in spec.stretch do if not finite(n) or n<.001 or n>1000 then return nil,"Invalid stretch factors" end end
  end
+ if spec.shape and spec.shape.followTerrain and spec.terrainSettings then
+  local model=Shapes.terrainModel(spec)
+  model.Name=spec.id;model.Parent=destination
+  return model
+ end
  if spec.shape then
   local model,bounds=Shapes.model(spec.shape,spec.stretch,spec.scale)
   local pose=table.clone(spec);pose.bounds=bounds
