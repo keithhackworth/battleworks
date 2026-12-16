@@ -42,11 +42,11 @@ function Adapter.validate(raw,items,assets)
   local item=catalog.byPath[object.asset]
   assert(item and item.id==object.type and item.available,"Asset is not available in this experience")
   assert((item.model==Shapes.asset)==(object.shape~=nil),"Invalid authored shape")
-  local model,faces
+  local model,faces,walls
   local size
   if object.shape then
    local bounds
-   bounds,faces=Shapes.compile(object.shape)
+   bounds,faces,walls=Shapes.compile(object.shape)
    size=Vector3.new(table.unpack(bounds))
   else
    model=assert(Paths.resolve(assets,item.model),"Native asset unavailable")
@@ -68,7 +68,7 @@ function Adapter.validate(raw,items,assets)
    position=Vector3.new(table.unpack(object.position)),rotation=Vector3.new(table.unpack(object.rotation)),scale=object.scale,stretch=object.stretch,resizeAxes=item.resizeAxes,motion=object.motion,spin=object.spin,traction=object.traction,transparent=object.transparent,tint=object.tint,contactEffects=object.contactEffects,sound=object.sound,attachment=object.attachment}
   if item.collider then
    local c=item.collider
-   spec.interaction={solid=ContactEffects.blocks(object),destructible=object.destructible,hp=object.hp,durability=if object.destructible then object.durability else nil,regenerates=object.regenerates,regenerationDelay=object.regenerationDelay,fractions=Vector3.new(c.widthFraction,c.heightFraction,c.depthFraction),fit=c.fit,boxes=c.boxes,faces=faces or c.faces,bases=c.bases,walls=c.walls,sourceSize=c.sourceSize}
+   spec.interaction={solid=ContactEffects.blocks(object),destructible=object.destructible,hp=object.hp,durability=if object.destructible then object.durability else nil,regenerates=object.regenerates,regenerationDelay=object.regenerationDelay,fractions=Vector3.new(c.widthFraction,c.heightFraction,c.depthFraction),fit=c.fit,boxes=c.boxes,faces=faces or c.faces,bases=c.bases,walls=walls or c.walls,sourceSize=c.sourceSize}
   end
   table.insert(specs,spec)
   if item.zone then table.insert(settings.zones,{kind=item.zone,x=object.position[1],z=object.position[3],rx=size.X*object.scale/2,rz=size.Z*object.scale/2,speed=if item.zone=="Water" then .9 else .75}) end

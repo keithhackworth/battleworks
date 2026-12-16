@@ -44,6 +44,14 @@ function Simulation.shotPose(state)
  local relative=yaw-state.yaw
  return Aim.pivot(state),Aim.toWorld(state,Simulation.forward(relative,pitch)).Unit
 end
+function Simulation.hitboxFrame(state)
+ local profile=Components.get(state)
+ local height=profile.Chassis.HitboxHeight
+ local pivot=if profile.Mobility.Motion=="Inertial" then profile.Turret.MuzzleHeight else height
+ return CFrame.new(state.position+Vector3.new(0,pivot+(state.bounce or 0),0))
+  *CFrame.Angles(0,state.yaw,0)*CFrame.Angles(state.bodyPitch or 0,0,state.bodyRoll or 0)
+  *CFrame.new(0,height-pivot,0)
+end
 local function suspension(state, dt)
  local tuning=Components.get(state).Mobility.Suspension
 	local remaining = math.max(dt,0)

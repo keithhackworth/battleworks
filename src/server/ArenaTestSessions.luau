@@ -35,16 +35,24 @@ function Sessions:view(match,actor,developer)
 end
 
 function Sessions:start(service,actor,developer,input)
- assert(not self.operations[actor] and not self:matchFor(actor),"An editor test already exists")
+ local previous=self:matchFor(actor)
+ assert(not self.operations[actor] and (not previous or (previous.config.classification=="EditorTest"
+  and previous.config.hostUserId==actor and previous.state=="Results" and not previous.busy and not previous.cleanupFailed)),
+  "An editor test already exists")
  self.operations[actor]=true
  local ok,result=pcall(function()
   local config,runtime=Setup.editor(service,self.options,actor,developer,input)
   for _,slot in config.participants do
-   assert(not slot.userId or not self:matchFor(slot.userId),"A selected participant is already testing")
+   local current=slot.userId and self:matchFor(slot.userId)
+   assert(not current or current==previous,"A selected participant is already testing")
   end
   assert(not self.matches[config.id],"Duplicate match ID")
   local host=self.options.createHost(config)
   local match=Match.new(config,runtime,host)
+  if previous then
+   assert(previous.state=="Results" and not previous.busy and not previous.cleanupFailed,"An editor test already exists")
+   if self.matches[previous.config.id]==previous then self.matches[previous.config.id]=nil end
+  end
   self.matches[config.id]=match
   local started,reason=match:start()
   if not started and match.state~="Results" then self.matches[config.id]=nil;error(reason,0) end
@@ -75,6 +83,7 @@ function Sessions:request(service,actor,developer,action,input)
  end
  assert(match.config.hostUserId==actor,"Only the editor test host can control the match")
  if action=="ArenaTestRestart" then
+  assert(not self.operations[actor],"Arena operation already running")
   local previous=match.run
   local restarted,reason=match:restart()
   assert(restarted or (match.state=="Results" and match.run>previous),reason or "This test cannot restart")
@@ -243,6 +252,23 @@ function Sessions:gameObjectives(tank)
  return Goals.forTank(match.goals,id,tank.arenaTeam,31),if match.race then match.race:own(id,match.roundElapsed) else nil
 end
 
+function Sessions:objectiveDirection(tank)
+ local match=self.matches[tank.arenaMatchId]
+ if not match or match.state~="Active" or match.terminal or not tank.occupant
+  or tank.state.health<=0 or tank.state.publicRetired or tank.state.waitingForSpawn then return nil end
+ local id=tank.arenaParticipant
+ if match.race then
+  local race=match.race:own(id,match.roundElapsed)
+  if race and race.authorized and race.next_checkpoint then return race.next_checkpoint.position end
+  return nil
+ end
+ local key=if match.config.testPossession then id else tostring(tank.occupant)
+ local assets=match.visibleAssets and match.visibleAssets[key]
+ for _,goal in Goals.forTank(match.goals,id,tank.arenaTeam,64,assets or {},tank.state.position) do
+  if goal.target then return goal.target.position end
+ end
+end
+
 function Sessions:raceInfo(tank)
  local match=self.matches[tank.arenaMatchId]
  if match and match.race then
@@ -342,7 +368,7 @@ function Sessions:occupancy(tanks,dt,now)
    local tank=bodies[slot.id]
    if not tank then continue end
    local state=tank.state
-   sample.status[slot.id]={dead=state.health<=0 or state.publicRetired==true,
+   sample.status[slot.id]={team=tank.arenaTeam or slot.team,kind=slot.kind,dead=state.health<=0 or state.publicRetired==true,
     inactive=state.waitingForSpawn==true or state.controlMode=="Parked",
     disconnected=not match.config.testPossession and slot.kind=="Player" and tank.occupant~=slot.userId}
    local position=state.position+Vector3.new(0,.5,0)
@@ -389,7 +415,9 @@ function Sessions:observeAssets(tanks,objects,now)
    for assetId,record in objects.records do
     if not record.destructible then continue end
     if not self:assetVisible(tank,record,team,now) then continue end
-    table.insert(entries,{id=assetId,name=record.name,health=record.health,maximum=record.maxHealth,destroyed=record.destroyed})
+    local position=record.model and record.model:GetPivot().Position
+    table.insert(entries,{id=assetId,name=record.name,health=record.health,maximum=record.maxHealth,destroyed=record.destroyed,
+     position=position and {x=position.X,y=position.Y,z=position.Z}})
    end
    table.sort(entries,function(a,b)return a.id<b.id end)
    for index=#entries,13,-1 do entries[index]=nil end

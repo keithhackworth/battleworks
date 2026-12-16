@@ -2,6 +2,8 @@ local Shared = game.ReplicatedStorage.Shared
 local Hardware = require(Shared.BWChassis)
 local Allocation = require(Shared.BusAllocation)
 local Style = require(script.Parent.Parent.UI.InteractionStyle)
+local Controls = require(script.Parent.Parent.UI.Components.Controls)
+local Windows = require(script.Parent.Parent.UI.Components.Windows)
 local Devices = require(script.Parent.HardwareDeviceViews)
 local Input = game:GetService("UserInputService")
 local Run = game:GetService("RunService")
@@ -275,7 +277,7 @@ function Workbench:rebuild(devices, busCount, tuning, movable, scannerAngles)
   if movable then
    local assignment = button(row, "Move to bus ›", background, UDim2.new(.9, 0, 0, 22), UDim2.new(.05, 0, 0, 51))
    self:track(assignment.Activated, function()
-    if self.callbacks.active() then self:chooseBus(id, row, busCount) end
+    if self.callbacks.active() then self:chooseBus(id, busCount) end
    end)
   end
   self.rows[id] = {title = title, limitNotice = limitNotice, slider = update, segment = segment, trunk = trunk, row = row}
@@ -306,6 +308,7 @@ function Workbench:rebuild(devices, busCount, tuning, movable, scannerAngles)
    placement={
     track=function(signal,handler) self:track(signal,handler) end,
     active=self.callbacks.active,
+    power=movable,
     change=self.callbacks.scannerPlacement,
    }
   end
@@ -331,9 +334,7 @@ end
 
 function Workbench:closeBusPicker()
  if not self.busPicker then return end
- for _, connection in self.pickerConnections do connection:Disconnect() end
- self.busPicker:Destroy()
- self.busPicker = nil
+ self.busPicker:close()
 end
 
 function Workbench:focusDevice(id)
@@ -355,45 +356,39 @@ function Workbench:destroy()
  self.frame:Destroy()
 end
 
-function Workbench:chooseBus(id, row, busCount)
- local buses={}
- for bus=1,busCount do buses[bus]=bus end
- self:chooseOption(id,row,buses,self.currentDevices[id].bus,function(bus)return self.callbacks.assign(id,bus)end)
-end
-
-function Workbench:chooseOption(id, row, options, selected, choose)
- if self.busPicker then
-  self:closeBusPicker()
-  if self.pickerDevice == id then return end
- end
- self.pickerDevice = id
- local picker = frame(row, "Destination", background, UDim2.new(.9, 0, 0, 27))
- picker.Position=UDim2.new(.05,0,0,49)
- picker.ZIndex = 4
- self.busPicker, self.pickerConnections = picker, {}
- local destinations = Instance.new("ScrollingFrame")
- destinations.BackgroundTransparency = 1
- destinations.BorderSizePixel = 0
- destinations.Size = UDim2.new(1,-24,1,0)
- destinations.CanvasSize = UDim2.fromOffset(#options * 40, 0)
- destinations.ScrollBarThickness = 3
- destinations.ScrollingDirection = Enum.ScrollingDirection.X
- destinations.Parent = picker
- local cancel=button(picker,"×",panel,UDim2.fromOffset(23,23),UDim2.new(1,-23,0,0))
- cancel.ZIndex=5
- table.insert(self.pickerConnections,cancel.Activated:Connect(function() self:closeBusPicker() end))
- for index,option in options do
-  local destination = button(destinations, tostring(option), if option==selected then panel else background,
-   UDim2.fromOffset(38, 23), UDim2.fromOffset((index - 1) * 40, 0))
-  destination.ZIndex = 5
-  table.insert(self.pickerConnections, destination.Activated:Connect(function()
-   if self.callbacks.active() and choose(option) then self:closeBusPicker() end
-  end))
+function Workbench:chooseBus(id, busCount)
+ self:closeBusPicker()
+ local parent=self.callbacks.pickerParent
+ local touch=Input.TouchEnabled
+ local window=Windows.open(parent,{
+  kind="Modal",name="Destination",title="Move to bus",touch=touch,
+  closed=function()
+   self.busPicker=nil
+   if self.callbacks.pickerModal then parent:SetAttribute("BattleWorksRouteModal",false) end
+  end,
+ })
+ self.busPicker=window
+ if self.callbacks.pickerModal then parent:SetAttribute("BattleWorksRouteModal",true) end
+ local scroll=Controls.scroll(window.content)
+ scroll.Size=UDim2.fromScale(1,1)
+ local height=if touch then Style.metrics.touch else Style.metrics.control
+ Controls.stack(scroll,Style.spacing.sm)
+ local grid=Controls.grid(scroll,2*Style.metrics.touch,height,4)
+ local status=Controls.status(scroll,"Warning","The destination bus has insufficient capacity.")
+ status.LayoutOrder=1
+ status.Visible=false
+ for bus=1,busCount do
+  local option=Controls.button(grid,"Bus "..bus,if bus==self.currentDevices[id].bus then "Selection" else "Secondary",function()
+   if not self.callbacks.active() then return end
+   if self.callbacks.assign(id,bus) then window:close() else status.Visible=true end
+  end,{touch=touch})
+  option.AutomaticSize=Enum.AutomaticSize.None
+  option.LayoutOrder=bus
  end
 end
 
 function Workbench:update(devices, busCount, config, profile, movable)
- local scannerAngles=self.callbacks.scannerPlacement~=nil and Hardware.canPlaceScanners(profile,config.tier) and config.allocations~=nil
+ local scannerAngles=self.callbacks.scannerPlacement~=nil and (movable or Hardware.canPlaceScanners(profile,config.tier)) and config.allocations~=nil
  local topology = {tostring(busCount), tostring(movable), tostring(config.tuning ~= nil), tostring(scannerAngles)}
  for id, device in devices do table.insert(topology, id..":"..device.bus) end
  table.sort(topology)

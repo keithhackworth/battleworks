@@ -47,7 +47,7 @@ function Battle.resetTank(tank,size,index,reason,spawnPosition,spawnYaw)
 	tank.rattler=Weapon.new(Components.get(tank.state).Weapon); tank.rattler.aimSeed=tank.seed
 	tank.boomerAim={aimSeed=tank.seed}
 	BW.applyHardware(tank); BW.clearInputs(tank); BW.sync(tank)
-	tank.hitbox.CFrame=CFrame.new(position+Vector3.new(0,Components.get(tank.state).Chassis.HitboxHeight,0))*CFrame.Angles(0,yaw,0)
+	tank.hitbox.CFrame=Simulation.hitboxFrame(tank.state)
 	local size=Components.get(tank.state).Chassis.Hitbox
  tank.hitbox.Size=Vector3.new(size.X,size.Y,size.Z)
 	tank.hitbox.CanQuery=true

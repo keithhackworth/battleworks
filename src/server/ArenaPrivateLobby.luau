@@ -1,3 +1,4 @@
+local Goals=require(script.Parent.ArenaGoals)
 local Opponents=require(script.Parent.ArenaOpponents)
 local Shared=game.ReplicatedStorage.Shared
 local Data=require(Shared.ArenaData)
@@ -278,7 +279,7 @@ function Lobby:view(actor,lobby)
  local world=lobby.world
  if world and actor~=lobby.host and world.kind=="Saved" then world={kind=world.kind,name=world.name or "Host's saved world"} end
  return {host=lobby.host,members=members,world=world,mode=lobby.mode,format=lobby.format,shape=lobby.shape,
-  rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(actor),
+  publicMatch=lobby.publicMatch==true,rules=lobby.rules,ruleLabels=lobby.ruleLabels,bots=lobby.bots,invites=invites,match=lobby.match and lobby.match:view(actor),
   editor=lobby.editor and actor==lobby.host,travelPending=lobby.match and lobby.match.travelRecord~=nil}
 end
 
@@ -368,6 +369,9 @@ function Lobby:start(service,lobby)
   assert(#slots<=format.maxPlayers,"This format allows at most "..format.maxPlayers.." racers")
   deploymentCount=#slots
  end
+ local feasible,issue=Goals.checkOccupancy({mode=configuration.mode,teams=format.teams,participants=slots,
+  objectives=configuration.checked.objectives})
+ assert(feasible,issue)
  local ok,reason=self.options.setup.validateTanks(configuration.world,configuration.mode,format.teams,slots,deploymentCount,rules)
  assert(ok,reason)
  local id=self.options.id()

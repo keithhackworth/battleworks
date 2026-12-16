@@ -2,7 +2,9 @@ local function reportSelection(item)
 	print(item.id)
 end
 
-local items = {
+local disabled = table.freeze({replay_lab=true})
+local items = {}
+for _, item in ipairs({
 	{ id = "home", text = "Home", route = "home" },
 	{ id = "battle", text = "Training Grounds", route = "battle" },
 	{ id = "campaign", text = "Campaign", route = "campaign" },
@@ -11,11 +13,11 @@ local items = {
 	{ id = "replay_lab", text = "Replay Lab", route = "replay_lab" },
 	{ id = "gear", text = "Gear", route = "gear" },
 	{ id = "world_editor", text = "World Editor", route = "world_editor" },
-}
-
-for _, item in ipairs(items) do
-	item.onSelect = reportSelection
-	table.freeze(item)
+}) do
+	if not disabled[item.route] then
+		item.onSelect = reportSelection
+		table.insert(items, table.freeze(item))
+	end
 end
 
-return table.freeze({ initialRoute = "home", items = table.freeze(items) })
+return table.freeze({ initialRoute = "home", items = table.freeze(items), disabled = disabled })

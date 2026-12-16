@@ -39,7 +39,7 @@ for _,definition in {{"RaceCheckpoint","a",-30},{"RaceCheckpoint","b",-10},{"Sco
  end
  table.insert(document.gameplay.markers,marker)
 end
-local function make(goals,composition,outcome,rules)
+local function make(goals,composition,outcome,rules,roster)
  local mode=Data.copy(builtin)
  mode.goalComposition,mode.goalOutcome=composition or "ALL",outcome or "ByScope"
  mode.objectiveRequirements,mode.goals=Data.copy(requirements),goals
@@ -47,7 +47,7 @@ local function make(goals,composition,outcome,rules)
  mode.formats={"three_vs_three"}
  mode=registry:normalize(mode)
  local match=Match.new({id="phase_seven",classification="EditorTest",world={version="v1",document=document},
-  mode=mode,rules=mode.rules,teams={alpha=3,bravo=3},participants=participants,objectives=bindings},
+  mode=mode,rules=mode.rules,teams={alpha=3,bravo=3},participants=roster or participants,objectives=bindings},
   runtime,{cleanup=function()end})
  assert(match:start() and match:step(3) and match.state=="Active")
  local serial=0
@@ -233,3 +233,69 @@ do
 end
 
 print("Arena Phase 7A checkpoint, ravine, occupancy, asymmetric and sequential fixtures passed")
+
+do
+ local hold=holding({condition="Any",duration=2,points=3,allowBots=true,repeatPolicy="Rearm"},false)
+ hold.scope="EachTeam"
+ local roster=Data.copy(participants)
+ roster[2].kind="Bunny";roster[2].userId=nil
+ local match,_,event=make({hold},nil,nil,{scoreLimit=12},roster)
+ local view=require("ArenaMatchView")
+ local sessions=Sessions.new({})
+ sessions.matches[match.config.id]=match
+ local pilot={arenaMatchId=match.config.id,arenaParticipant="pilot",arenaTeam="alpha",occupant=1,state={health=100}}
+ assert(sessions:objectiveDirection(pilot).x==20,"eligible drivers get the active occupancy target")
+ local clock,last=0,0
+ local function sample(serial,dt,alpha,bravo,dead)
+  if serial>last then clock+=dt;last=serial end
+  local members=if alpha then {"pilot","wing"} else {}
+  if bravo then table.insert(members,"defender") end
+  match:emit(event("OccupancySample",nil,{serial=serial,dt=dt,time=clock,zones={x=members,y={},z={}},
+   status={pilot={team="alpha",kind="Player",dead=dead},wing={team="alpha",kind="Bunny",dead=dead},
+    defender={team="bravo",kind="Player"}}}))
+ end
+ sample(1,1,true,false)
+ sample(2,1,true,false)
+ sample(2,1,true,false)
+ sample(3,2,true,false)
+ assert(match.scores.alpha==6 and match.scores.bravo==0,"continuous occupancy scores once per interval across two friendly tanks")
+ sample(4,1,true,true)
+ local clocks=match:view(1).controlClocks.hold.teams
+ assert(clocks.alpha.time==4 and clocks.bravo.time==0 and clocks.alpha.contested and clocks.bravo.contested)
+ assert(view.controlText(match:view(1)):find("Contested",1,true),"contested state is displayed independently of score")
+ sample(5,1,true,true,true)
+ sample(6,1,false,true)
+ assert(match.scores.bravo==3 and match:view(4).controlClocks.hold.teams.alpha.time==4,"destroyed occupants yield control with independent retained clocks")
+ sample(7,2,true,false)
+ sample(8,2,true,false)
+ assert(match.state=="Results" and match.scores.alpha==12 and match.results.winnerTeam=="alpha","recurring points respect the match score limit")
+ assert(not sessions:objectiveDirection(pilot),"terminal gameplay clears direction")
+ assert(match:restart() and match:step(3))
+ assert(match:view(1).controlClocks.hold.teams.alpha.time==0 and match.scores.alpha==0,"restart clears match control clocks and awards")
+end
+
+do
+ local match,cross=make({checkpoint({repetition="Single",points=1})})
+ local sessions=Sessions.new({})
+ sessions.matches[match.config.id]=match
+ local tank={arenaMatchId=match.config.id,arenaParticipant="pilot",arenaTeam="alpha",occupant=1,state={health=100}}
+ assert(sessions:objectiveDirection(tank).x==-30)
+ cross("pilot","a")
+ assert(sessions:objectiveDirection(tank).x==-10,"direction changes after the next valid crossing")
+ local dead=table.clone(tank);dead.state={health=0}
+ assert(not sessions:objectiveDirection(dead))
+ assert(sessions:objectiveDirection(tank).x==-10,"replacement tank resolves the current objective")
+ cross("pilot","b")
+ assert(not sessions:objectiveDirection(tank),"finished one-time route clears direction")
+end
+
+
+do
+ local hold=holding({condition="Any",duration=1,points=2,repeatPolicy="Single"},false)
+ local match,_,event=make({hold})
+ for serial=1,3 do
+  match:emit(event("OccupancySample",nil,{serial=serial,dt=1,time=serial,zones={x={"pilot"}},status={pilot={}}}))
+ end
+ assert(match.scores.alpha==2 and match:view(1).controlClocks.hold.teams.alpha.time==3,
+  "a one-time award retains a live control clock without awarding extra points")
+end

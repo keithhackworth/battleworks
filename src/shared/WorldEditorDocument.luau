@@ -29,8 +29,11 @@ function Document.catalog(items)
  byType[Shapes.id]=Shapes.item;byPath[Shapes.asset]=Shapes.item
  return {items=items,byType=byType,byPath=byPath}
 end
+function Document.isPrimitive(item)
+ return item==Shapes.item or (item~=nil and (item.id=="builtin.block" or item.id=="builtin.crate"))
+end
 function Document.canResize(item,axis,entry)
- if item==Shapes.item then return entry~=nil and Shapes.isRectangle(entry.shape,entry.bounds) end
+ if item==Shapes.item then return entry~=nil and entry.shape~=nil end
  return item~=nil and not item.zone and (item.stretchable==true or (item.resizeAxes~=nil and item.resizeAxes[axis]==true))
 end
 function Document.canSetAssetTraction(item)
@@ -106,8 +109,8 @@ function Document.checkEntry(doc,catalog,o)
   Motion.validate(o.motion,o.position,doc.settings.width,doc.settings.depth)
  end
  local bounds=Snap.bounds(o)
- if o.shape and o.stretch then
-  for _,size in bounds do assert(finite(size*o.scale,.05,2048),"Resized rectangle dimensions must be 0.05–2048 studs") end
+ if o.stretch and Document.isPrimitive(item) then
+  for _,size in bounds do assert(finite(size*o.scale,.05,2048),"Resized primitive dimensions must be 0.05–2048 studs") end
  end
  local box=Geometry.from(o.position,o.rotation,bounds,o.scale)
  local extents=Geometry.extents(box)

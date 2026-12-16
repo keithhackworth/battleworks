@@ -619,11 +619,13 @@ local function resetOccupiedTank(tank,player)
   if not safe then tank.characterUserId=nil;return false end
   checkpoint=safe
  end
+ local paint=tank.state.paint
  local reset=Battle.resetTank(tank,mapSize,tank.spawnIndex,"Respawned.",checkpoint,if checkpoint then -math.pi/2 else nil)
  tank.characterUserId=nil
  if reset then
   removeOwnedShells(tank.id)
-  if tank.ownedTankId then tank.state.ownedTankId=tank.ownedTankId;tank.state.tankName=tank.tankName;tank.state.paint=tank.ownedPaint end
+  tank.state.paint=if tank.ownedTankId then tank.ownedPaint else paint
+  if tank.ownedTankId then tank.state.ownedTankId=tank.ownedTankId;tank.state.tankName=tank.tankName end
   if tank.specificStart then startSpecificSandbox(tank) end
   if checkpoint then course:begin(tank,simulationTime);syncConfigurationZone(tank) end
  end
@@ -784,6 +786,7 @@ deployOwned=function(member,selectedId)
    existing.ownedPaint=resolved.paint
    existing.state.paint=existing.ownedPaint
    existing.ownedSource=program and program.source;existing.ownedProgram=parsed
+   existing.assignedProgram=program and {id=saved.software.programId,name=program.name,revision=program.revision}
    existing.tankName=saved.name;existing.state.tankName=saved.name
    BWController.applyHardware(existing)
    return existing
@@ -797,6 +800,7 @@ deployOwned=function(member,selectedId)
  tank.ownedPaint=resolved.paint
  tank.ownedSource=program and program.source
  tank.ownedProgram=parsed
+ tank.assignedProgram=program and {id=saved.software.programId,name=program.name,revision=program.revision}
  tank.state.paint=tank.ownedPaint;tank.state.ownedTankId=id
  tank.tankName=saved.name;tank.state.tankName=tank.tankName
  tank.slot={id=runtimeId,index=0,epoch=0,generation=session.generation,tank=tank}
@@ -1552,6 +1556,7 @@ bwRun.OnServerEvent:Connect(function(player,source,requestId,id,epoch)
 	end
 	tank.lastBWRun=now
  local ok=BWController.start(tank,source)
+ if ok then tank.parkedProgram=nil end
  if royale and tank.public and ok then royale:rememberEditorSource(tank,source) end
  if ok and (tank.personality or tank.ownedTankId or tank.arenaTestPossessable) then
   tank.arenaManualOverride=nil
@@ -1562,6 +1567,7 @@ bwStop.OnServerEvent:Connect(function(player,requestId,id,epoch)
 	local tank=owned(player,id,epoch)
  if not tank or not acceptBWRequest(tank,requestId) then return end
  BWController.stop(tank,"Stopped by player.")
+ tank.parkedProgram=nil
  tank.autonomyActive=false
  if tank.arenaTestPossessable and playerWorlds.arenaTests:control(tank,"Manual") then
   tank.arenaManualOverride=true
@@ -2157,12 +2163,8 @@ if isRoyale then
    http=game:GetService("HttpService"),
    distributed=not RunService:IsStudio(),
    reconnectTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaReconnectTimeout")) or 60,10,180),
-   queuePoll=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaQueuePoll")) or 4,2,15),
+   queuePoll=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaQueuePoll")) or 2,2,15),
    queueCapacity=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaQueueCapacity")) or 40,2,40)),
-   voteDuration=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaVoteDuration")) or 15,5,60)),
-   worldCandidates=math.floor(math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaWorldVoteCandidates")) or 3,2,12)),
-   acceptanceTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaAcceptanceTimeout")) or 20,10,60),
-   preparationTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaPreparationTimeout")) or 90,30,300),
    admissionTimeout=math.clamp(tonumber(studioConfiguration and studioConfiguration:GetAttribute("ArenaAdmissionTimeout")) or 30,5,120),
   })
   if game.BindToClose then game:BindToClose(function()
@@ -2503,7 +2505,7 @@ RunService.Heartbeat:Connect(function(dt)
              tests:checkpoints(tank,tank.state.motionStepStart,tank.state.position)
             end
             MovementTelemetry.update(tank.state,tank.state.motionStepStart,Config.Step)
-            tank.hitbox.CFrame=CFrame.new(tank.state.position+Vector3.new(0,Components.get(tank.state).Chassis.HitboxHeight,0))*CFrame.Angles(0,tank.state.yaw,0)
+            tank.hitbox.CFrame=Simulation.hitboxFrame(tank.state)
             tank.hitbox.CanQuery=tank.state.health>0
             if (environment.configurationZones or (environment.playground and environment.playground.configurationZones)) then syncConfigurationZone(tank) end
         end
@@ -2575,6 +2577,7 @@ RunService.Heartbeat:Connect(function(dt)
 					if not shell then continue end
 					TurretRecoil.kick(tank.state,tank.rattler)
 					RattlerRecoil.kick(tank.state,tank.rattler.heat,direction)
+					tank.hitbox.CFrame=Simulation.hitboxFrame(tank.state)
 					shot:FireAllClients(id,shell.position,direction,tank.state.tankType,tank.state.generation,
 						{serial=tank.state.flightShotSerial,roll=tank.state.flightRoll},tank.state.weaponId)
 				end
@@ -2639,9 +2642,16 @@ RunService.Heartbeat:Connect(function(dt)
                         local delivery
                         if source and(not previous or previous.player~=owner or previous.epoch~=tank.state.controlEpoch or previous.generation~=tank.state.generation or previous.serial~=tank.state.bwProgramSerial or previous.text~=source or previous.kind~=kind)then
                          delivery={text=source,kind=kind,name=if kind=="Personality"then tank.personality.name else "Editor program",programSerial=tank.state.bwProgramSerial or 0}
+                         local assigned=tank.assignedProgram
+                         if assigned and tank.owner==owner and source==tank.ownedSource then
+                          delivery.name=assigned.name
+                          delivery.program={id=assigned.id,name=assigned.name,revision=assigned.revision}
+                         end
                          tank.sourceDelivery={player=owner,epoch=tank.state.controlEpoch,generation=tank.state.generation,serial=tank.state.bwProgramSerial,text=source,kind=kind}
                         end
-                        bwRuntimeState:FireClient(player,id,{source=delivery,generation=tank.state.generation,requestId=tank.bwRunRequestId or 0,configuration=Hardware.copy(tank.hardware or Hardware.forTank(tank.state)),runtime=if tank.bw then tank.bw:diagnostics() else nil,controlEpoch=tank.state.controlEpoch})
+                        local direction=if tank.arenaMatchId and playerWorlds and playerWorlds.arenaTests
+                         then playerWorlds.arenaTests:objectiveDirection(tank) else nil
+                        bwRuntimeState:FireClient(player,id,{source=delivery,objectiveDirection=direction,generation=tank.state.generation,requestId=tank.bwRunRequestId or 0,configuration=Hardware.copy(tank.hardware or Hardware.forTank(tank.state)),runtime=if tank.bw then tank.bw:diagnostics() else nil,controlEpoch=tank.state.controlEpoch})
                     end
                 end
             end

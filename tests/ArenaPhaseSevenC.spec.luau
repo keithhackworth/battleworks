@@ -252,7 +252,7 @@ do
  local Sim=require("TankSimulation")
  for _,visibility in {"None","Next","Route"} do
   local match,gate,lap,session=fixture(1,{raceCourseInfo=visibility})
-  local tank={arenaMatchId=match.config.id,arenaParticipant="first",state=Sim.new(Vector3.new(0,0,45))}
+  local tank={arenaMatchId=match.config.id,arenaParticipant="first",occupant=1,state=Sim.new(Vector3.new(0,0,45))}
   local service={getOwnTank=function()return tank,5 end,getGameObjectives=function()return session:gameObjectives(tank)end}
   local function read() return Read.read("get_game_objectives",tank.state,nil,0,service).objectives[1] end
   local objective=read()
@@ -267,7 +267,10 @@ do
   match:step(3)
   gate("first","gate_1")
   assert(read().authorized and read().progress==1)
-  if visibility~="None" then assert(read().target.id=="gate_2") end
+  if visibility~="None" then
+   assert(read().target.id=="gate_2")
+   assert(session:objectiveDirection(tank).x==read().target.position.x)
+  else assert(not session:objectiveDirection(tank),"direction obeys hidden race course settings") end
   for _,id in {"gate_2","gate_3","gate_4","finish_line"} do gate("first",id) end
   local nextLap=read()
   assert(nextLap.lap==2 and nextLap.completed_laps==1 and nextLap.progress==0 and nextLap.total_laps==2)

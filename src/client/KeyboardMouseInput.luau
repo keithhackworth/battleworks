@@ -10,8 +10,8 @@ function Provider.new(restoreFocus)
  local self=setmetatable({held={},focused=true,active=false,mouseMode="Mouse Points",delta=Vector2.zero,armed=false},Provider)
  UIS.InputBegan:Connect(function(input,processed)
   local key=input.KeyCode
-  if not self.focused and restoreFocus and not processed and input.UserInputType==Enum.UserInputType.Keyboard
-   and (key==Enum.KeyCode.W or key==Enum.KeyCode.A or key==Enum.KeyCode.S or key==Enum.KeyCode.D) then
+  if not self.focused and restoreFocus and not processed and input.UserInputType==Enum.UserInputType.Keyboard and not UIS:GetFocusedTextBox()
+   and (key==Enum.KeyCode.W or key==Enum.KeyCode.A or key==Enum.KeyCode.S or key==Enum.KeyCode.D or key==Enum.KeyCode.N) then
    -- Studio can deliver the first key after a viewport resize without WindowFocused.
    self.focused=true
    restoreFocus()

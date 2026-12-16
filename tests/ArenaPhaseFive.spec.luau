@@ -587,3 +587,33 @@ do
  assert(devices.turret.allocation==0)
 end
 print("Arena Team Deathmatch rules, combat attribution, protection, respawn, completion and isolation passed")
+
+
+do
+ local Markers=require("GameplayMarkers")
+ local Zones=require("ArenaScoringZones")
+ local Checkpoints=require("ArenaCheckpoints")
+ local document={settings={width=100,depth=100},objects={},gameplay={markers={}}}
+ for _,kind in {"ScoringZone","OccupancyZone"} do
+  local marker=Markers.new(kind,kind,12,-8)
+  marker.heading=35
+  marker.properties={width=40,height=4,depth=6,bottomOffset=-2,elevation=15,pitch=25,roll=55}
+  table.insert(document.gameplay.markers,marker)
+ end
+ Markers.validate(document,{})
+ local volumes=Zones.volumes({world={document=document},mode={id="test"}},{ScoringZone=true,OccupancyZone=true})
+ for _,volume in volumes do
+  assert((volume.center-Vector3.new(12,15,-8)).Magnitude<.001)
+  local edge=volume.center+volume.right*16
+  assert(Checkpoints.contains(volume,edge,0),"tilted zone uses its full oriented width")
+  local outside=edge+volume.up*5
+  assert(not Checkpoints.contains(volume,outside,0),"tilted zone excludes points beyond its local height")
+  local entered=Zones.sample({volumes={volume},delay=0},{},outside,edge,1)
+  assert(entered,"the swept entry path uses the same oriented volume")
+  local nearby=table.clone(volume)
+  nearby.center=volume.center+volume.up*3.5
+  assert(Checkpoints.overlap(volume,nearby),"overlap validation counts intersecting tilted zones")
+  nearby.center=volume.center+volume.up*4.5
+  assert(not Checkpoints.overlap(volume,nearby),"overlap validation separates tilted zones along their local normal")
+ end
+end

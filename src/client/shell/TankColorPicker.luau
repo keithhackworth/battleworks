@@ -18,7 +18,7 @@ local function marker(parent, size)
 	return node
 end
 
-function Picker.new(card, scroll, connect, onChange, cardHeight, onDone)
+function Picker.new(card, scroll, connect, onChange, cardHeight, onDone, toGuiPoint)
 	local closedHeight = cardHeight or 163
 	local openHeight = closedHeight + 178
 	local panel = make("Frame", card, {
@@ -89,6 +89,7 @@ function Picker.new(card, scroll, connect, onChange, cardHeight, onDone)
 		end
 	end
 	local function update(position)
+		if toGuiPoint then position = toGuiPoint(position) end
 		local control = active.control
 		local size, origin = control.AbsoluteSize, control.AbsolutePosition
 		if size.X <= 0 or size.Y <= 0 then return end
@@ -102,6 +103,7 @@ function Picker.new(card, scroll, connect, onChange, cardHeight, onDone)
 		connect(control.InputBegan, function(input)
 			local touch = input.UserInputType == Enum.UserInputType.Touch
 			if not role or active or (not touch and input.UserInputType ~= Enum.UserInputType.MouseButton1) then return end
+			if onDone and UIS:GetFocusedTextBox() == sample then sample:ReleaseFocus() end
 			active = {control = control, input = input, touch = touch}
 			previousScrolling = scroll.ScrollingEnabled
 			scroll.ScrollingEnabled = false
@@ -121,6 +123,7 @@ function Picker.new(card, scroll, connect, onChange, cardHeight, onDone)
 	function self:close()
 		stopDrag()
 		role = nil
+		if onDone and UIS:GetFocusedTextBox() == sample then sample:ReleaseFocus() end
 		panel.Visible = false
 		card.Size = UDim2.new(1, -4, 0, closedHeight)
 	end

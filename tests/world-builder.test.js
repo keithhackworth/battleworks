@@ -248,7 +248,8 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
   markers:[
    {id:'spawn_alpha',kind:'TeamSpawnGroup',team:'alpha',capacity:3,position:[-30,0,0],heading:90,properties:{spacing:16,elevation:8}},
    {id:'west_entry',kind:'RaceCheckpoint',group:'main',position:[0,0,0],heading:90,properties:{width:16,sequence:1,checkpointGroup:'west'}},
-   {id:'ravine',kind:'ScoringZone',position:[0,0,10],heading:30,properties:{width:30,depth:24,height:12,bottomOffset:-12}},
+   {id:'ravine',kind:'ScoringZone',position:[0,0,10],heading:30,properties:{width:30,depth:24,height:12,bottomOffset:-12,pitch:25,roll:-30,elevation:8}},
+   {id:'destination',kind:'ObjectiveZone',position:[8,0,20],heading:10,properties:{radius:12,width:25,height:4,depth:12,pitch:15,roll:-20}},
    {id:'hold_pad',kind:'OccupancyZone',modeId:'fixture_mode',position:[0,0,35],heading:45,properties:{width:9,depth:12,height:6,bottomOffset:2}},
   ],
   objectives:[{id:'capture_crate',objectId:'objective_crate',team:'alpha',modeId:'fixture_mode',properties:{reset:true}}],

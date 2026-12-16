@@ -246,6 +246,12 @@ function Goals.new(ctx,defaultDestructionScoring)
  end
  local runtime={ctx=ctx,entries={},subjects={},finishes={}}
  local checkpointRoutes,checkpointNames
+ local teamOrder=ctx.config.teamOrder
+ if not teamOrder then
+  teamOrder={}
+  for team in ctx.config.teams do table.insert(teamOrder,team) end
+  table.sort(teamOrder)
+ end
  local function add(goal,kind,id)
   local key=kind..":"..(id or "")
   local subject=runtime.subjects[key] or {kind=kind,id=id,finishes={}}
@@ -270,7 +276,9 @@ function Goals.new(ctx,defaultDestructionScoring)
    local total=0
    for _ in state.eligible do total+=1 end
    local minimum=OccupancyGoal.minimum(goal.parameters,state.zones)
-   assert(#state.zones>0 and total>=minimum,goal.name..": the assigned roster cannot meet the occupancy requirement")
+   assert(#state.zones>0,goal.name..": bind at least one occupancy zone or checkpoint.")
+   assert(total>=minimum,string.format("%s: the assigned roster cannot meet the occupancy requirement. Needs %d eligible participants, has %d. Review the team, occupancy minimum, and whether Bunny tanks count.",
+    goal.name,minimum,total))
    state.duration=goal.parameters.duration
    state.requiredZones=#state.zones
    state.requiredParticipants=if goal.parameters.condition=="EveryEligible" then total else minimum
@@ -287,20 +295,32 @@ function Goals.new(ctx,defaultDestructionScoring)
    goal=table.clone(definition)
    goal.parameters=CheckpointGoal.resolve(handlers.ReachCheckpoints.parameters,definition.parameters,Rules)
   end
+  local eligibility=goal.kind=="ZoneOccupancy" and goal.parameters.eligibleTeam
+  local requiredTeam=if eligibility=="TeamA" then assert(teamOrder[1],"Team A is unavailable")
+   elseif eligibility=="TeamB" then assert(teamOrder[2],"Team B is unavailable") else nil
   if goal.scope=="Everyone" then add(goal,"Everyone")
   elseif goal.scope=="EachParticipant" then
-   for _,participant in ctx.config.participants do add(goal,"Participant",participant.id) end
+   for _,participant in ctx.config.participants do
+    if not requiredTeam or participant.team==requiredTeam then add(goal,"Participant",participant.id) end
+   end
+  elseif goal.scope=="TeamA" then add(goal,"Team",assert(teamOrder[1],"Team A is unavailable"))
+  elseif goal.scope=="TeamB" then add(goal,"Team",assert(teamOrder[2],"Team B is unavailable"))
   else
-   local teams={}
-   for team in ctx.config.teams do table.insert(teams,team) end
-   table.sort(teams)
-   local configured=ctx.config.teamOrder
-   if goal.scope=="TeamA" then add(goal,"Team",assert(if configured then configured[1] else teams[1],"Team A is unavailable"))
-   elseif goal.scope=="TeamB" then add(goal,"Team",assert(if configured then configured[2] else teams[2],"Team B is unavailable"))
-   else for _,team in teams do add(goal,"Team",team) end end
+   for _,team in teamOrder do if not requiredTeam or team==requiredTeam then add(goal,"Team",team) end end
   end
  end
  return runtime
+end
+
+function Goals.checkOccupancy(config)
+ local occupancy={}
+ for _,goal in config.mode.goals or {} do
+  if goal.kind=="ZoneOccupancy" then table.insert(occupancy,goal) end
+ end
+ if #occupancy==0 then return true end
+ local input=table.clone(config)
+ input.mode={goals=occupancy}
+ return pcall(Goals.new,{config=input})
 end
 
 local function active(runtime,entry)
@@ -326,7 +346,8 @@ end
 
 function Goals.event(runtime,event)
  for _,entry in runtime.entries do
-  if entry.handler.event and active(runtime,entry) then entry.handler.event(runtime.ctx,entry.goal,entry.state,event,entry.subject) end
+  local monitor=event.kind=="OccupancySample" and entry.goal.kind=="ZoneOccupancy" and entry.state.status=="Complete"
+  if entry.handler.event and (monitor or active(runtime,entry)) then entry.handler.event(runtime.ctx,entry.goal,entry.state,event,entry.subject) end
  end
 end
 
@@ -424,7 +445,7 @@ function Goals.evaluate(runtime)
   success=if #winners==1 and winner.kind=="Everyone" then true else nil}}
 end
 
-function Goals.forTank(runtime,participant,team,limit)
+function Goals.forTank(runtime,participant,team,limit,visibleAssets,position)
  local result={}
  if not runtime then return result end
  local config=runtime.ctx.config
@@ -434,7 +455,7 @@ function Goals.forTank(runtime,participant,team,limit)
    runtime.sensorMarkers={}
    for _,marker in Markers.list(config.world.document) do
     if marker.modeId and marker.modeId~=config.mode.id then continue end
-    if marker.kind=="OccupancyZone" or marker.kind=="RaceCheckpoint" then
+    if marker.kind=="OccupancyZone" or marker.kind=="RaceCheckpoint" or marker.kind=="ScoringZone" then
      local id=Checkpoints.key(marker) or marker.id
      if not runtime.sensorMarkers[id] then
       runtime.sensorMarkers[id]=Checkpoints.location(config.world.document.settings,marker,id)
@@ -454,6 +475,29 @@ function Goals.forTank(runtime,participant,team,limit)
   local item={id=goal.id,name=goal.name,kind=goal.kind,status=state.status,progress=state.progress,locked=not available and state.status=="Active"}
   if available and goal.kind=="ZoneOccupancy" then
    item.target=location(state.zones[1])
+   if position then
+    local bestRank,bestDistance=math.huge,math.huge
+    local spread=goal.parameters.condition=="AllZones" or goal.parameters.condition=="DistinctZones"
+    for _,zone in state.zones do
+     local marker=location(zone)
+     if not marker then continue end
+     local members=state.presentByZone and state.presentByZone[zone] or {}
+     local rank=if not spread or table.find(members,participant) then 0 elseif #members==0 then 1 else 2
+     local x,z=marker.position.x-position.X,marker.position.z-position.Z
+     local distance=x*x+z*z
+     if rank<bestRank or (rank==bestRank and distance<bestDistance) then
+      item.target,bestRank,bestDistance=marker,rank,distance
+     end
+    end
+   end
+  elseif available and goal.kind=="DestroyTargets" and visibleAssets then
+   assetTargets(runtime.ctx,goal,state)
+   for _,asset in visibleAssets do
+    if state.targets[asset.id] and not state.counted[asset.id] and not asset.destroyed and asset.position then
+     item.target={id=asset.id,name=asset.name,position=asset.position}
+     break
+    end
+   end
   elseif available and goal.kind=="ReachCheckpoints" and not config.rules.raceEnabled then
    local runner=if subject.kind=="Team" and goal.parameters.progressScope~="Shared" then (state.runners or {})[participant] or {} else state
    local bestRoute,bestAttempt
@@ -476,6 +520,26 @@ function Goals.forTank(runtime,participant,team,limit)
  return result
 end
 
+function Goals.controlClocks(runtime)
+ local groups={}
+ for _,entry in runtime and runtime.entries or {} do
+  local goal,state,subject=entry.goal,entry.state,entry.subject
+  if goal.kind~="ZoneOccupancy" or subject.kind~="Team" or goal.parameters.duration<=0 then continue end
+  local group=groups[goal.id] or {id=goal.id,name=goal.name,teams={}}
+  groups[goal.id]=group
+  group.occupied=group.occupied or state.hasOccupants==true
+  local enabled=state.status=="Complete" or active(runtime,entry)
+  group.teams[subject.id]={time=state.controlTime or 0,
+   controlling=enabled and state.satisfied==true,contested=enabled and state.contested==true,present=state.present or 0}
+ end
+ for _,group in groups do
+  for team in runtime.ctx.config.teams do
+   if not group.teams[team] then group.teams[team]={time=0,controlling=false,contested=false,present=0} end
+  end
+ end
+ return next(groups) and groups or nil
+end
+
 function Goals.progress(runtime)
  local values={}
  for _,entry in runtime and runtime.entries or {} do
@@ -484,6 +548,7 @@ function Goals.progress(runtime)
    goalKind=entry.goal.kind,nextCheckpoint=entry.state.nextCheckpoint,sequence=entry.state.sequence,
    occupied=entry.state.occupied,requiredZones=entry.state.requiredZones,present=entry.state.present,
    requiredParticipants=entry.state.requiredParticipants,duration=entry.state.duration,completions=entry.state.completions,
+   controlTime=entry.state.controlTime,contested=entry.state.contested,
    locked=entry.state.status=="Active" and not active(runtime,entry)})
  end
  return values

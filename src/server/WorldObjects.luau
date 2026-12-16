@@ -102,6 +102,7 @@ function Objects:add(model,spec)
   assert(v.fractions.X==1 and v.fractions.Y==1 and v.fractions.Z==1,"Face profiles require full dimensions")
   geometries=Geometry.faces(Geometry.fromBox(bounds,size),v.faces,v.bases,v.walls)
   for index,geometry in geometries do
+   if spec.shape and geometry.wall then continue end -- the cap prisms already contain the volume
    local e=geometry.extents
    local body=Contacts.polygon("world:"..spec.id..":"..index,geometry.points,geometry.position.Y-e.Y,geometry.position.Y+e.Y,geometry.wall)
    if body then body.surface=geometry;table.insert(bodies,body)end

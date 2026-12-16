@@ -56,9 +56,9 @@ function Windows.open(parent,options)
   end
   if options.closed then options.closed() end
  end
- function window:close()
+ function window:close(restoreFocus)
   if closed then return end
-  finish(true)
+  finish(restoreFocus~=false)
   overlay:Destroy()
  end
  overlay.Destroying:Connect(function() finish(false) end)

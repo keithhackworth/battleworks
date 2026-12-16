@@ -171,10 +171,43 @@ function Surface:chunk(cx,cz)
  end
  if not self.overlay then
   local size=H.MarkingSize
+  local rows={}
+  local leftCell,rightCell=math.floor(chunkA.X/size),math.ceil(chunkB.X/size)-1
+  local topCell,bottomCell=math.floor(chunkA.Z/size),math.ceil(chunkB.Z/size)-1
   for key,rgb in field.markings or {} do
    local x,z=H.markingCell(key,settings.width,settings.depth)
-   local left,right=math.max(chunkA.X,x*size),math.min(chunkB.X,(x+1)*size)
-   local top,bottom=math.max(chunkA.Z,z*size),math.min(chunkB.Z,(z+1)*size)
+   if x>=leftCell and x<=rightCell and z>=topCell and z<=bottomCell then
+    rows[z]=rows[z] or {}
+    rows[z][x]=rgb
+   end
+  end
+  -- Coalesce equal-color pixels before clipping to the heightfield triangles.
+  local rectangles,previous={},{}
+  for z=topCell,bottomCell do
+   local nextRow={}
+   local row=rows[z]
+   local x=leftCell
+   while row and x<=rightCell do
+    local rgb=row[x]
+    local first=x
+    x+=1
+    if rgb==nil then continue end
+    while row[x]==rgb do x+=1 end
+    local key=first..":"..x..":"..rgb
+    local rectangle=previous[key]
+    if rectangle then rectangle.bottom=z+1
+    else
+     rectangle={left=first,right=x,top=z,bottom=z+1,rgb=rgb}
+     table.insert(rectangles,rectangle)
+    end
+    nextRow[key]=rectangle
+   end
+   previous=nextRow
+  end
+  for _,rectangle in rectangles do
+   local rgb=rectangle.rgb
+   local left,right=math.max(chunkA.X,rectangle.left*size),math.min(chunkB.X,rectangle.right*size)
+   local top,bottom=math.max(chunkA.Z,rectangle.top*size),math.min(chunkB.Z,rectangle.bottom*size)
    if left>=right or top>=bottom then continue end
    markingColor=Color3.fromRGB(math.floor(rgb/65536),math.floor(rgb/256)%256,rgb%256)
    local firstX,firstZ=H.cell(field,settings.width,settings.depth,left,top)

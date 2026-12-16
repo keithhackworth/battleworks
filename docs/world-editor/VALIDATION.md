@@ -4,7 +4,7 @@
 
 When competitive requirements are incomplete, explain the exact missing item and link to the relevant control before offering a sandbox preview of the resolved game world. Invalid geometry or a failed save requires corrective action or a clearly identified local preview.
 
-For the legacy local Studio or Team Test Arena route, require a registered playable mode and a vacant shared battlefield. Use draft marker-based team deployment with the owner's validated Motor Pool or stock tank and the supported Bunny or stationary stock options. Restart remounts the snapshot, deploys fresh temporary tanks and clears round visuals. Cleanup releases participants and restores Training Grounds. These tests make no persistent gameplay writes.
+For the legacy local Studio or Team Test Arena route, require a registered playable mode and a vacant shared battlefield. Use draft marker-based team deployment with the owner's validated Motor Pool or stock tank and the supported Bunny or stationary stock options. Restart remounts the snapshot, deploys fresh temporary tanks and clears round visuals. Cleanup releases participants and restores Training Grounds. Returning to the editor closes the previous test session. A new test can replace fully cleaned-up results left by the same host, including after importing another draft. These tests make no persistent gameplay writes.
 
 Validation distinguishes malformed data, missing setup, unavailable assets, incompatible format requirements, disabled content, and ready/playable content. It checks the exact world revision, game version, format, marker/start capacity, asset access, rule ranges, team policy, and tank/equipment deployment requirements.
 

@@ -89,7 +89,7 @@ function Dialog:hide(force)
   self.testing=nil
   task.spawn(function() pcall(self.request,"ArenaTestReturn",{matchId=id}) end)
  end
- MatchView.destroyRaceMarker(self.raceMarker);self.raceMarker=nil
+ MatchView.destroyMarker(self.raceMarker);self.raceMarker=nil
  if self.testDetailsConnection then self.testDetailsConnection:Disconnect();self.testDetailsConnection=nil end
  if self.hud then
   self.frame.Parent=self.parent
@@ -171,6 +171,7 @@ function Dialog:beginRulesLayout(detail)
 end
 
 function Dialog:endRulesLayout()
+ if self.objectiveDelete then self.objectiveDelete.root:Destroy();self.objectiveDelete=nil end
  if not self.ruleFooter then return end
  if self.ruleOnExit then self.ruleOnExit();self.ruleOnExit=nil end
  if self.ruleResize then self.ruleResize:Disconnect();self.ruleResize=nil end
@@ -431,7 +432,8 @@ function Dialog:showMatch(match,developer)
   if not self.hud then return end
   local results=match.state=="Results"
   self.frame.Size=if results then UDim2.fromScale(1,1) else UDim2.new(.45,0,if expanded then .48 else 0,if expanded then 0 else 40)
-  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.new(.55,0,0,78)
+  local clockHeight=MatchView.updateScoreBar(self.scoreBar,match) or 0
+  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.new(.55,0,0,78+clockHeight)
   self.frame.BackgroundTransparency=if results then .25 else 1
   self.panelLimit.MaxSize=if results then Vector2.new(700,730) else Vector2.new(340,350)
   self.testDetails.Visible=not results
@@ -442,7 +444,6 @@ function Dialog:showMatch(match,developer)
   self.list.Visible=results or expanded
   self.status.Visible=results or expanded
   self.close.Visible=results or expanded
-  MatchView.updateScoreBar(self.scoreBar,match)
  end
  resize()
  self:clear()

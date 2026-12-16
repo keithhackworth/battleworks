@@ -31,11 +31,7 @@ local function markerModel(parent,marker,height,editable)
  if editable then model:SetAttribute("EditorObjectId",marker.id) end
  local definition=Markers.types[marker.kind]
  local color=Color3.fromRGB(table.unpack(definition.color))
- if marker.team then
-  local hue=0
-  for index=1,#marker.team do hue=(hue*31+marker.team:byte(index))%360 end
-  color=Color3.fromHSV(hue/360,.67,.95)
- end
+ if marker.team then color=Markers.teamColor(marker.team) end
  local pose=CFrame.new(marker.position[1],height+.3,marker.position[3])*CFrame.Angles(0,-math.rad(marker.heading),0)
  local props=marker.properties
  local size=if definition.shape=="line" then Vector3.new(props.width,.2,2)
@@ -49,14 +45,20 @@ local function markerModel(parent,marker,height,editable)
   volume.CanQuery=editable
   size=Vector3.new(size.X,.2,size.Z)
  end
- if definition.shape=="scoringZone" then
+ if Markers.isArenaZone(marker) then
   size=Markers.scoringZoneSize(marker)
-  local volume=part(model,"ScoringZoneVolume",size,CFrame.new(Markers.scoringZoneCenter(marker,height))*CFrame.Angles(0,-math.rad(marker.heading),0),color,.76)
+  local right,up,back=Geometry.axes(Markers.zoneRotation(marker))
+  local frame=CFrame.fromMatrix(Markers.scoringZoneCenter(marker,height),right,up,back)
+  local volume=part(model,"ArenaZoneVolume",size,frame,color,.68)
   volume.CanQuery=editable
-  size=Vector3.new(size.X,.2,size.Z)
+  if definition.shape=="zone" then
+   volume.Shape=Enum.PartType.Cylinder
+   volume.Size=Vector3.new(size.Y,size.X,size.Z)
+   volume.CFrame=frame*CFrame.Angles(0,0,math.pi/2)
+  end
+  return model
  end
  local base=part(model,"MarkerArea",size,pose,color,.45);base.CanQuery=editable
- if definition.shape=="zone" then base.Shape=Enum.PartType.Cylinder;base.Size=Vector3.new(.2,size.X,size.Z);base.CFrame=pose*CFrame.Angles(0,0,math.pi/2) end
  if definition.shape=="configuration" or definition.shape=="groundLabel" then
   local gui=Instance.new("SurfaceGui");gui.Face=Enum.NormalId.Top;gui.Parent=base
   local text=Instance.new("TextLabel");text.Size=UDim2.fromScale(.95,.95);text.BackgroundTransparency=1
@@ -279,7 +281,7 @@ function Scene:sync(document,catalog,preview)
   local color=if entry.shape then entry.shape.color else entry.tint
   local shapeColor=color and table.concat(color,",")
   local stretchKey=if entry.stretch then table.concat(entry.stretch,",") else ""
-  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor or record.transparent~=entry.transparent or (entry.shape and record.stretchKey~=stretchKey)) then
+  if record and (record.entry.asset~=entry.asset or record.shapeColor~=shapeColor or record.transparent~=entry.transparent or (entry.shape and (record.stretchKey~=stretchKey or record.objectScale~=entry.scale))) then
    if record.badge then record.badge:Destroy();self.soundMarkers[entry.id]=nil end
    if record.trailFolder then record.trailFolder:Destroy() end
    if record.traversalMarker then record.traversalMarker:Destroy() end
@@ -357,7 +359,7 @@ function Scene:sync(document,catalog,preview)
    starts[marker.id]=true
    local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
    local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
-   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth","bottomOffset"} do table.insert(key,marker.properties[name] or 0) end
+   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth","bottomOffset","pitch","roll"} do table.insert(key,marker.properties[name] or 0) end
    key=table.concat(key,":")
    local old=self.spawnModels[marker.id]
    if not old or old.key~=key then
@@ -585,7 +587,8 @@ function Scene:updateMarkerLabels()
  for id,badge in self.markerBadges do
   local record=self.spawnModels[id]
   local ground=record.entry.position
-  local point=Vector3.new(ground[1],record.height+2,ground[3])
+  local point=if Markers.isArenaZone(record.entry) then Markers.scoringZoneCenter(record.entry,record.height)
+   else Vector3.new(ground[1],record.height+2,ground[3])
   local pixel=Math.project(self.camera.CFrame,size,point,self.camera.FieldOfView)
   badge.Visible=pixel~=nil and pixel.X>=0 and pixel.X<=size.X and pixel.Y>=0 and pixel.Y<=size.Y
   if badge.Visible then badge.Position=UDim2.fromOffset(pixel.X,pixel.Y) end
@@ -629,27 +632,43 @@ function Scene:brushFootprint(point,radius)
   if self.brushRing then self.brushRing.Parent=nil end
   return
  end
+ local segments=64
  if not self.brushRing then
   self.brushRing=Instance.new("Folder");self.brushRing.Name="TerrainBrushFootprint";self.brushLines={}
-  for i=1,28 do
+  for i=1,segments do
    local line=part(self.brushRing,"BrushEdge",Vector3.one,CFrame.new(),Color3.fromRGB(255,163,49))
    line.Material=Enum.Material.Neon;self.brushLines[i]=line
   end
  end
  if self.brushRing.Parent~=self.world then self.brushRing.Parent=self.world end
  local settings=self.document.settings
- local previous
- for i=0,28 do
-  local angle=i*2*math.pi/28
-  local x,z=point.X+math.cos(angle)*radius,point.Z+math.sin(angle)*radius
-  local p=Vector3.new(x,.18+Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z),z)
-  if previous then
-   local line=self.brushLines[i]
-   line.Size=Vector3.new(.18,.13,(p-previous).Magnitude)
-   line.CFrame=CFrame.lookAt((p+previous)*.5,p)
-   line.Transparency=if math.abs(x)>settings.width/2 or math.abs(z)>settings.depth/2 then 1 else 0
+ local function ringPoint(index)
+  local angle=index*2*math.pi/segments
+  return Vector2.new(point.X+math.cos(angle)*radius,point.Z+math.sin(angle)*radius)
+ end
+ local function surface(p)
+  return Vector3.new(p.X,.18+Heightfield.sample(settings.terrain,settings.width,settings.depth,p.X,p.Y),p.Y)
+ end
+ local previous=ringPoint(0)
+ for i,line in self.brushLines do
+  local nextPoint=ringPoint(i)
+  local delta=nextPoint-previous
+  local from,to=0,1
+  for _,axis in {"X","Y"} do
+   local half=(if axis=="X" then settings.width else settings.depth)/2
+   local start,step=previous[axis],delta[axis]
+   if math.abs(step)>1e-8 then
+    local a,b=(-half-start)/step,(half-start)/step
+    from,to=math.max(from,math.min(a,b)),math.min(to,math.max(a,b))
+   elseif math.abs(start)>half then to=-1 end
   end
-  previous=p
+  if from<to then
+   local a,b=surface(previous+delta*from),surface(previous+delta*to)
+   line.Size=Vector3.new(.18,.13,(b-a).Magnitude)
+   line.CFrame=CFrame.lookAt((a+b)*.5,b)
+   line.Transparency=0
+  else line.Transparency=1 end
+  previous=nextPoint
  end
 end
 function Scene:startPreview(spawn,valid)
@@ -695,7 +714,9 @@ function Scene:setMode(mode,rotationAxis,markerRotation)
   local prefix=if self.rotationAxis=="Pitch" then "RotatePitch" elseif self.rotationAxis=="Roll" then "RotateRoll" else "Rotate"
   local color=if self.rotationAxis=="Pitch" then Color3.fromRGB(248,105,90) elseif self.rotationAxis=="Roll" then Color3.fromRGB(85,170,255) else Color3.fromRGB(245,194,75)
   for i=1,16 do anchor(prefix..i,color) end
- elseif mode=="Scale" then anchor("Scale",Color3.fromRGB(120,232,174))
+ elseif mode=="Scale" then
+  anchor("Scale",Color3.fromRGB(120,232,174))
+  anchor("ScaleX",Color3.fromRGB(248,105,90));anchor("ScaleY",Color3.fromRGB(120,232,174));anchor("ScaleZ",Color3.fromRGB(85,170,255))
  elseif mode=="Resize" then
   anchor("ResizeX",Color3.fromRGB(248,105,90));anchor("ResizeY",Color3.fromRGB(120,232,174));anchor("ResizeZ",Color3.fromRGB(85,170,255))
  end
@@ -709,17 +730,19 @@ end
 function Scene:selection(id,distance)
  local record=id and (self.models[id] or self.spawnModels[id])
  if record and record.soundHidden then record=nil end
+ local zone=record and Markers.isArenaZone(record.entry)
+ local headingOnly=record and record.spawn and not zone
  if self.mode=="Rotate" then
-  local axis=if record and record.spawn then "Yaw" else self.requestedRotationAxis
-  if self.rotationAxis~=axis then self:setMode("Rotate",self.requestedRotationAxis,record and record.spawn) end
+  local axis=if headingOnly then "Yaw" else self.requestedRotationAxis
+  if self.rotationAxis~=axis then self:setMode("Rotate",self.requestedRotationAxis,headingOnly) end
  end
  local size=math.clamp(distance*.012,1,3)
  for _,p in self.gizmos:GetChildren() do
-  local enabled=record~=nil and (not record.spawn or (self.mode=="Move" and (p.Name~="MoveY" or Markers.canMoveGateVertically(record.entry))) or self.mode=="Rotate")
+  local enabled=record~=nil and (not record.spawn or zone or (self.mode=="Move" and (p.Name~="MoveY" or Markers.canMoveGateVertically(record.entry))) or self.mode=="Rotate")
   local axis=Math.resizeAxis(p.Name)
   if axis and record then
-   enabled=if record.spawn then Markers.raceResizeField(record.entry,axis)~=nil
-    else Document.canResize(record.item,axis,record.entry)
+   enabled=if record.spawn then zone or Markers.raceResizeField(record.entry,axis)~=nil
+    else (self.mode~="Scale" or Document.isPrimitive(record.item)) and Document.canResize(record.item,axis,record.entry)
   end
   p.Transparency=if enabled then 0 else 1;p.CanQuery=enabled
  end
@@ -746,8 +769,16 @@ function Scene:selection(id,distance)
    if pixel then label.Position=UDim2.fromOffset(pixel.X+snapLabelOffset.X,pixel.Y+snapLabelOffset.Y);label.TextColor3=p.Color end
   end
  end
- local box,bounds=Visual.measure(record.model)
- if self.mode=="Resize" and record.spawn and Markers.raceResizeField(record.entry,1) then
+ local box,bounds
+ if record.entry.shape then
+  local shape=Snap.box(record.entry)
+  box,bounds=CFrame.fromMatrix(shape.position,shape.right,shape.up,shape.back),shape.size
+ else box,bounds=Visual.measure(record.model) end
+ if zone then
+  local right,up,back=Geometry.axes(Markers.zoneRotation(record.entry))
+  box=CFrame.fromMatrix(Markers.scoringZoneCenter(record.entry,record.height),right,up,back)
+  bounds=Markers.scoringZoneSize(record.entry)
+ elseif self.mode=="Resize" and record.spawn and Markers.raceResizeField(record.entry,1) then
   local gate=record.model:FindFirstChild(if record.entry.kind=="RaceStart" then "MarkerArea" else "CheckpointVolume")
   box,bounds=gate.CFrame,gate.Size
  end
@@ -761,6 +792,9 @@ function Scene:selection(id,distance)
    local axes={box.RightVector,box.UpVector,box.LookVector*-1}
    local extents={bounds.X,bounds.Y,bounds.Z}
    offset=axes[axis]*(extents[axis]/2+size*2)
+  elseif self.localMove and (zone or Document.isPrimitive(record.item)) and self.mode=="Move" then
+   local right,up,back=Geometry.axes(if zone then Markers.zoneRotation(record.entry) else record.entry.rotation)
+   offset=({MoveX=right,MoveY=up,MoveZ=back})[code]*reach
   elseif code=="MoveY" then offset=Vector3.new(0,reach,0)
   elseif code:find("X",1,true) then offset=Vector3.new(reach,0,0)
   elseif code:find("Z",1,true) then offset=Vector3.new(0,0,reach)
@@ -768,7 +802,7 @@ function Scene:selection(id,distance)
   else
    local i=tonumber(code:match("%d+"));local a=i*math.pi/8
    local kind=if self.rotationAxis=="Pitch" then "RotatePitch" elseif self.rotationAxis=="Roll" then "RotateRoll" else "Rotate"
-   local u,v=Math.rotationBasis({rotation={record.pitch or 0,record.yaw or 0,record.roll or 0}},kind)
+   local u,v=Math.rotationBasis({rotation=if zone then Markers.zoneRotation(record.entry) else {record.pitch or 0,record.yaw or 0,record.roll or 0}},kind,self.worldRotate and (zone or Document.isPrimitive(record.item)))
    offset=(u*math.cos(a)+v*math.sin(a))*reach
   end
   p.CFrame=CFrame.new(center+offset)

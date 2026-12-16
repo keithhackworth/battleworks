@@ -53,12 +53,16 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
 	local gui=Instance.new("ScreenGui"); gui.Name="BWEditor"; gui.ResetOnSpawn=false
 	gui:SetAttribute("EditorVersion","E3.3-live")
 	gui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets; gui.DisplayOrder=30; gui.Parent=playerGui; self.gui=gui
-	local toggle=text(gui,"TextButton","ToggleBW")
-	toggle.AnchorPoint=Vector2.new(1,1); toggle.Position=UDim2.new(1,-12,1,-12); toggle.Size=UDim2.new(.27,0,0,26)
-	toggle.TextScaled=true
-	local toggleBounds=Instance.new("UISizeConstraint");toggleBounds.MaxSize=Vector2.new(194,26);toggleBounds.Parent=toggle
-	local toggleText=Instance.new("UITextSizeConstraint");toggleText.MaxTextSize=14;toggleText.Parent=toggle
-	toggle.Text="Configure Tank"; toggle.Selectable=true; self.toggle=toggle
+	Style.setTheme(gui,"Engineering")
+	local toggle,_,paintToggle=Controls.button(gui,"Configure Tank","Secondary",function()
+		if self.frame.Visible then self:requestClose();return end
+		self.frame.Visible=true
+		if self.onWorkspaceVisibility then self.onWorkspaceVisibility() end
+		if self.onSource then self.onSource() end
+		if self.programLibrary then self.programLibrary:inspect() end
+		if self.bayAvailable then self.selectConfigurationTab("Hardware") end
+	end,{touch=true})
+	toggle.Name="ToggleBW";toggle.Visible=true;self.toggle=toggle;self.paintToggle=paintToggle
 	local frame=Instance.new("Frame"); frame.Name="EditorPanel"; frame.AnchorPoint=Vector2.new(0.5,0.5)
 	frame.Position=UDim2.fromScale(0.5,0.5); frame.Size=UDim2.fromScale(0.94,0.88)
 	frame.BackgroundColor3=Palette.Window; frame.Active=true; frame.Visible=false; frame.Parent=gui; self.frame=frame
@@ -205,15 +209,6 @@ function IDE.new(playerGui,onRun,onStop,onConfigure,onSource,libraryMode)
         if not configuration then diagnostics.Text="Configuration: "..(reason or "hardware unavailable"); return end
         if onConfigure then onConfigure(configuration) end
     end)
-    connect(toggle.Activated,function()
-		if frame.Visible then self:requestClose()
-		else
-			frame.Visible=true
-   if self.onWorkspaceVisibility then self.onWorkspaceVisibility() end
-			if self.onSource then self.onSource()end
-   if self.programLibrary then self.programLibrary:inspect() end
-		end
-	end)
 	connect(run.Activated,function()
   if libraryMode then
    self.editorController:release()
@@ -286,9 +281,15 @@ end
 
 function IDE:fitAboveTouchDrive(touchRoot,driveStick)
  local function position()
-  local bottom=if touchRoot.Visible then driveStick.Size.Y.Offset+44 else 12
-  self.toggle.Position=UDim2.new(1,-12,1,-bottom)
+  local margin=Style.spacing.md
+  local bottom=if touchRoot.Visible then driveStick.Size.Y.Offset+44 else margin
+  if self.bayAvailable then
+   bottom=math.max(bottom,Style.metrics.footer+margin+Style.spacing.sm)
+  end
+  self.toggle.AnchorPoint=Vector2.new(if self.bayAvailable then .5 else 1,1)
+  self.toggle.Position=if self.bayAvailable then UDim2.new(.5,0,1,-bottom) else UDim2.new(1,-margin,1,-bottom)
  end
+ self.positionToggle=position
  table.insert(self.connections,touchRoot:GetPropertyChangedSignal("Visible"):Connect(position))
  table.insert(self.connections,driveStick:GetPropertyChangedSignal("Size"):Connect(position))
  position()
@@ -463,6 +464,12 @@ function IDE:configureWorkspace(selectBay,closeBay)
  end
  self.selectConfigurationTab=select
  self.updateBayAvailability=function(available)
+  available=available==true
+  if self.bayAvailable~=available then
+   self.bayAvailable=available
+   self.paintToggle(if available then "Primary" else "Secondary")
+   if self.positionToggle then self.positionToggle() end
+  end
   enableTabs.Appearance(available)
   if not available and host.Visible then select("BW Code") end
  end
@@ -708,6 +715,7 @@ function IDE:refreshSourceTitle()
  self.titleBar.Text=if source then source.name..(if self.dirtyDrafts[self.tankId]then " • local draft"else " • drag to move")else "BW Editor • drag to move"
 end
 function IDE:loadTankSource(source)
+ if self.programLibrary then self.programLibrary:bindTankSource(source) end
  self.loadingTankSource=true
  self.editorController:loadSource(source.text)
  self.loadingTankSource=false
@@ -721,6 +729,9 @@ function IDE:receiveTankSource(id,reading)
  self.serverSources[id]=source
  if id~=self.tankId then return end
  if self.editor.Text==source.text then
+  if source.program and self.programLibrary and not self.programLibrary:binding() and not self.editedDrafts[id] then
+   self.programLibrary:bindTankSource(source)
+  end
   self.sourceBaselines[id]=source.text;self.dirtyDrafts[id]=false
  elseif not self.dirtyDrafts[id]and not self.editedDrafts[id]then self:loadTankSource(source)else self.dirtyDrafts[id]=true end
  self:refreshSourceTitle();self:renderEditorStatus()
@@ -864,7 +875,6 @@ function IDE:update(state)
  if self.pendingRequest and (state.bwRequestId or 0)<self.pendingRequest then return end
  self.pendingRequest=nil
  if hiddenWorkspace then return end
-	self.toggle.Text="Configure Tank"
 	self.editor.TextEditable=not self.running or self.personalityRunning
  local history=self.scanOutputs[self.tankId]
  if history and history.text==nil then history.text="\n"..table.concat(history.lines,"\n") end

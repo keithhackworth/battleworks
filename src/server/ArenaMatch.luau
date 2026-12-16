@@ -130,6 +130,21 @@ function Match.forViewer(view,actor)
  local filtered=table.clone(view)
  filtered.viewers=nil
  filtered.raceViewer=viewer and viewer.id or nil
+ local function visibleRace(race)
+  if not race or not race.rows then return race end
+  local reading=table.clone(race)
+  reading.rows={}
+  for _,row in race.rows do
+   local rowView=table.clone(row)
+   if not viewer or row.id~=viewer.id or view.hideRaceCourse then
+    rowView.nextPosition=nil;rowView.nextCheckpoint=nil
+   end
+   table.insert(reading.rows,rowView)
+  end
+  return reading
+ end
+ filtered.race=visibleRace(view.race)
+ filtered.hideRaceCourse=nil
  filtered.assets=view.visibleAssets and view.visibleAssets[if view.testPossession and viewer then viewer.id else tostring(actor)]
  filtered.testPossession=nil
  filtered.visibleAssets=nil
@@ -141,6 +156,7 @@ function Match.forViewer(view,actor)
  if view.results then
   filtered.results=table.clone(view.results)
   filtered.results.goals=relevant(view.results.goals)
+  filtered.results.race=visibleRace(view.results.race)
   filtered.results.rewards=nil
   filtered.results.myReward=view.results.rewards and view.results.rewards[tostring(actor)]
  end
@@ -158,6 +174,8 @@ function Match:view(actor,controlledSlot)
   end
  end
  return Match.forViewer({testPossession=self.config.testPossession,id=self.config.id,modeName=self.config.mode.name or self.config.mode.id,run=self.run,state=self.state,round=self.round,time=self.elapsed,teamNames=self.config.teamNames,
+  hideRaceCourse=self.config.rules.raceCourseInfo=="None",
+  controlClocks=if self.results then self.results.controlClocks else Goals.controlClocks(self.goals),
   race=if self.results then self.results.race elseif self.race then self.race:view(self.roundElapsed,if self.state=="Countdown" then self.countdown else nil) else nil,roundTime=self.roundElapsed,individual=next(self.config.teams)==nil,countdown=self.countdown,scores=table.clone(self.scores or {}),presentation=self.presentation,individualScores=table.clone(self.individualScores or {}),viewers=viewers,visibleAssets=self.visibleAssets,goals=if self.results then self.results.goals else Goals.progress(self.goals),results=self.results},actor)
 end
 
@@ -274,6 +292,7 @@ function Match:finish(result,cancelled)
  collected.individualScores=table.clone(self.individualScores)
  collected.rounds=table.clone(self.roundResults)
  collected.goals=Goals.progress(self.goals)
+ collected.controlClocks=Goals.controlClocks(self.goals)
  local measurements=self.runtime.measurements
  if measurements and not cancelled then
   local measured,values=pcall(measurements,self.contextValue)

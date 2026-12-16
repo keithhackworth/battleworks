@@ -75,7 +75,7 @@ function View.new(context)
  self.selected=row(text(self.properties,"SelectedObject","Select a placed object to inspect it.",46));self.selected.Size=UDim2.new(1,-8,0,0);self.selected.AutomaticSize=Enum.AutomaticSize.Y
  self.instanceNameLabel=row(text(self.properties,"InstanceNameLabel","Name",20))
  self.instanceName=row(make("TextBox",self.properties,{Name="InstanceName",Size=UDim2.new(1,-8,0,27),Text="",PlaceholderText="Optional name",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=View.buttonColor,Font=Enum.Font.Code,TextSize=14}))
- for _,spec in {{"x","Position X"},{"y","Height Y (lowest point)"},{"z","Position Z"},{"pitch","Tilt X / pitch (degrees)"},{"yaw","Yaw Y (degrees)"},{"roll","Tilt Z / roll (degrees)"},{"scale","Uniform scale"},{"sizeX","Local width (studs)"},{"sizeY","Local height (studs)"},{"sizeZ","Local length (studs)"},{"hp","Max HP"}} do
+ for _,spec in {{"x","Position X"},{"y","Height Y (lowest point)"},{"z","Position Z"},{"pitch","Tilt X / pitch (degrees)"},{"yaw","Yaw Y (degrees)"},{"roll","Tilt Z / roll (degrees)"},{"scale","Uniform scale"},{"sizeX","Local width (studs)"},{"sizeY","Local height (studs)"},{"sizeZ","Local length (studs)"},{"scaleX","Local X factor"},{"scaleY","Local Y factor"},{"scaleZ","Local Z factor"},{"hp","Max HP"}} do
   self.fieldLabels[spec[1]]=row(text(self.properties,spec[1].."Label",spec[2],20))
   self.fields[spec[1]]=row(make("TextBox",self.properties,{Name=spec[1],Size=UDim2.new(1,-8,0,28),Text="",PlaceholderText="—",ClearTextOnFocus=false,TextColor3=ink,BackgroundColor3=Color3.fromRGB(62,73,46),TextSize=14,Font=Enum.Font.Code}))
  end
@@ -258,7 +258,7 @@ function View.new(context)
  self.brushSpeedLabel.LayoutOrder=18;self.brushSpeedLabel.Visible=false
  self.brushSpeed=make("TextBox",self.brushPanel,{Name="BrushMaxSpeed",LayoutOrder=19,Size=UDim2.new(1,-14,0,28),
   Text="",PlaceholderText="Use world terrain speed",ClearTextOnFocus=false,Visible=false})
- for i,spec in {{"radius","Brush Size (studs)",26},{"paintRadius","Paint brush radius (studs)",1},{"strength","Heaviness",24},{"falloff","Steepness (0–1)",.65},{"elevation","Flatten elevation (studs)",0},{"depth","Water / ravine depth (studs)",4}} do
+ for i,spec in {{"radius","Brush Size (studs)",26},{"paintRadius","Radius (studs)",1},{"strength","Heaviness",24},{"falloff","Steepness (0–1)",.65},{"elevation","Flatten elevation (studs)",0},{"depth","Water / ravine depth (studs)",4}} do
   local label=text(self.brushPanel,spec[1].."Label",spec[2],22);label.LayoutOrder=i*2+4
   self.brushLabels[spec[1]]=label
   self.brushFields[spec[1]]=make("TextBox",self.brushPanel,{Name=spec[1],LayoutOrder=i*2+5,Size=UDim2.new(1,-14,0,28),
@@ -475,8 +475,15 @@ function View:selection(entry,item)
  if destructible and focused~=self.regenerationDelay then self.regenerationDelay.Text=tostring(entry.regenerationDelay or Document.DefaultRegenerationDelay) end
  if entry and (entry.slot or entry.kind) then
   self.selected.Text=if entry.kind then Markers.label(entry) else "PLAYER "..entry.slot.." STARTING AREA\nRoom for three tanks"
+  local values={x=entry.position[1],z=entry.position[3],yaw=entry.heading}
+  local zone=Markers.isArenaZone(entry)
+  if zone then
+   local size=Markers.scoringZoneSize(entry)
+   values.sizeX,values.sizeY,values.sizeZ=size.X,size.Y,size.Z
+   values.scale,values.scaleX,values.scaleY,values.scaleZ=1,1,1,1
+  end
   for key,field in self.fields do
-   local n=({x=entry.position[1],z=entry.position[3],yaw=entry.heading})[key]
+   local n=values[key]
    if focused~=field then
     self.displayedFields[key]=if n then tostring(n) else ""
     field.Text=self.displayedFields[key]
@@ -484,7 +491,7 @@ function View:selection(entry,item)
    field.TextEditable=n~=nil
   end
   self.solid.Text="Ground marking • no collision";self.destructible.Text="Starting areas cannot be destroyed"
-  self.influences.Text="Move on the ground or set X/Z. Yaw sets starting direction. Delete to relocate this numbered area. All five are required to play."
+  self.influences.Text=if zone then "Move, resize, scale or rotate this zone using its handles or the inspector." else "Move on the ground or set X/Z. Yaw sets starting direction. Delete to relocate this numbered area. All five are required to play."
   return
  end
  for _,field in self.fields do field.TextEditable=true end
@@ -494,6 +501,10 @@ function View:selection(entry,item)
   local field=self.fields[key]
   field.TextEditable=entry~=nil and Document.canResize(item,axis,entry)
   if entry then values[key]=entry.bounds[axis]*entry.scale*(entry.stretch and entry.stretch[axis] or 1) end
+ end
+ for axis,key in {"scaleX","scaleY","scaleZ"} do
+  self.fields[key].TextEditable=entry~=nil and Document.canResize(item,axis,entry)
+  if entry then values[key]=if entry.stretch then entry.stretch[axis] else 1 end
  end
  for key,field in self.fields do
   if focused~=field then

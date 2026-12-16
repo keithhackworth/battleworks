@@ -126,7 +126,7 @@ function Placement.place(assets,spec,arena,destination,builtins)
   for _,n in spec.stretch do if not finite(n) or n<.001 or n>1000 then return nil,"Invalid stretch factors" end end
  end
  if spec.shape then
-  local model,bounds=Shapes.model(spec.shape,spec.stretch)
+  local model,bounds=Shapes.model(spec.shape,spec.stretch,spec.scale)
   local pose=table.clone(spec);pose.bounds=bounds
   Shapes.pose(model,pose)
   model.Name=spec.id;model.Parent=destination

@@ -213,3 +213,56 @@ do
  assert(view.prepare({id="owned",name="Scout",format="2v2",waiting=4})==setup)
  print("Arena landing preserves code entry during invitation updates and gates catalog actions")
 end
+
+do
+ local View=require("ArenaPreMatch")
+ local calls,configuration
+ local actions={
+  request=function(verb,args) calls={verb,args} end,
+  configure=function(entry,lobby) configuration={entry.tankId,lobby.id,lobby.deadline} end,
+  tankName=function() return "Scout" end,
+ }
+ local entry={format="one_vs_one",tankId="owned",fillDeadline=os.time()+30,capacity=2,members={{name="Alice",you=true}}}
+ local waiting=View.render(root,{entry=entry},nil,actions)
+ assert(waiting.label.TextSize==48 and waiting.label.Name=="Countdown" and waiting.deadline==entry.fillDeadline)
+
+ local maps={}
+ for i=1,3 do
+  maps[i]={worldName="World "..i,modeName="Game "..i,thumbnail=tostring(i),category="Team Battle",
+   format=entry.format,highlights={"Cannons only"},total=i}
+ end
+ local ballot={id="offer",phase="VoteWorld",deadline=os.time()+8,members={{name="Alice"},{name="Bob"}},
+  ballot={id="maps",voted=1,selected=1,candidates=maps}}
+ local voting=View.render(root,{entry=entry,lobby=ballot},nil,actions)
+ local choices=last("Frame","MapChoices")
+ local layout
+ for _,item in instances do if item.Parent==choices and item:IsA("UIListLayout") then layout=item end end
+ assert(last("ImageLabel","PublishedThumbnail").Image=="rbxassetid://3" and voting.label.TextSize==48)
+ for _,width in {900,330} do
+  choices.AbsoluteSize=Vector2.new(width,600)
+  choices:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+  assert(layout.FillDirection==(if width>=720 then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical))
+ end
+ last("TextButton","Vote for this map").Activated:Fire()
+ assert(calls[1]=="Vote" and calls[2].choice==3 and calls[2].ballot=="maps")
+ last("TextButton","Abstain From Vote").Activated:Fire()
+ assert(calls[2].choice==0)
+
+ local selection=table.clone(maps[2])
+ selection.rules={busDrivetrainMaximum=52,arbitraryInternalFlag="DO_NOT_DISPLAY"}
+ local first=#instances+1
+ local preparing={id="offer",phase="Prepare",deadline=os.time()+30,members={{name="Alice",ready=false}},selection=selection}
+ local preparation=View.render(root,{entry=entry,lobby=preparing},nil,actions)
+ assert(preparation.label.TextSize==48 and preparation.deadline==preparing.deadline)
+ last("TextButton","Configure Tank").Activated:Fire()
+ assert(configuration[1]=="owned" and configuration[2]=="offer" and configuration[3]==preparing.deadline)
+ last("TextButton","Ready").Activated:Fire()
+ assert(calls[1]=="Ready" and calls[2].tankId=="owned")
+ for i=first,#instances do
+  local caption=instances[i].Text
+  assert(not caption or not caption:find("DO_NOT_DISPLAY",1,true))
+  assert(not caption or not caption:find("busDrivetrainMaximum",1,true))
+ end
+ assert(require("ArenaRuleSummary").lines({arbitraryInternalFlag=true})[1]==nil)
+ print("Arena pre-match views passed countdown, ballot layout, controls, and player-readable rules checks")
+end

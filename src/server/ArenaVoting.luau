@@ -6,14 +6,14 @@ function Voting.tally(ballot)
  local counts=table.create(ballot.count,0)
  local voted=0
  for _,choice in ballot.votes do
-  counts[choice]+=1
+  if choice~=0 then counts[choice]+=1 end
   voted+=1
  end
  return counts,voted
 end
 
-function Voting.cast(ballot,user,choice)
- assert(type(choice)=="number" and choice%1==0 and choice>=1 and choice<=ballot.count,"Invalid voting candidate")
+function Voting.cast(ballot,user,choice,abstain)
+ assert(type(choice)=="number" and choice%1==0 and choice>=(if abstain then 0 else 1) and choice<=ballot.count,"Invalid voting candidate")
  ballot.votes[user]=choice
 end
 

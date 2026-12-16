@@ -130,3 +130,17 @@ assert(calls[#calls]=="cleanup failed load")
 local endImmediately=Match.new(config,{evaluate=function()return {kind="Match",result={draw=true}}end},host)
 assert(endImmediately:start() and endImmediately:step(0) and endImmediately:step(0) and endImmediately.results.draw)
 print("Arena Phase 4 lifecycle, scoped events, team assignments, test authorization, results, restart and isolation passed")
+
+
+do
+ local parent=Instance.new("Folder")
+ local camera={CFrame={RightVector=Vector3.new(1,0,0)}}
+ local position=Vector3.new(0,0,0)
+ local arrow=View.updateDirection(nil,parent,camera,position,{x=20,y=0,z=0})
+ assert(arrow.gui.Enabled and math.abs(arrow.label.Rotation-90)<.001,"the local guidance arrow points right")
+ View.updateDirection(arrow,parent,camera,position,{x=0,y=0,z=-20})
+ assert(math.abs(arrow.label.Rotation)<.001,"the same arrow follows the next objective")
+ View.updateDirection(arrow,parent,camera,position,nil)
+ assert(not arrow.gui.Enabled,"removing the applicable target hides the arrow")
+ View.destroyMarker(arrow)
+end

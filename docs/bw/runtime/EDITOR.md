@@ -22,16 +22,18 @@ Training Grounds re-entry clears the old control lease, requests, and workbench 
 
 **Programs** is the library tab in Training Grounds. The Motor Pool editor retains its **File** menu. **Open selected** copies source into the working editor and leaves the tank stopped or running its existing invocation. A dirty buffer prompts for Save, Discard or Cancel. Save updates the associated library ID, and Save As creates a separate ID. Rename, Duplicate and confirmed Delete are available in Motor Pool Inventory under BW Programs. Deleting a library copy leaves current working and running source intact. Review and replace any missing assignment before the next deployment.
 
-**Autosave as I test** is off by default. It saves the exact submitted source before Run or eligible Auto, including invalid source. A new draft asks for a name. A failed save is displayed and leaves the working copy available. Individual program revisions and the profile transaction protect newer saves.
+**Autosave as I test** is off by default. It saves the exact submitted source before Run or eligible Auto, including invalid source. A new draft asks for a name. Cancel or Escape dismisses naming and keeps the working draft. An opened program or the owner’s loaded assignment saves under its existing name and ID. A failed save leaves the working copy available and blocks submission. Individual program revisions and the profile transaction protect newer saves.
 
 The editor and library rows distinguish compatible source, warnings such as unused thread capacity or dynamic device references, and incompatibilities such as missing power, devices or thread capacity. The inspector uses parsed commands and the server-resolved tank and bus. Arena deployment retains its stricter verification for unknown requirements. An applied program can be edited and saved in every compatibility state. Saved programs survive reconnect. Unsaved editor drafts are local to the current client session.
 
-Sources and tests include `BWLibraryView`, `BWIDE`, `BWProgramLibrary`, `BWProgramCompatibility` and `PlayerTankPersistence`. Checker groups 44, 61 and 80 cover editor actions, active source isolation and profile reload.
+Sources and tests include `BWLibraryView`, `BWIDE`, `BWProgramLibrary`, `BWProgramCompatibility` and `PlayerTankPersistence`. Checker groups 44, 59, 61 and 80 cover editor actions, owned assignment identity, active source isolation and profile reload.
 
 In split view, the source scrollbar ends above the console paging row. Compact view keeps source and console separate. The gameplay workspace retains bounded log history while closed and lays out its output and diagnostics when visible.
 
 
 In Training Grounds, **Configure Tank** keeps its frame and tank title across all six tabs. In **BW Code**, File contains New, Open / Load, Save, Save As, Autosave as I test, and Load Tank Program when assigned source is available. Edit owns Undo, Redo and the Paste Align toggle. The code header shows the current program and unsaved state. Run and Stop remain in the footer.
+
+Drive onto a blue configuration pad in Manual. **Configure Tank** moves above the Manual/Auto switch and opens directly to Hardware. The HUD positions the button above the touch drive controls when they are visible.
 
 **Programs** shows saved names, revisions and compatibility with a filter. Use Program loads the working source and stays in the library. Edit in BW Code loads it and opens the source tab. Both protect unsaved work and leave execution to Run or Auto. A first save, Save As, or an unnamed autosave destination is named from the File menu.
 

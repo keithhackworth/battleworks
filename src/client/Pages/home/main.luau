@@ -1,3 +1,4 @@
+local Routes = require(script.Parent.Parent.Parent.UI.Routes)
 local Style=require(script.Parent.Parent.Parent.UI.InteractionStyle)
 local Palette=require(script.Parent.Parent.Parent.UI.Theme).palettes.Military
 local Players = game:GetService("Players")
@@ -76,7 +77,7 @@ local function button(context, parent, caption, color, action)
 end
 
 local function photo(parent, image, context, openReplay)
-	local field = openReplay ~= nil
+	local field = context ~= nil
 	local card = frame(parent, cream)
 	edge(card, 3, brass)
 	local aperture = frame(card, Color3.fromRGB(104, 143, 155))
@@ -90,12 +91,14 @@ local function photo(parent, image, context, openReplay)
 	else
 		Preview.new(aperture, field)
 	end
-	if field then
+	if openReplay then
 		local play = button(context, aperture, "▶", olive, openReplay)
 		play.Name = "OpenReplayLab"
 		play.AnchorPoint = Vector2.new(0.5, 0.5)
 		play.Position = UDim2.fromScale(0.5, 0.5)
 		play.Size = UDim2.fromOffset(49, 49)
+	end
+	if field then
 		local caption = text(card, "River Crossing", 17, { font = Enum.Font.GothamMedium })
 		caption.Position = UDim2.new(0, 10, 1, -30)
 		caption.Size = UDim2.new(1, -20, 0, 27)
@@ -337,7 +340,7 @@ local function mount(context)
 	context.scope:add(player:GetAttributeChangedSignal("BattleWorksAssignedTank"):Connect(updateAssignment))
 	updateAssignment()
 
-	local function openReplay() route("replay_lab") end
+	local openReplay = if Routes.disabled.replay_lab then nil else function() route("replay_lab") end
 	local crossing = context.assets.get("home/river-crossing.png")
 	local field = photo(personnel, crossing, context, openReplay)
 	field.Rotation = -3
@@ -392,13 +395,15 @@ local function mount(context)
 	replay.Rotation = -4
 	local personnelActions = {
 		button(context, personnel, "MOTOR POOL", olive, function() route("motor_pool") end),
-		button(context, personnel, "REPLAY LAB", cream, function() route("replay_lab") end),
 		button(context, personnel, "TRAINING GROUNDS", Color3.fromRGB(244, 173, 64), function() route("battle") end),
 	}
 	local debriefActions = {
-		button(context, debrief, "OPEN REPLAY LAB", olive, function() route("replay_lab") end),
 		button(context, debrief, "NEXT MISSION", Color3.fromRGB(244, 173, 64), function() route("battle") end),
 	}
+	if openReplay then
+		table.insert(personnelActions,2,button(context,personnel,"REPLAY LAB",cream,openReplay))
+		table.insert(debriefActions,1,button(context,debrief,"OPEN REPLAY LAB",olive,openReplay))
+	end
 	show("Personnel")
 
 	local function resize()

@@ -1,5 +1,6 @@
 local Shared=game.ReplicatedStorage.Shared
 local Markers=require(Shared.GameplayMarkers)
+local Geometry=require(Shared.WorldObjectGeometry)
 local Height=require(Shared.WorldHeightfield)
 local Volumes=require(script.Parent.ArenaCheckpoints)
 local Zones={}
@@ -12,10 +13,10 @@ function Zones.volumes(config,kinds)
   if not kinds[marker.kind] or (marker.modeId and marker.modeId~=config.mode.id) then continue end
   local ground=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
   local checkpoint=marker.kind=="RaceCheckpoint"
-  local heading=math.rad(marker.heading)
   local half=(if checkpoint then Markers.checkpointSize(marker) else Markers.scoringZoneSize(marker))/2
+  local right,up,back=Geometry.axes(Markers.zoneRotation(marker))
   byId[marker.id]={id=marker.id,center=if checkpoint then Vector3.new(marker.position[1],ground+half.Y,marker.position[3])
-   else Markers.scoringZoneCenter(marker,ground),cosine=math.cos(heading),sine=math.sin(heading),half=half}
+   else Markers.scoringZoneCenter(marker,ground),right=right,up=up,back=back,half=half}
  end
  return byId
 end

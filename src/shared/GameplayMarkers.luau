@@ -11,6 +11,11 @@ local function number(label,default,min,max,integer)
  return {label=label,kind="number",default=default,min=min,max=max,integer=integer}
 end
 
+local zoneWidth=number("Zone width",24,1,1000)
+local zoneHeight=number("Zone height",12,1,500)
+local zoneDepth=number("Zone depth",24,1,1000)
+local tiltX={label="Tilt X",kind="number",min=-360,max=360,optional=true}
+local tiltZ={label="Tilt Z",kind="number",min=-360,max=360,optional=true}
 local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
 
 Markers.order={"LegacyStart","TeamSpawn","TeamSpawnGroup","IndividualSpawn","SpecificTankStart","RaceStart","RaceCheckpoint","RaceFinish","RaceRecovery","ObjectiveZone","ScoringZone","OccupancyZone","GroundLabel","ConfigurationZone"}
@@ -30,17 +35,26 @@ Markers.types={
  ConfigurationZone={label="Training configuration zone",placement="terrain",shape="configuration",color={57,149,239},fields={
   zoneWidth=number("Zone width",22,4,200),zoneDepth=number("Zone depth",22,4,200)}},
  ScoringZone={label="Scoring zone",placement="terrain",shape="scoringZone",color={242,112,99},fields={
-  modeId=mode,width=number("Zone width",24,1,1000),depth=number("Zone depth",24,1,1000),height=number("Zone height",12,1,500),
+  modeId=mode,width=zoneWidth,depth=zoneDepth,height=zoneHeight,pitch=tiltX,roll=tiltZ,
   bottomOffset=number("Bottom offset from support",0,-1000,1000)}},
  OccupancyZone={label="Occupancy zone",placement="terrain",shape="scoringZone",color={113,217,184},fields={
-  modeId=mode,width=number("Zone width",24,1,1000),depth=number("Zone depth",24,1,1000),height=number("Zone height",12,1,500),
+  modeId=mode,width=zoneWidth,depth=zoneDepth,height=zoneHeight,pitch=tiltX,roll=tiltZ,
   bottomOffset=number("Bottom offset from support",0,-1000,1000)}},
- ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Radius",12,1,100)}},
+ ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Legacy radius",12,1,100),pitch=tiltX,roll=tiltZ,
+  width={label="Zone width",kind="number",min=1,max=1000,optional=true},
+  height={label="Zone height",kind="number",min=1,max=500,optional=true},
+  depth={label="Zone depth",kind="number",min=1,max=1000,optional=true}}},
 }
 
 for _,kind in Markers.order do
  local fields=Markers.types[kind].fields
  if fields then fields.elevation=elevation end
+end
+
+function Markers.teamColor(team)
+ local hue=0
+ for index=1,#team do hue=(hue*31+team:byte(index))%360 end
+ return Color3.fromHSV(hue/360,.67,.95)
 end
 
 function Markers.spawnXZ(marker,index)
@@ -146,13 +160,24 @@ function Markers.checkpointPose(marker,ground)
  return CFrame.new(marker.position[1],ground+size.Y/2,marker.position[3])*CFrame.Angles(0,-math.rad(marker.heading),0)
 end
 
+Markers.zoneDimensions={"width","height","depth"}
+
+function Markers.isArenaZone(marker)
+ return marker and (marker.kind=="ScoringZone" or marker.kind=="OccupancyZone" or marker.kind=="ObjectiveZone")
+end
+
 function Markers.scoringZoneSize(marker)
  local p=marker.properties
- return Vector3.new(p.width,p.height,p.depth)
+ local diameter=(p.radius or 12)*2
+ return Vector3.new(p.width or diameter,p.height or 1,p.depth or diameter)
+end
+
+function Markers.zoneRotation(marker)
+ return {marker.properties.pitch or 0,-marker.heading,marker.properties.roll or 0}
 end
 
 function Markers.scoringZoneCenter(marker,ground)
- return Vector3.new(marker.position[1],ground+marker.properties.bottomOffset+marker.properties.height/2,marker.position[3])
+ return Vector3.new(marker.position[1],ground+(marker.properties.bottomOffset or 0)+Markers.scoringZoneSize(marker).Y/2,marker.position[3])
 end
 
 function Markers.list(document)

@@ -39,6 +39,8 @@ local BattlefieldCamera = require(script.Parent.BattlefieldCamera)
 local CameraDebug = require(script.Parent.CameraDebug)
 local AudioListener = require(script.Parent.BattleAudioListener)
 local states, renderers = {}, {}
+local MatchView=require(script.Parent.shell.ArenaMatchView)
+local guidance,arrow
 local player = Players.LocalPlayer
 local selectedId=if royale then nil else tostring(player.UserId)
 local battleState={}
@@ -115,7 +117,12 @@ if not royale then
   selectTank:FireServer(if previous then "SandboxPrevious" else "SandboxNext")
  end)
 end
-bwRuntimeState.OnClientEvent:Connect(function(id,reading) if active and (not royale or (driving and id==selectedId and reading.controlEpoch==controlEpoch)) then ide:receiveRuntime(id,reading) end end)
+bwRuntimeState.OnClientEvent:Connect(function(id,reading)
+ if not active or (royale and (not driving or id~=selectedId or reading.controlEpoch~=controlEpoch)) then return end
+ if reading.objectiveDirection then guidance={target=reading.objectiveDirection,generation=reading.generation}
+ elseif reading.generation~=nil then guidance=nil end
+ ide:receiveRuntime(id,reading)
+end)
 local resetButton=Instance.new("TextButton")
 resetButton.Name="ResetBattle"; resetButton.Text="Reset Battle"
 resetButton.AnchorPoint=Vector2.new(1,0); resetButton.Position=UDim2.new(1,-8,0,204)
@@ -261,6 +268,8 @@ RunService:BindToRenderStep("BattleWorksFrame", Enum.RenderPriority.Camera.Value
  if royale and (not driving or not own or own.controlEpoch~=controlEpoch)then own=nil end
  local listeningTank=own and own.health>0 and not own.waitingForSpawn and renderers[selectedId]
  AudioListener.set(if listeningTank then listeningTank.chassis else nil,selectedId)
+ local target=guidance and own and guidance.generation==own.generation and guidance.target
+ arrow=MatchView.updateDirection(arrow,gui.Parent,camera,listeningTank and listeningTank.position,target)
 	if speedDebug then speedDebug:update(own) end
 	ide:update(own)
 	if not royale or driving then
@@ -334,6 +343,7 @@ function self:setActive(enabled)
   if royale and own and own.controlEpoch~=controlEpoch then own=nil end
   updateInput(own)
  else
+  guidance=nil;MatchView.destroyMarker(arrow);arrow=nil
   AudioListener.set(nil)
   updateConfiguration(nil)
   controller:setExternalControl(true); controller:release(); controller:takeOrbitDelta(false); ide:close()
@@ -394,6 +404,7 @@ function self:setControl(reading,reapply)
   if not nextId then releaseTankFocus() end
   return true
  end
+ guidance=nil;MatchView.destroyMarker(arrow);arrow=nil
  closeConfiguration();updateConfiguration(nil)
  controller:setExternalControl(true);controller:release();controller:takeOrbitDelta(false);ide:close()
  if driving then restoreCharacterCamera()end

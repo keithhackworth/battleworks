@@ -93,3 +93,36 @@ do
  parent:Destroy()
  print("World paint keeps arbitrary colors on sloped terrain without adding collision")
 end
+
+do
+ local H=require("WorldHeightfield")
+ local Surface=require("WorldTerrainSurface")
+ local point=Vector3.zero
+ for _,radius in {1,30,100} do
+  local field=H.new(230,230)
+  field.traction={Grass=25}
+  local heights=field.heights
+  local dirty,limited=H.mark(field,230,230,point,radius,0xABC123)
+  local count=0
+  for _ in field.markings do count+=1 end
+  local expected=if radius==1 then 1 elseif radius==30 then 716 else 7860
+  assert(count==expected and next(dirty) and not limited,"paint covers the selected radius")
+  assert(field.heights==heights and field.traction.Grass==25 and not field.paint and not field.water)
+  H.validate(field,230,230)
+  if radius==100 then
+   local parent=Instance.new("Folder")
+   local renderer=Surface.new(parent,{width=230,depth=230,terrain=field,ground={material="Grass",color={100,112,86}}},true)
+   renderer:all()
+   local paintParts=0
+   for _,part in renderer.folder:GetChildren() do
+    if part.Name=="WorldPaint" then
+     assert(not part.CanQuery and not part.CanCollide)
+     paintParts+=1
+    end
+   end
+   assert(paintParts>0 and paintParts<count/2,"large solid paint coalesces before rendering")
+   renderer:destroy();parent:Destroy()
+  end
+ end
+ print("World paint verifies 1, 30 and 100 stud coverage and merged gameplay rendering")
+end

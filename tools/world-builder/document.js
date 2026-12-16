@@ -50,6 +50,10 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   OccupancyZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
   ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
  };
+ for(const kind of ["ScoringZone","OccupancyZone","ObjectiveZone"]) {
+  Object.assign(markerTypes[kind].properties,{pitch:[-360,360,false,true],roll:[-360,360,false,true]});
+ }
+ Object.assign(markerTypes.ObjectiveZone.properties,{width:[1,1000,false,true],height:[1,500,false,true],depth:[1,1000,false,true]});
  for(const definition of Object.values(markerTypes))definition.properties.elevation=[-2000,2000,false,true];
  const unique=(entry,at)=>{
   arenaId(entry.id,at+'.id');
@@ -123,7 +127,7 @@ function validate(input,items){
   keys(terrain,['version','columns','rows','heights','paint','water','traction','tractionCells','markings','speed','speedCells'],'settings.terrain');
   if (terrain.markings !== undefined) {
    const cells=terrain.markings;
-   if (!cells || typeof cells!=='object' || Array.isArray(cells) || Object.keys(cells).length>1024) fail('settings.terrain.markings','invalid paint layer');
+   if (!cells || typeof cells!=='object' || Array.isArray(cells) || Object.keys(cells).length>10000) fail('settings.terrain.markings','invalid paint layer');
    for (const [key,color] of Object.entries(cells)) {
     const [x,z]=key.split(':').map(Number);
     if (!Number.isInteger(x) || !Number.isInteger(z) || key!==`${x}:${z}` ||

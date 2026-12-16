@@ -36,6 +36,20 @@ function Config.editDefinition(game)
  return definition
 end
 
+function Config.deleteGoal(game,id)
+ local goals=Config.editDefinition(game).goals or {}
+ for index,goal in goals do
+  if goal.id~=id then continue end
+  table.remove(goals,index)
+  for _,other in goals do
+   local prerequisite=table.find(other.dependsOn or {},id)
+   if prerequisite then table.remove(other.dependsOn,prerequisite) end
+  end
+  return true
+ end
+ return false
+end
+
 function Config.requirement(game,id,name,capability,cardinality)
  local definition=Config.editDefinition(game)
  definition.objectiveRequirements=definition.objectiveRequirements or {}
@@ -200,7 +214,7 @@ function Config.readiness(document,game,schema,defaults)
    local requirement=requirements[id]
    if not requirement then goalIssue("A target group is missing. Remove unavailable target group, then use Add target group and bind compatible targets.")
    elseif targets and (not table.find(targets.capabilities,requirement.capability)
-    or (targets.cardinalities and not table.find(targets.cardinalities,requirement.cardinality))) then
+    or (targets.cardinalities and not targets.cardinalities[requirement.cardinality])) then
     goalIssue("Remove target group "..requirement.name.." and use Add target group to choose a compatible replacement.")
    end
   end
@@ -215,7 +229,7 @@ function Config.readiness(document,game,schema,defaults)
    if Objectives.checkpointRepetition(params)=="Alternating" and params.direction~="Both" then
     goalIssue("Route repetition is Alternating. Allow both directions or choose a different repetition setting.")
    end
-   if goal.endsMatch and not params.completeGoal then
+   if goal.endsMatch and params.completeGoal==false then
     goalIssue("Can finish the match is On. Turn on goal completion or turn off Can finish the match.")
    end
   end

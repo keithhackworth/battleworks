@@ -2,10 +2,14 @@ local Preview=require("TankInspectionPreview")
 local Page=require("MotorPoolView")
 local Assemblies=require("VehicleAssemblies")
 local previewCalls={}
+local failPaintRefresh=false
 Preview.new=function(parent,model,assembly,paint,thumbnail,onSelect)
  local preview={model=model,paint=paint,thumbnail=thumbnail,onSelect=onSelect}
  function preview:focusComponent() end
- function preview:setPaint(value) self.paint=value end
+ function preview:setPaint(value)
+  if failPaintRefresh then failPaintRefresh=false;error("injected preview failure") end
+  self.paint=value
+ end
  function preview:destroy() self.destroyed=true end
  table.insert(previewCalls,preview)
  return preview
@@ -47,9 +51,12 @@ local lastSaved
 local packageRecord,failPackageApply,readsAfterPackage
 local libraryCollection,fleetSaved
 local requestCount=0
+local publicPhase,assignedMatch
 local network={}
 local remote={InvokeServer=function(_,action,id,draft)
  requestCount+=1
+ if action=="ArenaPublicState" then return {ok=publicPhase~=nil,entry=publicPhase~=nil,lobby=publicPhase and {id="timed-preparation",phase=publicPhase}} end
+ if action=="ArenaPrivateState" then return {ok=true,lobby=assignedMatch and {match={id=assignedMatch,state="Countdown"}}} end
  if action=="ReadMotorPool" then return {ok=true,tanks=roster(),
   inventory={{id="gatling",catalogId="weapon.gatling"},{id="cannon",catalogId="weapon.cannon"},{id="cannon_spare",catalogId="weapon.cannon",assigned={id="second",name="Comet",slot="Weapon"}}},programs={{id="practice",name="Practice"}}} end
  if action=="SaveFleetTheme" then fleetSaved=clone(id);return {ok=true,paint=id} end
@@ -83,7 +90,7 @@ local remote={InvokeServer=function(_,action,id,draft)
  if action=="ValidateOwnedTank" then return {ok=true} end
  if action=="SaveMotorPoolConfiguration" then
   assert(draft.revision==tank.revision)
-  tank.bus=clone(draft.bus);tank.paint=clone(draft.paint);tank.revision+=1
+  tank.bus=clone(draft.bus);tank.paint=clone(draft.paint or tank.paint);tank.revision+=1
   if draft.equipment and next(draft.equipment) then
    tank.equipment=clone(draft.equipment)
    tank.assembly.Weapon=if tank.equipment.Weapon=="spare" then "weapon.gatling" else "weapon.cannon"
@@ -96,12 +103,14 @@ end}
 function network:FindFirstChild() return remote end
 game.ReplicatedStorage.FindFirstChild=function() return network end
 
-local destination
+local destination,confirmNavigation
 local function enter(params,onNavigationPreference)
  local resources={}
  local scope={add=function(_,resource) table.insert(resources,resource) end}
  local content=Instance.new("Frame");content.Name="MotorPoolTestContent"
- Page.mount({content=content,scope=scope,params=params,setNavigationPreference=onNavigationPreference,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}})
+ local context={content=content,scope=scope,params=params,setNavigationPreference=onNavigationPreference,router={navigate=function(_,route,params) destination={route=route,params=params};return true end}}
+ Page.mount(context)
+ confirmNavigation=context.confirmNavigation
  return function()
   for index=#resources,1,-1 do
    local resource=resources[index]
@@ -169,6 +178,7 @@ for _,slot in {"Chassis","Drivetrain","Mobility","Turret","Weapon","Computer","B
  table.insert(tank.inventory,{id=tank.equipment[slot],catalogId=tank.assembly[slot],assigned={id="first",slot=slot}})
 end
 table.insert(tank.inventory,{id="spare",catalogId="weapon.gatling"})
+table.insert(tank.inventory,{id="comet_weapon",catalogId="weapon.cannon",assigned={id="second",name="Comet",slot="Weapon"}})
 tank.programs={{id="alternate",name="Alternate"}}
 close=enter({tankId="first"})
 find("OwnedTank").Activated:Fire() -- Comet or no-op if already selected.
@@ -196,6 +206,8 @@ assert(not find("MasterList").Visible and find("DetailList").Visible)
 find("EquipmentCategories").Activated:Fire()
 assert(find("MasterList").Visible and not find("DetailList").Visible)
 find("Installed_Weapon").Activated:Fire()
+assert(find("Equipment_comet_weapon").Text:find("Comet · Weapon",1,true),"compact equipment rows show the donor tank and slot")
+assert(find("Equipment_comet_weapon").AutomaticSize==Enum.AutomaticSize.Y)
 root.AbsoluteSize=Vector2.new(1050,720)
 root:GetPropertyChangedSignal("AbsoluteSize"):Fire()
 assert(find("MasterList").Visible and find("DetailList").Visible)
@@ -274,9 +286,38 @@ end
 close=enter({arenaLobby="still-preparing",tankId="first",deadline=os.time()-1,
  selection={modeName="Team Deathmatch",worldName="Fixture field",rules={equipment="CannonOnly",duration=300}}})
 assert(find("ArenaPreparation").Text:find("Preparation ended") and find("ArenaPreparation").Text:find("Fixture field"))
+assert(find("Countdown").Text=="0" and find("Countdown").TextSize==48)
 assert(find("TestTrainingGrounds").Text=="Return to Arena" and find("TankName").Text=="Merlin")
 find("ReturnMotorPoolWorkspace").Activated:Fire()
 assert(destination.route=="competitions" and destination.params.tankId=="first" and destination.params.arenaLobby=="still-preparing")
+close()
+local originalTime=os.time
+local now=originalTime()
+os.time=function() return now end
+publicPhase="Prepare"
+assignedMatch=nil
+close=enter({arenaLobby="timed-preparation",tankId="first",deadline=now+30,
+ selection={modeName="Team Battle",worldName="Fixture field",rules={equipment="CannonOnly"}}})
+assert(find("Countdown").Text=="30")
+find("Appearance").Activated:Fire()
+find("primary").Text="#113355"
+find("primary"):GetPropertyChangedSignal("Text"):Fire()
+local saved=record.first.paint and record.first.paint.primary
+now+=30
+publicPhase="Allocating"
+assignedMatch="timed-preparation"
+heartbeat:Fire()
+assert(destination and destination.route=="competitions" and destination.params.arenaLobby=="timed-preparation")
+assert((record.first.paint and record.first.paint.primary)==saved,"automatic match handoff leaves the draft uncommitted")
+close()
+os.time=originalTime
+publicPhase=nil
+assignedMatch=nil
+close=enter({tankId="first"})
+find("Appearance").Activated:Fire()
+assert(find("primary").Text=="#113355","unapplied Arena configuration survives in Motor Pool")
+find("CloseTankConfiguration").Activated:Fire()
+find("Discard changes").Activated:Fire()
 close()
 local preferences={}
 close=enter({arenaFormat="two_vs_two",tankId="first"},function(value) table.insert(preferences,value) end)
@@ -361,6 +402,20 @@ do
     allocations={drivetrain=20,turret=20,weapon=20,scanners=20},tuning={weapon=.5,scanners=.5},
    },profile,profile.Computer.Tier)))
    close=enter({tankId="first"})
+   if class=="Bunny" and mobility=="mobility.tracks" then
+    find("Equipment").Activated:Fire()
+    find("Installed_sensor180").Activated:Fire()
+    assert(find("Equipment_sensor0").Text:find("This tank · Scanner 0°",1,true),"a mounted scanner shows its current slot")
+    find("Equipment_sensor0").Activated:Fire()
+    find("EquipSelected").Activated:Fire()
+    assert(find("EquipSelected").Text=="Confirm move" and not find("ApplyTankConfiguration").Active)
+    find("EquipSelected").Activated:Fire()
+    assert(find("Installed_sensor0").Text:find("Not installed",1,true))
+    find("Installed_sensor0").Activated:Fire()
+    assert(find("Equipment_sensor0").Text:find("This tank · Scanner 180°",1,true),"assignment follows the draft move")
+    find("CloseTankConfiguration").Activated:Fire()
+    find("Discard changes").Activated:Fire()
+   end
    find("Bus").Activated:Fire()
    local count=profile.Computer.threads
    for bus=1,count do assert(find("Bus"..bus),"installed bus is visible in the workbench") end
@@ -377,10 +432,56 @@ do
      if item.Parent==row and item.Text=="Move to bus ›" then item.Activated:Fire();break end
     end
     local picker=find("Destination")
-    for _,item in made do
-     if item.Parent and item.Parent.Parent==picker and item.Text==tostring(count) then item.Activated:Fire();break end
+    local root=find("MotorPoolTestContent")
+    assert(picker.Parent==root and root:GetAttribute("BattleWorksRouteModal"),"bus options own a separate modal")
+    local options=find("Bus "..count).Parent
+    for bus=1,count do assert(find("Bus "..bus).Parent==options) end
+    assert(find("Close").Parent~=options,"the close control is in the fixed header")
+    if count==8 then
+     local grid
+     for _,child in made do if child.Parent==options and child.ClassName=="UIGridLayout" then grid=child end end
+     for _,width in {190,380} do
+      options.AbsoluteSize=Vector2.new(width,200)
+      options:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+      local cell=grid.CellSize.X
+      local columns=grid.FillDirectionMaxCells
+      assert(columns>=1 and columns<=4 and cell.Scale*width+cell.Offset<=width,
+       "bus choices reflow within compact and desktop modal widths")
+     end
     end
-    find("ApplyTankConfiguration").Activated:Fire()
+    find("Close").Activated:Fire()
+    assert(not root:GetAttribute("BattleWorksRouteModal"),"dismissing the selector releases navigation")
+    for _,item in made do
+     if item.Parent==row and item.Text=="Move to bus ›" then item.Activated:Fire();break end
+    end
+    find("Bus "..count).Activated:Fire()
+    assert(not root:GetAttribute("BattleWorksRouteModal"),"assignment releases navigation")
+    if count==8 then
+     local originalBus,firstAmount=record.bus.wiring and record.bus.wiring.sensor0.bus,record.bus.wiring and record.bus.wiring.sensor0.allocation
+     assert(originalBus and firstAmount>0)
+     local dot0,dot315=find("ScannerDot0"),find("ScannerDot315")
+     dot0.Activated:Fire(Enum.UserInputType.MouseButton1)
+     dot315.Activated:Fire(Enum.UserInputType.Touch)
+     assert(dot0.Text=="+" and dot315.Text=="+","the radial graph reflects clicks and taps immediately")
+     local segment
+     for _,item in made do
+      if item.Name=="sensor0" and item.Parent and item.Parent.Name=="Bandwidth" then segment=item end
+     end
+     assert(segment and segment.Size.X.Scale==0,"the scanner immediately stops using bus capacity")
+     find("ApplyTankConfiguration").Activated:Fire()
+     assert(record.bus.wiring.sensor0.allocation==0 and record.bus.wiring.sensor315.allocation==0)
+     close()
+     close=enter({tankId="first"})
+     find("Bus").Activated:Fire()
+     assert(find("ScannerDot0").Text=="+" and find("ScannerDot315").Text=="+")
+     find("ScannerDot0").Activated:Fire()
+     find("ScannerDot315").Activated:Fire()
+     find("ApplyTankConfiguration").Activated:Fire()
+     assert(record.bus.wiring.sensor0.bus==originalBus and record.bus.wiring.sensor0.allocation>0
+      and record.bus.wiring.sensor315.allocation>0)
+    else
+     find("ApplyTankConfiguration").Activated:Fire()
+    end
     assert(record.bus.wiring.drivetrain.bus==count,"the workbench saves a real assignment to the last bus")
    end
    close()
@@ -440,6 +541,19 @@ do
  colorField.Text="#123456"
  find("SaveFleetTheme").Activated:Fire()
  assert(fleetSaved.primary=="123456","fleet controls submit only a normalized palette")
+ for cycle,hex in {"112244","223355","334466"} do
+  find("Appearance_first").Activated:Fire()
+  find("primary").Text="#"..hex
+  find("primary"):GetPropertyChangedSignal("Text"):Fire()
+  failPaintRefresh=cycle==2
+  find("ApplyTankConfiguration").Activated:Fire()
+  assert(record.first.paint.primary==hex,"Individual Paint commit survives a preview refresh failure")
+  find("ReturnMotorPoolWorkspace").Activated:Fire()
+  assert(find("Fleet_primary").Parent~=nil and find("MotorPoolWorkspace").Visible)
+  local navigated=false
+  confirmNavigation(function() navigated=true end)
+  assert(navigated,"returning to Fleet Themes releases shell navigation")
+ end
  done()
  print("Motor Pool workspace navigation, equipment handoff, cross-category package selection, and fleet palette passed")
 end

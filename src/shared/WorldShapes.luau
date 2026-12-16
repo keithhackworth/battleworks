@@ -63,7 +63,20 @@ function Shapes.compile(shape)
   end
   assert(clipped,"Simplify the outline or remove collinear corners")
  end
- return {width,shape.thickness,depth},faces
+ local walls={}
+ for _,face in faces do
+  local a,b,c=table.unpack(face)
+  table.insert(walls,{{a[1],-.5,a[3]},{c[1],-.5,c[3]},{b[1],-.5,b[3]}})
+ end
+ for index,a in shape.points do
+  local b=shape.points[index%#shape.points+1]
+  if sum<0 then a,b=b,a end
+  local lowA,highA={a[1]/width,-.5,a[2]/depth},{a[1]/width,.5,a[2]/depth}
+  local lowB,highB={b[1]/width,-.5,b[2]/depth},{b[1]/width,.5,b[2]/depth}
+  table.insert(walls,{lowA,highA,lowB})
+  table.insert(walls,{lowB,highA,highB})
+ end
+ return {width,shape.thickness,depth},faces,walls
 end
 
 function Shapes.draft(kind,points,color,thickness)
@@ -102,24 +115,21 @@ function Shapes.isRectangle(shape,bounds)
 end
 
 function Shapes.pose(model,spec)
- if model:GetScale()~=spec.scale then model:ScaleTo(spec.scale) end
  local b=spec.bounds
  local f=spec.stretch or {1,1,1}
  local box=Geometry.from({spec.position.X,spec.position.Y,spec.position.Z},{spec.rotation.X,spec.rotation.Y,spec.rotation.Z},{b[1]*f[1],b[2]*f[2],b[3]*f[3]},spec.scale)
  model:PivotTo(CFrame.fromMatrix(box.position,box.right,box.up,box.back))
- if spec.stretch then
-  model:FindFirstChild("ShapeFace").Size=Vector3.new(b[1]*f[1],b[2]*f[2],b[3]*f[3])*spec.scale
- end
 end
 
-function Shapes.model(shape,stretch)
+function Shapes.model(shape,stretch,scale)
  local bounds,faces=Shapes.compile(shape)
  local model=Instance.new("Model")
  model.WorldPivot=CFrame.new()
- if stretch then
-  assert(Shapes.isRectangle(shape,bounds),"Only drawn rectangles support independent resizing")
+ local f=stretch or {1,1,1}
+ if Shapes.isRectangle(shape,bounds) then
   local part=Instance.new("Part")
   part.Name="ShapeFace"
+  part.Size=Vector3.new(bounds[1]*f[1],bounds[2]*f[2],bounds[3]*f[3])*scale
   part.CFrame=CFrame.new()
   part.Color=Color3.fromRGB(table.unpack(shape.color))
   part.Anchored=true;part.CanCollide=false;part.CanTouch=false;part.CanQuery=false
@@ -132,9 +142,10 @@ function Shapes.model(shape,stretch)
   p.Size=size;p.CFrame=pose;p.Color=Color3.fromRGB(table.unpack(shape.color))
   p.Anchored=true;p.CanCollide=false;p.CanTouch=false;p.CanQuery=false;p.Parent=model
  end
+ local width,height,depth=bounds[1]*f[1]*scale,bounds[2]*f[2]*scale,bounds[3]*f[3]*scale
  for _,face in faces do
   local a,b,c=table.unpack(face)
-  a,b,c=Vector3.new(a[1]*bounds[1],0,a[3]*bounds[3]),Vector3.new(b[1]*bounds[1],0,b[3]*bounds[3]),Vector3.new(c[1]*bounds[1],0,c[3]*bounds[3])
+  a,b,c=Vector3.new(a[1]*width,0,a[3]*depth),Vector3.new(b[1]*width,0,b[3]*depth),Vector3.new(c[1]*width,0,c[3]*depth)
   local ab,ac,bc=b-a,c-a,c-b
   if ab.Magnitude>ac.Magnitude and ab.Magnitude>bc.Magnitude then a,b,c=c,a,b
   elseif ac.Magnitude>bc.Magnitude then a,b,c=b,a,c end
@@ -143,8 +154,8 @@ function Shapes.model(shape,stretch)
   local up=back:Cross(right)
   local size=(a-b):Dot(up)
   local split=b+back*(a-b):Dot(back)
-  wedge(Vector3.new(bounds[2],size,(split-b).Magnitude),CFrame.fromMatrix((a+b)*.5,right,up,back))
-  wedge(Vector3.new(bounds[2],size,(c-split).Magnitude),CFrame.fromMatrix((a+c)*.5,right*-1,up,back*-1))
+  wedge(Vector3.new(height,size,(split-b).Magnitude),CFrame.fromMatrix((a+b)*.5,right,up,back))
+  wedge(Vector3.new(height,size,(c-split).Magnitude),CFrame.fromMatrix((a+c)*.5,right*-1,up,back*-1))
  end
  return model,bounds
 end

@@ -114,6 +114,7 @@ function Screen.new(context)
  end
  workbench=Workbench.new(workspace,connect,{
   scroll=bay and view.content,
+  pickerParent=view.frame,
   allowCompactStack=context.embedded==true,
   backgroundColor=bay and Color3.fromRGB(16,35,51),
   panelColor=bay and Color3.fromRGB(31,52,68),
@@ -143,7 +144,14 @@ function Screen.new(context)
    return true
   end,
   scannerPlacement=function(angle,place)
-   local ok,message=Hardware.placeScanner(draft,busConfig(),angle,place)
+   local config=busConfig()
+   local ok,message
+   if config.wiring then
+    local devices=Allocation.editorDevices(draft,config,Hardware.RetaliatorMesh.Properties.MinimumAllocation)
+    local id="sensor"..angle
+    ok,message=Allocation.toggleScanner(draft,devices,id,place,Hardware.default(config.tier,profile).devices[id].allocation)
+    if ok then draft.wiring=Hardware.captureWiring(devices) end
+   else ok,message=Hardware.placeScanner(draft,config,angle,place) end
    if not ok then return false,message end
    actual=nil;status.Text="";renderBus();updateApply()
    return true
@@ -491,7 +499,7 @@ function Screen.new(context)
     Bus=ready,
     Appearance=ready and (choice.canEditPaint==true or choice.canRename==true),
    },confirming)
-   if active~="Bus" then workbench:cancelDrag() end
+   if active~="Bus" then workbench:cancelDrag();workbench:closeBusPicker() end
    if paintPreviewFrame and active=="Appearance" and ready then
     paintPreviewFrame.Visible=true
     local key=tostring(choice.assembly)..":"..tostring(selectedKind)..":"..tostring(selectedWeapon)

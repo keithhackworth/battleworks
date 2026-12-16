@@ -52,6 +52,39 @@ check((Aim.toMount(tilted,Aim.toWorld(tilted,v))-v).Magnitude<1e-6,"mount transf
 local target=Aim.pivot(tilted)+Aim.toWorld(tilted,Sim.forward(.6,.2))*100
 local yaw,pitch=Aim.target(tilted,target)
 check(near(yaw,tilted.yaw+.6)and near(pitch,.2),"target solve compensates actual tilted mount geometry")
+do
+ local state=Sim.new(Vector3.zero,"Rattler")
+ state.bodyRoll=.28
+ local chassis=Components.get(state).Chassis
+ local size=Vector3.new(chassis.Hitbox.X,chassis.Hitbox.Y,chassis.Hitbox.Z)
+ local hull=Sim.hitboxFrame(state)
+ local shoulder=hull:PointToWorldSpace(Vector3.new(size.X/2-.05,size.Y/2-.05,0))
+ local weapon=Components.get(state).Weapon
+ local function part(frame)
+  return {Size=size,CFrame={PointToObjectSpace=function(_,point)
+   local offset=point-frame.Position
+   return Vector3.new(offset:Dot(frame.RightVector),offset:Dot(frame.UpVector),-offset:Dot(frame.LookVector))
+  end}}
+ end
+ local box=part(hull)
+ local upright=part(CFrame.new(0,chassis.HitboxHeight,0))
+ check(Projectiles.overlaps(box,shoulder,weapon.ShellRadius)
+  and not Projectiles.overlaps(upright,shoulder,weapon.ShellRadius),"the raised hull shoulder lies outside the old upright hitbox")
+ local world={
+  GetPartBoundsInRadius=function() return {} end,
+  Spherecast=function(_,origin,radius,delta)
+   local distance=math.clamp((shoulder-origin):Dot(delta.Unit),0,delta.Magnitude)
+   local point=origin+delta.Unit*distance
+   if Projectiles.overlaps(box,point,radius) then return {Instance=box,Position=point,Distance=distance} end
+  end,
+ }
+ for _,distance in {4,45} do
+  local origin=shoulder+Vector3.new(0,0,distance)
+  local shell,hit=Projectiles.launch(world,origin,Vector3.new(0,0,-1),{},weapon,0,{airborne=false})
+  if not hit then hit=Projectiles.step(world,shell,1) end
+  check(hit and hit.Instance==box,"barrel sweep and free flight can hit the raised shoulder")
+ end
+end
 local early=Sim.new(Vector3.zero,"Boomer")
 Sim.step(early,world(Vector3.new(100,20,0)),1/60)
 local c=Input.neutral();c.fire=true

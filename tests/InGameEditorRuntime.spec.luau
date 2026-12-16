@@ -64,6 +64,14 @@ local published,lastExport,importedDocument
 local http={JSONDecode=function(_,raw)
  if raw=="source-index" then return {version=1,paths={["Trees/Oak"]="assets/Trees/Oak"}} end
  if raw=="hidden_assets" then return {"Trees/Missing"} end
+ if raw=="reference_envelope" then
+  local global=State.copy(importedDocument)
+  global.id="reference_import"
+  return {authoringVersion=1,global=global,games={
+   {id="combat_reference",name="Combat reference",definition={formats={"one_vs_one"}}},
+   {id="route_reference",name="Route reference"},
+  }}
+ end
  if raw=="backup_json" then return State.copy(importedDocument) end
  if raw=="malformed_json" then error("Invalid JSON") end
  return State.copy(if raw=="catalog" then published else {a,missing})
@@ -469,6 +477,12 @@ check(controller.state.document.objects[1].asset=="Trees/Oak" and controller.sta
 local currentState=controller.state
 controller.view.json.Text="malformed_json";controller.view.import.Activated:Fire()
 check(controller.state==currentState and controller.view.status.Text:find("Import blocked",1,true),"malformed backup leaves current world intact")
+controller.view.json.Text="reference_envelope";controller.view.import.Activated:Fire()
+check(controller.state.document.id=="reference_import" and #controller.gameContexts.games==2,"JSON Import preserves named games in the authoring envelope")
+controller.gameContexts:switch("route_reference")
+check(controller.gameContexts:current().name=="Route reference","an imported named game opens in its editor context")
+controller:replaceDocument(importedDocument)
+controller:perform(function() controller.state.document.description="Edited after import" end,"Edited backup")
 controller.view.back.Activated:Fire()
 local leaveDialog=controller.view.frame:FindFirstChild("LeaveEditorModal")
 check(menu==0 and leaveDialog.Visible,"unsaved changes prompt before leaving")
@@ -669,7 +683,21 @@ UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
 controller:beginCamera(rightClick);controller:stopCamera()
 check(UIS.MouseBehavior==Enum.MouseBehavior.Default and UIS.MouseIconEnabled,"editor camera release never restores a stale gameplay mouse lock")
 UIS.MouseBehavior=Enum.MouseBehavior.Default;UIS.MouseIconEnabled=true
-controller.pointer=savedPointer;controller:beginCamera(rightClick);controller:exit()
+do
+ controller.pointer=savedPointer;controller:beginCamera(rightClick)
+ local focusGui=game:GetService("GuiService")
+ local pendingField=node("TextBox","PendingEditorField",controller.view.frame)
+ pendingField:CaptureFocus()
+ focusGui.SelectedObject=controller.view.fileMenu
+ local resetPresentation=controller.view.resetPresentation
+ controller.view.resetPresentation=function(view)
+  check(not UIS:GetFocusedTextBox() and not focusGui.SelectedObject,"editor releases native keyboard focus before playtest tears down controls")
+  pendingField:Destroy()
+  view.resetPresentation=resetPresentation
+  resetPresentation(view)
+ end
+ controller:exit()
+end
 check(not cameraBindings.BattleWorksEditorCamera and not controller.cameraDrag and UIS.MouseBehavior==Enum.MouseBehavior.Default,"editor exit unbinds camera action and restores mouse state")
 local exitedYaw=controller.yaw
 UIS.InputChanged:Fire({UserInputType=Enum.UserInputType.MouseMovement,Delta=Vector3.new(100,100,0)})
@@ -1410,6 +1438,79 @@ do
  for _,child in zoneMenu.Parent:GetChildren() do
   if child:IsA("TextButton") then child.Activated:Fire();break end
  end
+ do
+  local scene=controller.scene
+  local Markers=require("GameplayMarkers")
+  for _,kind in {"ScoringZone","OccupancyZone","ObjectiveZone"} do
+   local zone=if kind=="ScoringZone" then zoneId else controller.state:addMarker(kind,Vector3.new(20,0,25))
+   controller.state:select(zone)
+   controller:setMode("Resize");controller:refresh()
+   check(scene.anchors.ResizeX.CanQuery and scene.anchors.ResizeY.CanQuery and scene.anchors.ResizeZ.CanQuery,
+    kind.." exposes all three Resize handles")
+   for key,value in {sizeX=30,sizeY=8,sizeZ=14} do
+    check(view.fields[key].Visible and view.fields[key].TextEditable,"zone dimension field is enabled")
+    view.fields[key].Text=tostring(value);view.fields[key].FocusLost:Fire()
+   end
+   if kind=="ScoringZone" then
+    local anchor=scene.anchors.ResizeX.CFrame.Position
+    local previousCamera=scene.camera.CFrame
+    scene.camera.CFrame=CFrame.lookAt(anchor+Vector3.new(0,10,36),anchor)
+    local function aim(point)
+     local pixel=Math.project(scene.camera.CFrame,view.viewport.AbsoluteSize,point,scene.camera.FieldOfView)
+     mouse=view.viewport.AbsolutePosition+pixel-GuiService.fullRect.Min
+    end
+    aim(anchor);controller:begin(click,false)
+    check(controller.gesture and controller.gesture.kind=="ZoneTransform","clicking a scoring-zone Resize handle starts a drag")
+    local updateCamera=controller.updateCamera
+    controller.updateCamera=function() end
+    aim(anchor+Vector3.new(4,0,0));controller:step(1/60)
+    controller.updateCamera=updateCamera
+    check(controller:finishGesture(false) and controller.state:find(zone).properties.width>33,
+     "dragging the handle resizes the scoring zone")
+    controller:history(false)
+    scene.camera.CFrame=previousCamera
+   end
+   controller:setMode("Scale");controller:refresh()
+   check(scene.anchors.Scale.CanQuery and scene.anchors.ScaleX.CanQuery and scene.anchors.ScaleY.CanQuery
+    and scene.anchors.ScaleZ.CanQuery,kind.." exposes uniform and per-axis Scale")
+   view.fields.scale.Text="2";view.fields.scale.FocusLost:Fire()
+   view.fields.scaleZ.Text=".5";view.fields.scaleZ.FocusLost:Fire()
+   local entry=controller.state:find(zone)
+   check((Markers.scoringZoneSize(entry)-Vector3.new(60,16,14)).Magnitude<.001,"zone scaling updates its effective size")
+   controller:setMode("Rotate");controller:refresh()
+   view.rotationAxes.Pitch.Activated:Fire();controller:refresh()
+   check(scene.anchors.RotatePitch1.CanQuery and view.markerFields.pitch.field.Visible,"zone supports X-axis rotation")
+   view.markerFields.pitch.field.Text="25";view.markerFields.pitch.field.FocusLost:Fire()
+   view.markerFields.roll.field.Text="15";view.markerFields.roll.field.FocusLost:Fire()
+   view.fields.yaw.Text="45";view.fields.yaw.FocusLost:Fire()
+   controller:setMode("Move");controller:refresh()
+   check(scene.anchors.MoveX.CanQuery and scene.anchors.MoveY.CanQuery and scene.anchors.MoveZ.CanQuery
+    and view.markerFields.elevation.field.Visible,"tilted zone supports three Move axes")
+   local pose=scene.camera.CFrame
+   local pivot=scene.anchors.MoveY.CFrame.Position
+   scene.camera.CFrame=CFrame.lookAt(pivot+Vector3.new(25,12,36),pivot)
+   local origin=scene.camera.CFrame.Position
+   controller:beginZoneTransform(controller.state:find(zone),"MoveY",origin,(pivot-origin).Unit)
+   local target=pivot+Vector3.new(0,7,0)
+   controller:transformZone(controller.state:find(zone),assert(controller.gesture),origin,(target-origin).Unit)
+   check(controller:finishGesture(false),"zone Y drag commits")
+   scene.camera.CFrame=pose
+   entry=controller.state:find(zone)
+   check(entry.properties.elevation and entry.properties.pitch==25 and entry.properties.roll==15 and entry.heading==45,
+    "zone movement preserves tilt and heading")
+   controller:history(false)
+   check(controller.state:find(zone).properties.elevation==nil,"zone movement is undoable")
+   controller:history(true)
+   check(controller.state:find(zone).properties.elevation~=nil,"zone movement is redoable")
+   local exported=require("WorldEditorDocument").export(controller.state.document,controller.catalog)
+   for _,saved in Markers.list(exported) do
+    if saved.id==zone then
+     check(saved.properties.pitch==25 and saved.properties.roll==15 and saved.properties.width==60,"export preserves the zone transform")
+    end
+   end
+  end
+  controller:setMode("StartZones")
+ end
  local scene=controller.scene
  local record={entry={position={0,0,0},rotation={0,0,0},bounds={30,8,30},scale=1,solid=true},
   item={collider={widthFraction=1,heightFraction=1,depthFraction=1}}}
@@ -1583,6 +1684,47 @@ end
  controller:history(false)
  check(controller.state:find(shapeId).stretch[2]==1,"rectangle resize is undoable")
  controller:setMode("Assets")
+ view.shapeButtons.Circle.Activated:Fire()
+ controller:place(Vector3.new(60,0,55))
+ controller:place(Vector3.new(72,0,67))
+ local circleId=controller:selected().id
+ controller:setMode("Resize")
+ check(controller.scene.anchors.ResizeX.CanQuery and controller.scene.anchors.ResizeY.CanQuery and controller.scene.anchors.ResizeZ.CanQuery,
+  "circle exposes all three resize handles")
+ view.fields.sizeX.Text="20";view.fields.sizeX.FocusLost:Fire()
+ view.fields.sizeY.Text="15";view.fields.sizeY.FocusLost:Fire()
+ view.fields.sizeZ.Text="8";view.fields.sizeZ.FocusLost:Fire()
+ controller:setMode("Scale")
+ check(view.fields.scaleX.Visible and controller.scene.anchors.ScaleX.CanQuery and controller.scene.anchors.Scale.CanQuery,
+  "scale exposes both uniform and independent handles and numeric factors")
+ local scene=controller.scene
+ local oldPick,oldPointer,oldScene=scene.pick,controller.pointer,view.isScene
+ local anchor=scene.anchors.ScaleX.CFrame.Position
+ local shift=0
+ view.isScene=function() return true end
+ scene.pick=function() return nil,"ScaleX" end
+ controller.pointer=function()
+  return anchor,anchor+Vector3.new(shift,0,20),Vector3.new(0,0,-1),Vector2.new(200,180)
+ end
+ local finger={KeyCode="Unknown",UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(200,180,0)}
+ local beforeTouch=controller:selected().stretch[1]
+ controller:begin(finger,false)
+ check(controller.gesture and controller.gesture.touch==finger,"touch captures the selected primitive's scale handle")
+ shift=2
+ controller:step(1/60)
+ UIS.InputEnded:Fire(finger)
+ scene.pick,controller.pointer,view.isScene=oldPick,oldPointer,oldScene
+ check(not controller.gesture and controller:selected().stretch[1]>beforeTouch,"touch drag commits from the same axis handle")
+ view.fields.scale.Text="2";view.fields.scale.FocusLost:Fire()
+ view.fields.scaleZ.Text="0.5";view.fields.scaleZ.FocusLost:Fire()
+ controller:history(false);controller:history(true)
+ check(controller.state:find(circleId).stretch[3]==.5 and controller.state:find(circleId).scale==2,"undo and redo preserve independent and uniform scales")
+ controller:duplicateSelection()
+ check(controller:selected().id~=circleId and controller:selected().stretch[3]==.5,"duplicate retains the transformed circle")
+ controller:deleteSelection()
+ controller.state.selection={[circleId]=true}
+ controller:deleteSelection()
+ controller:setMode("Assets")
  local stripeStart=controller.state:addMarker("RaceStart",Vector3.new(0,0,-39))
  controller:refresh()
  view.shapeButtons.PaintRectangle.Activated:Fire()
@@ -1627,8 +1769,36 @@ end
  check(view.brushSpeed.Visible,"physical terrain paint shows a separate patch speed")
  view.brushSpeed.Text="120";view.brushSpeed.FocusLost:Fire()
  check(controller.brush.speed.Pavement==120,"terrain brush accepts boosts above 100%")
+ local colorShield=view.frame:FindFirstChild("ShapeColorPicker")
+ local pickerBody=colorShield:FindFirstChild("ShapeColorControls")
+ local pickerPanel=hexField.Parent
+ local hue=pickerPanel:FindFirstChild("ShapeHue")
+ local plane=pickerPanel:FindFirstChild("ShapeSaturationValue")
+ pickerBody.AbsolutePosition=Vector2.new(20,20);pickerBody.AbsoluteSize=Vector2.new(220,210)
+ hue.AbsolutePosition=Vector2.new(30,145);hue.AbsoluteSize=Vector2.new(180,18)
+ plane.AbsolutePosition=Vector2.new(30,50);plane.AbsoluteSize=Vector2.new(180,99)
  view.worldPaintColor.Activated:Fire()
- hexField.Text="#ABC123";done.Activated:Fire()
+ local oldColorInset=GuiService.fullRect
+ GuiService.fullRect={Min=Vector2.new(0,-20),Max=Vector2.new(1920,1060)}
+ local hueInput={KeyCode=Enum.KeyCode.Unknown or "Unknown",UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(90,170,0)}
+ hue.InputBegan:Fire(hueInput);colorShield.InputBegan:Fire(hueInput);UIS.InputEnded:Fire(hueInput)
+ local touch={KeyCode=Enum.KeyCode.Unknown or "Unknown",UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(170,95,0)}
+ plane.InputBegan:Fire(touch);colorShield.InputBegan:Fire(touch)
+ touch.Position=Vector3.new(200,85,0)
+ UIS.InputChanged:Fire(touch);UIS.InputEnded:Fire(touch)
+ local chosen=tonumber(hexField.Text:sub(2),16)
+ check(view:isModal() and chosen~=0xFFFFFF and controller.worldPaintColor==0xFFFFFF,"graphical drag previews color and keeps the committed brush and modal open")
+ done.Activated:Fire()
+ check(controller.worldPaintColor==chosen and not view:isModal(),"Done commits the graphical selection")
+ view.worldPaintColor.Activated:Fire()
+ plane.InputBegan:Fire(touch);UIS.InputEnded:Fire(touch)
+ check(view:dismissPresentation() and controller.worldPaintColor==chosen,"Cancel restores the confirmed terrain color")
+ view.worldPaintColor.Activated:Fire()
+ colorShield.InputBegan:Fire({UserInputType=Enum.UserInputType.MouseButton1,Position=Vector3.new(300,90,0)})
+ check(not view:isModal() and controller.worldPaintColor==chosen,"outside clicks cancel without committing")
+ GuiService.fullRect=oldColorInset
+ view.worldPaintColor.Activated:Fire()
+ hexField.Text="#ABC123";hexField.FocusLost:Fire();done.Activated:Fire()
  check(controller.brush.operation=="WorldPaint" and view.brushFields.paintRadius.Visible,"terrain color picker activates the paint brush")
  check(view.worldPaintColor.Text:find("#ABC123",1,true)~=nil,"the selected color is visible in the terrain inspector")
  view.eraseWorldPaint.Activated:Fire()
@@ -1665,6 +1835,42 @@ end
  controller:history(false)
  check(controller.state.document.settings.terrain.markings["2:0"]==0xABC123,"undo restores the erased custom color")
  controller:history(false)
+ view.worldPaint.Activated:Fire()
+ view.brushFields.paintRadius.Text="30";view.brushFields.paintRadius.FocusLost:Fire()
+ check(controller.brush.paintRadius==30,"numeric input sets an intermediate radius")
+ local sliderTrack
+ for _,descendant in view.paintRadiusSlider:GetDescendants() do
+  if descendant:IsA("TextButton") and descendant.Text=="" then sliderTrack=descendant;break end
+ end
+ sliderTrack.AbsolutePosition=Vector2.zero;sliderTrack.AbsoluteSize=Vector2.new(180,30)
+ local pointerInput={UserInputType=Enum.UserInputType.MouseButton1,KeyCode="Unknown",Position=Vector3.new(180,15,0)}
+ sliderTrack.InputBegan:Fire(pointerInput);UIS.InputEnded:Fire(pointerInput)
+ check(controller.brush.paintRadius==100 and view.brushFields.paintRadius.Text=="100","shared slider reaches the 100-stud maximum")
+ local originalSize=view.frame.AbsoluteSize
+ for _,size in {Vector2.new(1440,820),Vector2.new(390,670)} do
+  view.frame.AbsoluteSize=size;view:layout()
+  check(view.brushPanel.Visible and view.brushPanel.ScrollingEnabled~=false and view.paintRadiusSlider.Visible and view.brushFields.paintRadius.Visible,
+   "paint controls stay in a scrollable panel at desktop and compact sizes")
+ end
+ view.frame.AbsoluteSize=originalSize;view:layout()
+ controller.scene:brushFootprint(Vector3.zero,controller.brush.paintRadius)
+ local rim=controller.scene.brushLines[1]
+ local rimPoint=rim.CFrame.Position
+ check(rim.Transparency==0 and math.abs(Vector2.new(rimPoint.X,rimPoint.Z).Magnitude-100)<.2,"preview outline matches the 100-stud radius")
+ settings=controller.state.document.settings
+ local historyCount=#controller.state.past
+ controller.terrainStroke={before=controller.state:snapshot(),field=settings.terrain}
+ controller:paintTerrain(Vector3.zero,.05)
+ controller:paintTerrain(Vector3.new(2,0,0),.05)
+ controller:finishTerrain(false)
+ check(#controller.state.past==historyCount+1 and controller.state.document.settings.terrain.markings["50:0"]==0xABC123,
+  "large continuous brush uses one history entry and covers both stamps")
+ controller:history(false)
+ check(not (controller.state.document.settings.terrain.markings or {})["50:0"],"undo removes the entire large stroke")
+ controller:history(true)
+ check(controller.state.document.settings.terrain.markings["50:0"]==0xABC123,"redo restores the entire large stroke")
+ controller:history(false)
+ view.brushFields.paintRadius.Text="1";view.brushFields.paintRadius.FocusLost:Fire()
  controller:setMode("Select")
 
 end)()
@@ -2060,6 +2266,27 @@ do
  check(#gameplay.readiness.missing==missing,"undo restores the missing requirement immediately")
  controller:history(true)
  check(#gameplay.readiness.missing<missing,"redo clears the missing requirement immediately")
+ gameplay:goal(scoring.id)
+ for _,control in view.arenaDialog.ruleDetailActions:GetChildren() do
+  if control:IsA("TextButton") and control.Text=="Delete" then control.Activated:Fire();break end
+ end
+ view.arenaDialog.objectiveDelete:close()
+ check(#controller.gameContexts:current().definition.goals==3,"cancelling objective deletion keeps the game intact")
+ for _,control in view.arenaDialog.ruleDetailActions:GetChildren() do
+  if control:IsA("TextButton") and control.Text=="Delete" then control.Activated:Fire();break end
+ end
+ for _,control in view.arenaDialog.objectiveDelete.root:GetDescendants() do
+  if control:IsA("TextButton") and control.Text=="Delete" then control.Activated:Fire();break end
+ end
+ check(#controller.gameContexts:current().definition.goals==2 and controller.state:find(zone),"delete removes the objective and keeps its marker")
+ drain()
+ check(#require("WorldAuthoring").load(savedGames).games[2].definition.goals==2,"saved game reopens without the deleted objective")
+ controller:history(false)
+ check(controller.gameContexts:current().definition.goals[3].id==scoring.id,"undo restores the deleted objective")
+ controller:history(true)
+ check(#controller.gameContexts:current().definition.goals==2,"redo removes the objective again")
+ controller:history(false)
+ view.arenaDialog:hide()
  drain()
 
  local function verifyGameSettings()
@@ -2465,7 +2692,34 @@ end
  check(resizedWorld.objects[1].stretch[1]==1.5 and resizedSpecs[1].stretch[2]*resizedSpecs[1].bounds[2]==2,
   "world validation preserves rectangle stretch for runtime placement")
  input.objects[1].shape=shape
- check(not pcall(Adapter.validate,input,{},nil),"nonrectangular polygons cannot use rectangle resizing")
+ local _,polygon=Adapter.validate(input,{},nil)
+ check(polygon[1].stretch[3]==.5 and #polygon[1].interaction.faces==4,"concave polygon stretch keeps its fitted profile")
+ local Math=require("WorldEditorMath")
+ local Geometry=require("WorldObjectGeometry")
+ local primitive=state:find(id)
+ primitive.rotation={21,37,13}
+ for _,kind in {"RotatePitch","Rotate","RotateRoll"} do
+  local u,v=Math.rotationBasis(primitive,kind,true)
+  primitive.rotation=Math.transform(primitive,kind,u,v,false,1,Vector3.zero,true).rotation
+ end
+ local axis=Geometry.axes(primitive.rotation)
+ local moved=Math.transform(primitive,"MoveX",Vector3.zero,axis*5,false,1,nil,false,true)
+ check((Vector3.new(table.unpack(moved.position))-Vector3.new(table.unpack(primitive.position))-axis*5).Magnitude<.001,
+  "world-axis rotations compose with local translation")
+ local resized=Math.transform(primitive,"ScaleX",Vector3.zero,axis*10,false,1,nil,false,false,true)
+ check(math.abs(resized.stretch[1]-1.25)<.001 and resized.stretch[2]==1 and resized.stretch[3]==1,
+  "axis scale projects onto the rotated local dimension")
+ local uniform=Math.transform(primitive,"Scale",axis,axis*2,false,1,Vector3.zero)
+ check(math.abs(uniform.scale-2)<.001 and not uniform.stretch,"uniform scale doubles all dimensions")
+ local circle=Shapes.draft("Circle",{{-5,-5},{5,5}},rgb,1)
+ input.objects[1].shape=circle
+ input.objects[1].rotation=primitive.rotation
+ for _,factors in {{1,20,1},{4,.5,4},{5,6,1}} do
+  input.objects[1].stretch=factors
+  local _,specs=Adapter.validate(input,{},nil)
+  local fit=specs[1].interaction
+  check(#fit.faces==22 and #fit.walls==70 and specs[1].stretch[2]==factors[2],"tall, flat and elongated circular prisms keep the same fitted outline")
+ end
 
 end)()
 Instance.new=baseFactory;game.GetService=oldService

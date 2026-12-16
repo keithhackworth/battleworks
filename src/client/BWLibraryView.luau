@@ -1,3 +1,4 @@
+local UIS=game:GetService("UserInputService")
 local Controls=require(script.Parent.UI.Components.Controls)
 local Style=require(script.Parent.UI.InteractionStyle)
 local Confirm=require(script.Parent.UI.ConfirmActions)
@@ -46,11 +47,22 @@ function View.new(ide,request,context)
  self.newButton=button("NewProgram","New",.02,97,.20,function() self:replace(false) end)
  self.saveButton=button("SaveProgram","Save",.24,97,.20,function()
   local pending=self.pendingTest
+  if self.fileMenu and not self.name.Visible and not self:binding() then
+   self:requestName(false,nil,nil,"Name this program, then choose Save.",true)
+   return
+  end
   self:save(self.namingAsNew==true,pending and pending.after,pending and pending.source)
  end)
  self.saveAsButton=button("SaveAsProgram","Save As",.46,97,.22,function()
-  if self.fileMenu then self:requestName(true) else self:save(true) end
+  self:requestName(true,nil,nil,nil,true)
  end)
+ self.cancelNameButton=Controls.button(panel,"Cancel","Secondary",function() self:cancelName() end,{size="Compact"})
+ self.cancelNameButton.Name="CancelProgramSave"
+ self.cancelNameButton.Position=UDim2.new(.46,0,0,97)
+ self.cancelNameButton.Visible=false
+ table.insert(ide.connections,UIS.InputBegan:Connect(function(input)
+  if input.KeyCode==Enum.KeyCode.Escape and ide.frame.Visible and self.cancelNameButton.Visible then self:cancelName() end
+ end))
  self.auto=button("AutosaveProgram","",.70,97,.28,function() self.autosave=not self.autosave;self:update() end)
  self.loadButton=button("ApplyProgram","Use Program",.02,128,.21,function() if self.selected then self:replace(self.selected,not self.fileMenu) end end)
  local list=Instance.new("ScrollingFrame")
@@ -92,7 +104,7 @@ function View:embed(parent,show,showCode,menuBar,menuHost,closeOtherMenu)
  menuItem(self.name,0);menuItem(self.status,1);menuItem(self.newButton,2);menuItem(load,3)
  menuItem(self.saveButton,4);menuItem(self.saveAsButton,5);menuItem(self.auto,6)
  self.ide.tankCode.Text="Load Tank Program"
- menuItem(self.ide.tankCode,7)
+ menuItem(self.ide.tankCode,7);menuItem(self.cancelNameButton,8)
  self.name.Visible=false
  Style.paintAction(self.saveButton,"Primary",Palette)
  local libraryActions=Controls.toolbar(self.panel)
@@ -123,11 +135,22 @@ function View:layoutEmbedded()
  self.list.Size=UDim2.new(.96,0,1,-top-4)
 end
 
+function View:cancelName()
+ if self.busy then return end
+ self.pendingTest=nil
+ self.namingAsNew=nil
+ self.cancelNameButton.Visible=false
+ self.name:ReleaseFocus()
+ if self.fileMenu then self:closeMenu() else self:close() end
+ self:show(nil)
+end
+
 function View:closeMenu()
  if not self.fileMenu then return end
  self.fileMenu.Visible=false
  self.name:ReleaseFocus()
  self.name.Visible=false
+ self.cancelNameButton.Visible=false
  for _,item in {self.newButton,self.openButton,self.saveAsButton,self.auto,self.ide.tankCode} do item.Visible=true end
  self.ide.tankCode.Visible=self.ide.serverSources[self.ide.tankId]~=nil
  self.saveButton.Text="Save"
@@ -139,10 +162,13 @@ function View:requestName(asNew,after,source,message,clear)
  if self.showCode then self.showCode() end
  self.namingAsNew=asNew
  self.pendingTest=if after then {after=after,source=source} else nil
- self.fileMenu.Visible=true;self.name.Visible=true
- for _,item in {self.newButton,self.openButton,self.saveAsButton,self.auto,self.ide.tankCode} do item.Visible=false end
+ local surface=self.fileMenu or self.panel
+ surface.Visible=true;self.name.Visible=true;self.cancelNameButton.Visible=true
+ if self.fileMenu then
+  for _,item in {self.newButton,self.openButton,self.saveAsButton,self.auto,self.ide.tankCode} do item.Visible=false end
+ else self.saveAsButton.Visible=false end
  self.saveButton.Text=if asNew then "Save copy" else "Save"
- self.fileMenu.CanvasPosition=Vector2.zero
+ if self.fileMenu then self.fileMenu.CanvasPosition=Vector2.zero end
  if clear then self.name.Text="" end
  self:show(message or "Name the copy, then choose Save.")
  self.name:CaptureFocus()
@@ -150,6 +176,21 @@ end
 
 function View:binding()
  return self.bindings[self.ide.tankId]
+end
+function View:bindTankSource(source)
+ local program=source.program
+ local id=self.ide.tankId
+ if program and type(program.id)=="string" and type(program.name)=="string" and type(program.revision)=="number" then
+  local current=self:binding()
+  if not current or current.id~=program.id or current.revision<=program.revision then
+   self.bindings[id]={id=program.id,name=program.name,revision=program.revision,source=source.text}
+  end
+  self.name.Text=self.bindings[id].name
+ else
+  self.bindings[id]=nil
+  self.name.Text=""
+ end
+ self:update()
 end
 function View:update()
  local current=self:binding()
@@ -226,6 +267,10 @@ end
 function View:close()
  self.listSerial=(self.listSerial or 0)+1
  self.pendingTest=nil
+ self.namingAsNew=nil
+ self.saveButton.Text="Save"
+ self.cancelNameButton.Visible=false
+ self.saveAsButton.Visible=true
  self.serial+=1
  self:clearConfirmation();self:closeMenu();self.name:ReleaseFocus();self.panel.Visible=false
 end
@@ -279,24 +324,32 @@ function View:save(asNew,after,source)
  if self.busy or not self.ide.tankId then return end
  local bound=if asNew then nil else self:binding()
  if not bound and not self.name.Text:find("%S") then
-  if self.fileMenu then self:requestName(asNew,after,source,"Enter a name, then choose Save.");return end
-  self.panel.Visible=true
-  self:show("Enter a name, then choose Save.")
-  if after then self.pendingTest={after=after,source=source} end
+  self:requestName(asNew,after,source,"Enter a name, then choose Save.")
   return
  end
  local id,epoch=self.ide.tankId,self.ide.controlEpoch
  source=source or self.ide.editor.Text
  self.pendingTest=nil
  self.busy=true
+ self.cancelNameButton.Active=false
  self:show("Saving…")
- local result=self:call("Save",{id=bound and bound.id,revision=bound and bound.revision,name=self.name.Text,source=source})
+ local result=self:call("Save",{id=bound and bound.id,revision=bound and bound.revision,name=if bound then bound.name else self.name.Text,source=source})
  self.busy=false
+ self.cancelNameButton.Active=true
  if result.ok then self.bindings[id]=result.program end
  if id~=self.ide.tankId or epoch~=self.ide.controlEpoch then return end
  if result.ok and self.ide.libraryName then self.ide.libraryName.Text=result.program.name end
- if result.ok then self:closeMenu() end
- self:show(if result.ok then "Saved" else result.message)
+ if result.ok then
+  self.cancelNameButton.Visible=false
+  self.namingAsNew=nil
+  self.saveButton.Text="Save"
+  self.saveAsButton.Visible=true
+  self:closeMenu()
+ elseif after and self.cancelNameButton.Visible then self.pendingTest={after=after,source=source} end
+ if not result.ok and after and not self.cancelNameButton.Visible then
+  if self.fileMenu then self.fileMenu.Visible=true else self.panel.Visible=true end
+ end
+ self:show(if result.ok then "Saved" else result.message or "Program could not be saved. Try again.")
  if after then after(result.ok) elseif result.ok and self.panel.Visible then self:refresh() end
 end
 function View:replace(entry,edit,tankSource)
@@ -309,10 +362,12 @@ function View:replace(entry,edit,tankSource)
   if self.listSerial~=serial or self.ide.tankId~=id or self.ide.controlEpoch~=epoch or self.ide.editor.Text~=source or not (self.panel.Visible or (self.fileMenu and self.ide.frame.Visible)) then return end
   if not result.ok then self:show(result.message);return end
   local program=result.program
-  self.bindings[id]=program
-  self.name.Text=if program then program.name else ""
   if tankSource then self.ide:loadTankSource(tankSource)
-  else self.ide:loadWorkingProgram(if program then program.source else "",program and program.name) end
+  else
+   self.bindings[id]=program
+   self.name.Text=if program then program.name else ""
+   self.ide:loadWorkingProgram(if program then program.source else "",program and program.name)
+  end
   self:show(if tankSource then "Loaded tank program" elseif program then "Loaded "..program.name else "New program")
   self:closeMenu()
   if edit~=false or not entry then
@@ -338,18 +393,14 @@ function View:beforeTest(run)
  local source=self.ide.editor.Text
  if not self.autosave then run(source);return end
  if self.busy then return end
- local function saveAndRun()
+ local function saveAndRun(ok)
+  if not ok then return end
   self:close()
   if self.showCode then self.showCode() end
   run(source)
  end
  if not self:binding() then
-  if self.fileMenu then self:requestName(false,saveAndRun,source,"Name this program and choose Save to test.",true);return end
-  if self.showEmbedded then self.showEmbedded() end
-  self.panel.Visible=true
-  self.name.Text=""
-  self.pendingTest={after=saveAndRun,source=source}
-  self:show("Name this program and choose Save to test.")
+  self:requestName(false,saveAndRun,source,"Name this program and choose Save to test.",true)
   return
  end
  self:save(false,saveAndRun,source)

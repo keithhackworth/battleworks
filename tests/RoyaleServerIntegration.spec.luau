@@ -381,6 +381,13 @@ for state in liveStates do if state.occupantUserId==105 then activeState=state e
 check(activeState~=nil,"hazard fixture uses actual authoritative tank state")
 local priorGeneration=activeState.generation
 activeState.controlMode="Manual"
+activeState.yaw=math.pi/2
+activeState.position=Vector3.new(-48,0,-35*terrain.geometryScale-.5)
+advance(4)
+local rampBox=royale.options.tanks[a].hitbox
+local up=require("TurretAim").toWorld(activeState,Vector3.new(0,1,0))
+check(math.abs(activeState.bodyRoll)>.01 and (rampBox.CFrame.UpVector-up).Magnitude<.0001,
+ "the live damage hitbox rolls as a tank straddles the bank and slope")
 local fallingTankScore=royale:scoreActor(royale.options.tanks[a])
 activeState.position=Vector3.new(0,0,34)
 remote.OnServerEvent:Fire(hazardPlayer,"Exit",2,a,controls[105].epoch);advance(4)

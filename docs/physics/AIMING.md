@@ -35,6 +35,8 @@ Both axes are bounded independently by the same TraverseSpeed × turretPerforman
 
 Actual server shot origin/direction drive release effects and swept collision. Cannon windup still uses the barrel pose at release, not at click time. Gatling heat, cooldown, recoil and damage remain intact. Forced airborne downward barrel override is removed. Only a physically downward airborne shot acquires descending/leveling flight; upward/horizontal rounds preserve their direction, and the curve preserves its initial tangent even near a platform. Existing legacy trajectory helpers remain tested through explicit descending fixtures. No target/hit/damage claims were added to networking.
 
+The server updates the damage and aim-query hitbox from `TankSimulation.hitboxFrame` after ground reconciliation each tick. The box follows chassis pitch, roll, yaw and suspension bounce. Inertial mobility rotates it around the weapon mount, matching the hull's suspension pivot. The installed chassis still supplies the box dimensions, and terrain and cover still block swept shots.
+
 ## BW elevation
 
 `turret_up(degrees)` and `turret_down(degrees)` accept relative 0..180 degrees. Both support `to=pitch` (−90..90 degrees, positive up) and best_effort, with targets clamped to the installed weapon/mount travel. Absolute commands choose the direction needed regardless of their up/down name. They cost one submission tick and use the existing turret device FIFO, authorization, bus allocation, timeout, cancellation and result dictionaries. `turret_left/right` retain their heading and full-revolution semantics and preserve the current elevation. The in-game handbook and BW_LANGUAGE document these commands.

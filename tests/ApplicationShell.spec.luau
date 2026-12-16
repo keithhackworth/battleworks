@@ -185,3 +185,17 @@ local studioDefault=Background.new(playerGui,arena)
 check(studioDefault.viewport:IsA("Frame") and not studioDefault.world,"Studio defaults to a plain menu background without native 3D allocations")
 studioDefault:destroy()
 print(string.format("Application shell/navigation/background suite passed: %d assertions",count))
+
+
+do
+ local routes=require("Routes")
+ local campaign=false
+ for _,item in ipairs(routes.items) do
+  check(item.route~="replay_lab","Replay Lab has no main menu slot")
+  if item.route=="campaign" then campaign=true end
+ end
+ check(campaign,"Campaign stays in the main menu")
+ local router=require("Router").new({}, {}, nil, nil, routes.items)
+ local ok,issue=router:navigate("replay_lab")
+ check(not ok and issue:find("unavailable",1,true),"a direct Replay Lab route is blocked before page lookup")
+end

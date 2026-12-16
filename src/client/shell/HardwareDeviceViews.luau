@@ -111,11 +111,13 @@ local function scannerPlot(parent,onDot,track)
  local barrel = block(scope, track, UDim2.fromScale(.014, .085), UDim2.fromScale(.493, .405)); barrel.ZIndex = 3
  local scaleLabel = Devices.label(plot, "", .95, 14, .04, 0)
  scaleLabel.TextSize = 10
- return function(readings, reference, placed)
+ return function(readings, reference, placed, installed)
   scaleLabel.Text = string.format("Rings  %g / %g / %g studs", reference / 3, reference * 2 / 3, reference)
   for slot, angle in Hardware.Angles do
    local dot=dots[angle]
    if dot then
+    dot.Interactable=installed==nil or installed[angle]
+    dot.Selectable=dot.Interactable
     dot.BackgroundColor3=if placed[angle] then lensColors[slot] else Color3.fromRGB(53,70,67)
     dot.Text=if placed[angle] then "●" else "+"
     dot.TextColor3=if placed[angle] then background else lensColors[slot]
@@ -146,7 +148,7 @@ local function scannerPlot(parent,onDot,track)
 end
 
 function Devices.scanners(card,_,placement)
- local placed,mode={},nil
+ local placed,installed,mode={},{},nil
  local note
  local function selectMode(nextMode)
   mode=nextMode
@@ -154,10 +156,13 @@ function Devices.scanners(card,_,placement)
  end
  local function onDot(angle)
   if not placement.active() then return end
+  if placement.power and not placed[angle] and not installed[angle] then return end
   local place=not placed[angle]
   if (mode=="add" and not place) or (mode=="remove" and place) then return end
   local ok,message=placement.change(angle,place)
-  if ok then selectMode(nil) else note.Text=message end
+  if not ok then note.Text=message
+  elseif placement.power then note.Text="Tap an installed scanner dot to toggle power."
+  else selectMode(nil) end
  end
  local draw = scannerPlot(card,placement and onDot,placement and placement.track)
  local stats = Devices.label(card, "", .92, 32, .04, 168)
@@ -166,17 +171,21 @@ function Devices.scanners(card,_,placement)
  if placement then
   timing.Size=UDim2.new(.71,-8,0,18)
   timing.TextSize=11
-  local minus=scannerButton(card,"RemoveScanner","−",background,UDim2.fromOffset(24,20),UDim2.new(.97,-51,0,202))
-  local plus=scannerButton(card,"PlaceScanner","+",background,UDim2.fromOffset(24,20),UDim2.new(.97,-24,0,202))
   note=Devices.label(card,"",.92,26,.04,223)
   note.TextSize=11
-  selectMode(nil)
-  placement.track(minus.Activated,function()
-   if placement.active() then selectMode(if mode=="remove" then nil else "remove") end
-  end)
-  placement.track(plus.Activated,function()
-   if placement.active() then selectMode(if mode=="add" then nil else "add") end
-  end)
+  if placement.power then
+   note.Text="Tap an installed scanner dot to toggle power."
+  else
+   local minus=scannerButton(card,"RemoveScanner","−",background,UDim2.fromOffset(24,20),UDim2.new(.97,-51,0,202))
+   local plus=scannerButton(card,"PlaceScanner","+",background,UDim2.fromOffset(24,20),UDim2.new(.97,-24,0,202))
+   selectMode(nil)
+   placement.track(minus.Activated,function()
+    if placement.active() then selectMode(if mode=="remove" then nil else "remove") end
+   end)
+   placement.track(plus.Activated,function()
+    if placement.active() then selectMode(if mode=="add" then nil else "add") end
+   end)
+  end
   legendTop=251
  end
  local lenses = {}
@@ -191,7 +200,7 @@ function Devices.scanners(card,_,placement)
   height = legendTop+82, tuning = {"Wide Scan", "Focused Scan"},
   update = function(config, profile)
    local readings = {}
-   placed={}
+   placed,installed={},{}
    local reference, count, minRange, maxRange, minCone, maxCone, slowest = 210, 0, math.huge, 0, math.huge, 0, 0
    for _,sensor in profile.Sensors do
     local maxRange=Hardware.scannerGeometry(sensor,100,1)
@@ -202,7 +211,8 @@ function Devices.scanners(card,_,placement)
     local lens, sensor = config.devices[name], Hardware.scannerAt(config,profile,angle)
     local label = lenses[angle]
     label.Text = string.format("%d°  ·  %s", angle, if sensor then "Off" else "Empty")
-    if sensor then placed[angle]=true end
+    installed[angle]=sensor~=nil
+    if sensor then placed[angle]=not placement or not placement.power or (lens and lens.allocation>0) end
     if not (lens and sensor) then continue end
     local duration = ScannerTiming.acquisition(sensor, Hardware.effective(config, name, profile))
     if not duration then continue end
@@ -214,7 +224,7 @@ function Devices.scanners(card,_,placement)
     minCone, maxCone = math.min(cone, minCone), math.max(cone, maxCone)
     label.Text = string.format("%d°  ·  %g st / %g°", angle, math.round(range*10)/10, math.round(cone*10)/10)
    end
-   draw(readings, reference, placed)
+   draw(readings, reference, placed,placement and placement.power and installed or nil)
    local function span(low, high)
     return if high - low < .001 then string.format("%.1f", high) else string.format("%.1f–%.1f", low, high)
    end

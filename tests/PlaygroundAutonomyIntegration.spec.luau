@@ -326,6 +326,15 @@ check(redeployed and redeployed.ownedTankId==ownedId and redeployed.state.paint.
  "revisiting Training Grounds starts seated in the sole owned tank")
 check(snapshots[redeployed.id].tankName=="Merlin II" and controls[101].canSwitchMode,
  "owned deployment replicates the saved name and enables the Auto/Manual control")
+do
+ local delivery
+ for _,event in privateRuntime do
+  local reading=event.args[2]
+  if event.recipient==first and event.args[1]==redeployed.id and reading.source then delivery=reading.source end
+ end
+ check(delivery and delivery.program and delivery.program.id==ownedTank.software.programId and delivery.text==assignment.source,
+  "the owner receives the assigned program identity with its source")
+end
 local member=royale.members[101]
 local savedBus=redeployed.hardware
 wall+=1
@@ -373,6 +382,58 @@ redeployed.ownedSource=ownedSource
  check(royale:request(first,"Manual",member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch),
   "Manual works again after re-entry")
 end)()
+do
+ local source="started = 1\nwait_for_clock(get_clock().time + 30)"
+ local position=Vector3.new(110,0,40)
+ local function action(name)
+  wall+=1
+  return royale:request(first,name,member.lastRequest+1,redeployed.id,redeployed.state.controlEpoch)
+ end
+ local function reenter()
+  roots[101].CFrame=CFrame.new(redeployed.state.position+Vector3.new(0,3,0))
+  check(action("Enter") and member.tank==redeployed and redeployed.state.controlMode=="Manual",
+   "entry restores Manual on the same tank")
+ end
+ redeployed.ownedSource=source;redeployed.occupantBWSource=nil
+ redeployed.state.position=position
+ check(action("Exit") and not member.tank and redeployed.state.controlMode=="Auto" and redeployed.bwSource==source,
+  "voluntary exit starts the persistent assignment instead of the previous editor draft")
+ reenter()
+ redeployed.occupantBWSource=nil
+ check(action("Auto"),"the assigned program can also run while seated")
+ local running=redeployed.bw
+ check(action("Exit") and redeployed.bw==running and BW.running(redeployed),
+  "exiting with the assignment already running keeps the same interpreter")
+ local savedFindSpawn=redeployed.findSpawn
+ redeployed.findSpawn=function() return position,0 end
+ for _=1,2 do
+  local vm,generation=redeployed.bw,redeployed.state.generation
+  vm.variables.started=99
+  redeployed.state.health=0
+  royale:destroyed(redeployed,nil,true)
+  check(vm.status=="stopped" and redeployed.bw==nil,"death disposes the prior autonomous interpreter")
+  redeployed.retireAt=0;royale:step(false);advance(4)
+  check(redeployed.state.generation==generation+1 and redeployed.state.controlMode=="Auto"
+   and redeployed.bw~=vm and redeployed.bw.variables.started==1 and redeployed.bwSource==source,
+   "unoccupied owned tanks repeatedly restart the assigned program from the beginning")
+ end
+ reenter()
+ redeployed.occupantBWSource=nil
+ check(action("Auto"),"occupied tank starts Auto for coordinated respawn")
+ redeployed.state.health=0;royale:destroyed(redeployed,nil,true)
+ royale:tryRespawn(member)
+ check(member.tank==redeployed and redeployed.state.controlMode=="Auto" and BW.running(redeployed),
+  "coordinated respawn reseats an autonomous operator with fresh execution")
+ check(action("Manual"),"manual control resumes after respawn")
+ redeployed.state.health=0;royale:destroyed(redeployed,nil,true)
+ royale:tryRespawn(member)
+ check(member.tank==redeployed and redeployed.state.controlMode=="Manual" and redeployed.bw==nil,
+  "manual tank respawns without launching its assignment")
+ redeployed.ownedSource=nil
+ check(action("Exit") and not BW.running(redeployed),"a tank without an assignment remains stationary after exit")
+ redeployed.ownedSource=ownedSource;redeployed.findSpawn=savedFindSpawn
+ reenter()
+end
 redeployed.state.position=Vector3.new(westZone.x,westZone.y,westZone.z)
 require("VehicleMotion").setVelocity(redeployed.state,Vector3.zero)
 advance(4)
@@ -428,6 +489,32 @@ check(profileMemory:read("player:101").appearanceDefaults.trim=="FFBD59",
 publicDraft.paint=nil
 check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,publicEpoch).ok and manual.state.paint.trim=="ABCDEF",
  "bus-only changes preserve temporary paint")
+local member=royale.members[101]
+local spawn=manual.findSpawn
+local original={primary="303030",secondary="404040",trim="505050"}
+manual.temporaryPaint.original=original
+manual.findSpawn=function() return Vector3.new(westZone.x,westZone.y,westZone.z),0 end
+for cycle=1,2 do
+ manual.state.health=0
+ royale:destroyed(manual,nil,true)
+ royale:tryRespawn(member)
+ check(member.tank==manual and manual.state.paint==original and not manual.temporaryPaint,
+  "a destroyed borrowed tank respawns with its original palette")
+ check(not member.trainingLoadouts[manual].paint and redeployed.state.paint.trim==palette.trim,
+  "respawn clears temporary cached paint and preserves owned paint")
+ if cycle==1 then
+  royale:release(member,"Exited respawned tank.")
+  roots[101].CFrame=CFrame.new(manual.state.position+Vector3.new(0,3,0))
+  wall+=1
+  check(royale:enter(first,b,manual.state.controlEpoch) and manual.state.paint==original,
+   "borrowing again does not recover paint from the destroyed deployment")
+  publicDraft.paint={primary="123456",secondary="654321",trim="ABCDEF"}
+  check(garage.OnServerInvoke(first,"SaveZone",b,publicDraft,manual.state.controlEpoch).ok and manual.state.paint.trim=="ABCDEF",
+   "the next borrow can apply fresh temporary paint")
+ end
+end
+manual.findSpawn=spawn
+manual.state.paint=nil
 royale:release(royale.members[101],"Exited public tank.")
 check(not manual.state.paint and not manual.temporaryPaint,"exiting the public tank restores original paint")
 end

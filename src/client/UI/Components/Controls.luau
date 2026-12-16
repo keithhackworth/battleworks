@@ -44,10 +44,11 @@ function Controls.button(parent,label,variant,activate,options)
   AutomaticSize=Enum.AutomaticSize.X,
  })
  Style.text(button,options.token or "ButtonLabel")
- Controls.padding(button,if height==M.compact then M.compactButtonPadding else M.buttonPadding,0)
+ Controls.padding(button,if height==M.compact then M.compactButtonPadding else M.buttonPadding,
+  if options.multiline then S.xs else 0)
  make(button,"UISizeConstraint",{
   MinSize=Vector2.new(if options.touch then M.touch else 0,height),
-  MaxSize=Vector2.new(math.huge,height),
+  MaxSize=Vector2.new(math.huge,if options.multiline then math.huge else height),
  })
  local edge=Style.surface(button,palette.Card,palette.ControlBorder,M.controlRadius)
  if options.icon and variant=="Icon" then
@@ -80,10 +81,11 @@ function Controls.button(parent,label,variant,activate,options)
  return button,enable,function(nextVariant) variant=nextVariant;repaint() end
 end
 
-function Controls.selectionRow(parent,label,selected,activate,leadingIcon)
- local button=Controls.button(parent,label,if selected then "Selection" else "Secondary",activate,{size="Large"})
- button.AutomaticSize=Enum.AutomaticSize.None
- button.Size=UDim2.new(1,0,0,M.large)
+function Controls.selectionRow(parent,label,selected,activate,leadingIcon,multiline)
+ local button=Controls.button(parent,label,if selected then "Selection" else "Secondary",activate,
+  {size="Large",multiline=multiline})
+ button.AutomaticSize=if multiline then Enum.AutomaticSize.Y else Enum.AutomaticSize.None
+ button.Size=UDim2.new(1,0,0,if multiline then 0 else M.large)
  button.TextWrapped=true
  button.TextXAlignment=Enum.TextXAlignment.Left
  if leadingIcon then
@@ -136,6 +138,20 @@ end
 
 function Controls.card(parent,heading)
  return section(parent,heading,"Card",M.cardPadding,M.labelGap)
+end
+
+function Controls.secondsUntil(deadline)
+ local now=if workspace.GetServerTimeNow then workspace:GetServerTimeNow() else os.time()
+ return math.max(0,math.ceil(deadline-now))
+end
+
+function Controls.countdown(parent,heading)
+ local card=Controls.card(parent,heading)
+ card.Name="CountdownCard"
+ local number=Controls.text(card,"","Countdown")
+ number.Name="Countdown"
+ number.TextXAlignment=Enum.TextXAlignment.Center
+ return card,number
 end
 
 function Controls.panel(parent,heading)
@@ -261,7 +277,7 @@ function Controls.dropdown(parent,label,choices,index,changed,touch)
  return column
 end
 
-function Controls.slider(parent,label,value,step,changed,touch)
+function Controls.slider(parent,label,value,step,changed,touch,format)
  local card=Controls.card(parent,label)
  local palette=Style.palette(parent)
  local reading=Controls.text(card,"","Telemetry")
@@ -279,7 +295,7 @@ function Controls.slider(parent,label,value,step,changed,touch)
   if notify then value=changed(value) or value end
   fill.Size=UDim2.new(value,inset*(1-2*value),0,S.sm)
   thumb.Position=UDim2.new(value,inset*(1-2*value),.5,0)
-  reading.Text=string.format("%d%%",math.round(value*100))
+  reading.Text=if format then format(value) else string.format("%d%%",math.round(value*100))
  end
  local input=game:GetService("UserInputService")
  local pointer
@@ -301,7 +317,7 @@ function Controls.slider(parent,label,value,step,changed,touch)
  Controls.toolbarButton(row,"Decrease","Secondary",function() set(value-step,true) end,touch)
  Controls.toolbarButton(row,"Increase","Secondary",function() set(value+step,true) end,touch)
  set(value,false)
- return card
+ return card,function(nextValue) set(nextValue,false) end
 end
 
 function Controls.tabUnderline(button,selected)

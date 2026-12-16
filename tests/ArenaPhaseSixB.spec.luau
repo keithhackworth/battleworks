@@ -491,3 +491,154 @@ local envelope=assert(transport:read("m:"..assignment.id))
 local matchSnapshot=snapshots:get(envelope.id)
 assert(#matchSnapshot.participants==2 and matchSnapshot.hostUserId==99,"incorrect pinned roster")
 assert(matchSnapshot.participants[1].kind=="Bunny" and matchSnapshot.participants[1].tank.source=="forward(1)","BW opponent missing")
+
+do
+ local Voting=require("ArenaVoting")
+ local majority={count=3,votes={}}
+ for user,choice in {one=2,two=2,three=1,four=0} do Voting.cast(majority,user,choice,true) end
+ local totals,responded=Voting.tally(majority)
+ assert(totals[2]==2 and responded==4 and Voting.winner(majority,0)==2)
+ Voting.cast(majority,"two",1,true)
+ Voting.cast(majority,"four",2,true)
+ assert(Voting.winner(majority,0)==1 and Voting.winner(majority,.99)==2,"tied maps use the server roll")
+ assert(Voting.winner({count=3,votes={one=0}},.99)==3,"all abstentions still leave all maps eligible")
+
+ worlds.field_3.active=true
+ worlds.field_3.version="r1"
+ modes.automatic.version="r1"
+ local function modern(job)
+  local instance=origin(job)
+  instance.options.preMatch=true
+  instance.options.fillAfter=30
+  instance.random=function() return 0 end
+  instance.options.bot=function(_,team)
+   return {name="Autonomous "..team,assembly={Weapon="weapon.cannon"},source="forward(1)"}
+  end
+  return instance
+ end
+ local function pair()
+  values.public_queue_v3=nil
+  local a,b=modern("west"),modern("east")
+  assert(join(a,201).entry.fillDeadline==now+30)
+  a:poll()
+  assert(a:view(201).entry.members[1].you and a:view(201).entry.capacity==2 and not a:view(201).lobby)
+  assert(join(b,202).entry)
+  a:poll();b:poll();a:poll()
+  return a,b,assert(a:view(201).lobby)
+ end
+ local a,b,ballot=pair()
+ assert(ballot.phase=="VoteWorld" and ballot.deadline==now+8 and #ballot.ballot.candidates==3)
+ local offered={}
+ for _,candidate in ballot.ballot.candidates do
+  assert(not offered[candidate.worldName] and candidate.format=="one_vs_one")
+  offered[candidate.worldName]=true
+ end
+ assert(not offered.field_4 and not offered.field_5,"only active compatible maps enter the ballot")
+ vote(a,201,ballot,0)
+ assert(a:view(201).lobby.ballot.voted==1 and a:view(201).lobby.ballot.selected==0)
+ vote(b,202,ballot,2)
+ assert(a.queue:read().lobbies[ballot.id].phase=="Pin" and a.queue:read().lobbies[ballot.id].winner==2)
+ assert(not pcall(vote,a,201,ballot,2),"no late votes after every human responds")
+ a:poll();b:poll();a:poll()
+ local prepare=assert(a:view(201).lobby)
+ assert(prepare.phase=="Prepare" and prepare.deadline==now+30 and prepare.selection.worldName==ballot.ballot.candidates[2].worldName)
+ local pinned=a.queue:read().lobbies[ballot.id].selection
+ assert(pinned.worldVersion=="r1")
+ worlds[pinned.world].version="r2"
+ worlds[pinned.world].versions.r2=Data.copy(worlds[pinned.world].versions.r1)
+ worlds[pinned.world].versions.r2.document.name="Republished during preparation"
+ a:request(201,"Ready",{lobby=ballot.id});b:request(202,"Ready",{lobby=ballot.id})
+ a:poll()
+ assert(transport:assigned(201) and blobs[ballot.id].world.version=="r1" and blobs[ballot.id].world.document.name==pinned.world)
+ a:poll();b:poll()
+ assert(visited[201]==ballot.id and visited[202]==ballot.id,"both origins use the existing travel handoff")
+ local record=transport:read("m:"..ballot.id)
+ local people={
+  [201]={UserId=201,SetAttribute=function() end},
+  [202]={UserId=202,SetAttribute=function() end},
+ }
+ local initialized=0
+ local host=Coordinator.new({transport=transport,host={create=function()
+  initialized+=1
+  return {cleanup=function() end}
+ end},clock=clock,job="modern_destination",reservedId=record.reservedId,timeout=30,register=function() end,
+  player=function(user) return people[user] end})
+ assert(host:arrive(people[201]))
+ host:poll()
+ assert(initialized==0,"one arriving human cannot initialize the battlefield")
+ assert(host:arrive(people[202]))
+ host:poll()
+ assert(host.match and initialized==1 and host.match.config.world.version=="r1")
+ host.match:step(5)
+ host:poll()
+ assert(host:state(201,"State").lobby.match.state=="Active" and initialized==1,"the exact pinned map activates once")
+ host.match:cancel("fixture complete")
+ host:poll()
+ a:poll();b:poll()
+ assert(not a:view(201).entry and not b:view(202).entry)
+ worlds[pinned.world].version="r1"
+
+ local Launch
+ values.public_queue_v3=nil
+ a=modern("west")
+ local revision,source=7,"print(7)"
+ a.options.revision=function() return revision end
+ a.options.setup=table.clone(setup)
+ a.options.setup.resolveTank=function(actor,slot)
+  local tank,reason,assets=setup.resolveTank(actor,slot)
+  tank.source=source
+  return tank,reason,assets
+ end
+ a.options.localLaunch=function(config) assert(not Launch);Launch=config;return {} end
+ a.options.playlistAllows=function(_,reference) return reference.world=="field_2" end
+ join(a,201)
+ now+=30
+ a:poll();a:poll()
+ ballot=assert(a:view(201).lobby)
+ assert(#ballot.ballot.candidates==1 and #ballot.members==1)
+ now+=8
+ a:poll();a:poll()
+ prepare=assert(a:view(201).lobby)
+ assert(not prepare.ready,"a valid saved tank does not mark the human ready")
+ revision,source=8,"print(8)"
+ a:poll()
+ now=prepare.deadline
+ a:poll()
+ assert(Launch and #Launch.participants==2 and Launch.world.document.name=="field_2")
+ assert(Launch.participants[1].kind=="Bunny" and Launch.participants[2].tank.source=="print(8)",
+  "preparation timeout uses the latest committed configuration and fills the vacant seat")
+ assert(not a:view(201).entry)
+
+ a,b,ballot=pair()
+ vote(a,201,ballot,1)
+ vote(b,202,ballot,1)
+ assert(a.queue:read().lobbies[ballot.id].winner==1,"unanimous vote completes immediately")
+ a:poll();b:poll()
+ b:request(202,"Cancel")
+ a:poll()
+ assert(a:view(201).entry and not a:view(201).lobby,"departure during preparation fences the offer")
+ a,b,ballot=pair()
+ b:depart(202)
+ a:poll()
+ assert(a:view(201).entry and not a:view(201).lobby,"departure during voting returns the remaining player")
+ a:request(201,"Cancel")
+ assert(not a:view(201).entry)
+ values.public_queue_v3=nil
+ a=modern("west")
+ join(a,201)
+ a:depart(201)
+ assert(not a.queue:read().entries["201"],"departure during matchmaking removes the waiting entry")
+
+ a=modern("west")
+ a.options.playlistAllows=function(_,reference) return reference.world~="field_3" end
+ assert(#a.selection:mapCandidates("one_vs_one",2,false,true,a.random)==2)
+ a.options.playlistAllows=function() return false end
+ assert(not pcall(join,a,201),"empty catalog rejects admission")
+ a.options.playlistAllows=nil
+ join(a,201)
+ a.options.playlistAllows=function() return false end
+ a.cache={}
+ a:poll()
+ assert(a:view(201).unavailable and not a:view(201).entry,"an emptied rotation returns a waiting player with an explanation")
+ print("Arena pre-match roster, distinct map ballot, abstention, deadlines, committed tank fallback, travel and cleanup passed")
+end

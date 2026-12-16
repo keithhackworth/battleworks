@@ -254,7 +254,9 @@ Use a bounded content width, intrinsic action widths, and enough room for the mo
 
 The Motor Pool Equipment workspace and the gallery’s **Equipment Layout** example use `Controls.masterDetail` and `Controls.selectionRow`. Full-width selection rows align records in each list. The selected Military tab uses the Selection fill and a brass underline. On compact screens, keep the category selection when showing the detail pane and provide a Back action within it.
 
-`Controls.split`, `grid`, `column` and `toolbar` compose the approved Workspace and Modal styles. Tabs keep the approved selection colors and add an underline for persistent selection. Dropdowns show an indicator, checkboxes pair a box with a selectable label, and sliders show a thumb and numeric value. The gallery bus series pairs each device with a color and percentage. Existing Bus Configuration and Device Configuration retain their specialized runtime behavior.
+The multiline selection row used for equipment candidates grows vertically as text wraps. It uses the standard Large control height as a minimum and the extra-small spacing token for vertical padding. Selection, focus and activation use the existing row behavior.
+
+`Controls.split`, `grid`, `column` and `toolbar` compose the approved Workspace and Modal styles. Tabs keep the approved selection colors and add an underline for persistent selection. Dropdowns show an indicator, checkboxes pair a box with a selectable label, and sliders show a thumb and numeric value. The gallery bus series pairs each device with a color and percentage. Sliders may format the reading in domain units and expose an update callback so a paired numeric field can update the thumb without re-running the change handler. Terrain paint uses this for stud radii. Existing Bus Configuration and Device Configuration retain their specialized runtime behavior.
 
 ### Persistent application navigation
 
@@ -294,6 +296,8 @@ The approved gallery remains the reference for new and migrated surfaces. Verify
 
 
 ### Production adoption
+
+The bold 48-point Countdown token and shared `Controls.countdown` card show server deadlines in public Arena and the Arena-origin Motor Pool workspace. The card precedes the stage actions, and the ballot cards stack at compact widths. The Motor Pool countdown stays above the configuration workspace.
 
 Military covers Home, Motor Pool, Campaign, Arena lobbies, player profile, progression, and match results. Engineering covers Configure Tank, program management, hardware, buses and devices, code, the guide, and technical HUD readouts. Existing positioned controls use `InteractionStyle.paintAction` to adopt shared state colors and focus without replacing their callbacks or hit areas. New composed surfaces use Controls and Windows directly. Preserve authored branding, data-visualization colors, native Roblox chat and the World Editor's specialist controls. The configuration-driven design-system refactor is post-MVP technical debt.
 

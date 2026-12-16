@@ -84,6 +84,7 @@ end
 local function interval(volume,from,to,padding)
  local function localPoint(point)
   local p=point-volume.center
+  if volume.right then return Vector3.new(p:Dot(volume.right),p:Dot(volume.up),p:Dot(volume.back)) end
   local c,s=volume.cosine,volume.sine
   return Vector3.new(c*p.X+s*p.Z,p.Y,c*p.Z-s*p.X)
  end
@@ -133,16 +134,27 @@ function Checkpoints.exits(volumes,from,to)
 end
 
 function Checkpoints.overlap(first,second)
+ local function axes(volume)
+  if volume.right then return {volume.right,volume.up,volume.back} end
+  local c,s=volume.cosine,volume.sine
+  return {Vector3.new(c,0,s),Vector3.new(0,1,0),Vector3.new(-s,0,c)}
+ end
+ local firstAxes,secondAxes=axes(first),axes(second)
  local delta=second.center-first.center
- if math.abs(delta.Y)>=first.half.Y+second.half.Y-1e-5 then return false end
- for _,axis in {first,second} do
-  for _,normal in {{axis.cosine,axis.sine},{-axis.sine,axis.cosine}} do
-   local x,z=normal[1],normal[2]
-   local function extent(v)
-    return math.abs(x*v.cosine+z*v.sine)*v.half.X+math.abs(z*v.cosine-x*v.sine)*v.half.Z
-   end
-   if math.abs(x*delta.X+z*delta.Z)>=extent(first)+extent(second)-1e-5 then return false end
-  end
+ local function extent(volume,basis,normal)
+  return math.abs(normal:Dot(basis[1]))*volume.half.X
+   +math.abs(normal:Dot(basis[2]))*volume.half.Y
+   +math.abs(normal:Dot(basis[3]))*volume.half.Z
+ end
+ local function separates(axis)
+  if axis.Magnitude<1e-7 then return false end
+  local normal=axis.Unit
+  return math.abs(delta:Dot(normal))>=extent(first,firstAxes,normal)+extent(second,secondAxes,normal)-1e-5
+ end
+ for _,axis in firstAxes do if separates(axis) then return false end end
+ for _,axis in secondAxes do if separates(axis) then return false end end
+ for _,a in firstAxes do
+  for _,b in secondAxes do if separates(a:Cross(b)) then return false end end
  end
  return true
 end

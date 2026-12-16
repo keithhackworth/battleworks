@@ -183,8 +183,21 @@ do
  advance(40)
  remote.OnServerEvent:Fire(second,"Join",5,nil,"ArenaEditorTest")
  check(controls[102].selected==match.id..":2:1:owner","restart admits the same participant with a fresh tank lease")
- testRequest("ArenaTestReturn",{matchId=match.id})
- check(arena:GetAttribute("WorldId")==originalId and controls[102].mode=="Menu","return cancels an active run and restores the original world")
+ remote.OnServerEvent:Fire(second,"Menu",6)
+ check(arena:GetAttribute("WorldId")==originalId and controls[102].mode=="Menu","leaving an active test restores Training Grounds")
+ local originalGuid=http.GenerateGUID
+ http.GenerateGUID=function() return "imported-world-match-guid" end
+ local imported=require("WorldEditorState").copy(doc)
+ imported.id="imported_test_world"
+ local nextTest=testRequest("ArenaTestStart",{document=imported,mode={id="practice_fixture",draftRevision=1},format="duel",
+  participants={{id="owner",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"},
+   {id="dummy",kind="Stationary",team="bravo",tankId="stock:Rattler"}}}).match
+ check(arena:GetAttribute("WorldId")==imported.id and nextTest.id~=match.id,"testing an imported world replaces the abandoned test")
+ local lateReturn=worlds.OnServerInvoke(second,"ArenaTestReturn",{matchId=match.id})
+ check(not lateReturn.ok and testRequest("ArenaTestState",{matchId=nextTest.id}).match.id==nextTest.id,
+  "a delayed return from the previous test cannot close the new test")
+ testRequest("ArenaTestReturn",{matchId=nextTest.id})
+ http.GenerateGUID=originalGuid
  local saves=worlds.OnServerInvoke(second,"List")
  check(saves.ok and #saves.worlds==0,"the owner's unpublished Arena test never creates a saved world")
  do
@@ -196,7 +209,7 @@ do
    }}
   advance(40)
   local started=testRequest("ArenaTestStart",payload).match
-  remote.OnServerEvent:Fire(second,"Join",6,nil,"ArenaEditorTest")
+  remote.OnServerEvent:Fire(second,"Join",7,nil,"ArenaEditorTest")
   local pilot=royale.members[102].tank
   local dummy=royale.options.tanks[started.id..":1:1:dummy"]
   check(pilot and dummy and pilot.arenaTeam=="alpha" and dummy.arenaTeam=="bravo","native Deathmatch deploys into both authored team positions")

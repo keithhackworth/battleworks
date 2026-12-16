@@ -42,6 +42,24 @@ function Allocation.adjust(devices, id, requested)
  target.allocation = math.max(target.allocation, requested - math.max(0, remainder))
 end
 
+local scannerAllocations=setmetatable({},{__mode="k"})
+
+function Allocation.toggleScanner(draft,devices,id,enabled,default)
+ local device=devices[id]
+ if not device then return false,"No scanner is installed at this angle." end
+ local previous=scannerAllocations[draft]
+ if not previous then previous={};scannerAllocations[draft]=previous end
+ if enabled then
+  local amount=math.min(previous[id] or default,device.maximum or 100,100-Allocation.total(devices,device.bus))
+  if amount<=epsilon then return false,"The scanner bus has no available allocation." end
+  device.allocation=amount
+ else
+  previous[id]=device.allocation
+  device.allocation=0
+ end
+ return true
+end
+
 function Allocation.assign(devices, id, destination, busCount)
  if destination < 1 or destination > busCount or destination % 1 ~= 0 then return false end
  local device = devices[id]

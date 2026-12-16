@@ -11,6 +11,8 @@ local Components=require(Shared.ComponentCatalog)
 local Sections=require(script.Parent.WorldGameRuleSections)
 local Skin=require(script.Parent.WorldEditorSkin)
 local Controls=require(script.Parent.Parent.UI.Components.Controls)
+local Style=require(script.Parent.Parent.UI.InteractionStyle)
+local Windows=require(script.Parent.Parent.UI.Components.Windows)
 local UIS=game:GetService("UserInputService")
 local TextService=game:GetService("TextService")
 local Editor={}
@@ -21,7 +23,7 @@ local scopes={"EachParticipant","EachTeam","TeamA","TeamB","Everyone"}
 local simpleParameters={
  ZoneEntryScoring={"points","recipient","enteringTeam","repeatPolicy","outsideTime"},
  ReachCheckpoints={"points","attribution","repetition","direction","completeGoal"},
- ZoneOccupancy={"condition","duration","minimum","points"},
+ ZoneOccupancy={"condition","duration","minimum","points","repeatPolicy"},
  DestroyTargets={"condition","count","completionPoints"},
 }
 local markerGoal={ScoringZone="ZoneEntryScoring",OccupancyZone="ZoneOccupancy",RaceCheckpoint="ReachCheckpoints"}
@@ -196,13 +198,13 @@ local function sectionCard(dialog)
  return card
 end
 
-local function compactAction(dialog,label,callback)
+local function compactAction(dialog,label,callback,variant)
  local button=dialog:action(label,callback)
  button.Size=UDim2.new(1,-8,0,28)
  button.TextWrapped=true
  button.AutomaticSize=Enum.AutomaticSize.Y
  button.TextXAlignment=Enum.TextXAlignment.Left
- border(button)
+ if variant then Style.paintAction(button,variant) else border(button) end
  local padding=Instance.new("UIPadding")
  padding.PaddingLeft=UDim.new(0,7)
  padding.PaddingRight=UDim.new(0,7)
@@ -231,10 +233,10 @@ function Editor:detail(title,back,backLabel)
  if back then self:detailAction(backLabel or "Back",back) end
 end
 
-function Editor:detailAction(label,callback)
+function Editor:detailAction(label,callback,variant)
  local dialog=self.dialog
  inside(dialog,dialog.ruleDetailActions,function()
-  local control=compactAction(dialog,label,callback)
+  local control=compactAction(dialog,label,callback,variant)
   local order=#dialog.ruleDetailActions:GetChildren()-1
   control.LayoutOrder=order
   control.Size=UDim2.new(.5,-3,0,28)
@@ -1929,6 +1931,7 @@ function Editor:createGoal(kind,selected)
   end
   local goal={id=id,kind=kind,name=goalLabels[kind] or spec.name,description="",scope=scope,parameters={},endsMatch=false,objectives={}}
   if kind=="ZoneEntryScoring" then goal.parameters.recipient="Individual" end
+  if kind=="ZoneOccupancy" then goal.parameters.repeatPolicy="Rearm" end
   if spec.objectives and spec.objectives.min>0 then
    local capability=if selected then (Config.markerCapabilities[selected.kind] or "Destructible") else spec.objectives.capabilities[1]
    local requirement=Config.requirement(game,id.."_t",goal.name,capability,if capability=="Checkpoint" then "Route" elseif capability=="Finish" then "One" else "Many")
@@ -1940,6 +1943,33 @@ function Editor:createGoal(kind,selected)
   for _,object in document.objects do if object.id==selected.id then promote(object) end end
  end else nil)
  self:goal(id)
+end
+
+function Editor:confirmGoalDeletion(goal,delete)
+ local dialog=self.dialog
+ if dialog.objectiveDelete then return end
+ local game=self:active()
+ local dependencies={}
+ for _,other in game.definition.goals do
+  if table.find(other.dependsOn or {},goal.id) then table.insert(dependencies,other.name) end
+ end
+ local content="Delete “"..goal.name.."” from "..game.name.."?"
+ if #dependencies>0 then
+  content..="\n\nThese objectives will lose this prerequisite:\n"..table.concat(dependencies,"\n")
+ end
+ if goal.endsMatch then content..="\n\nThis objective will be removed from the match’s victory conditions." end
+ local window=Windows.open(dialog.frame,{kind="Modal",name="DeleteObjective",title="Delete objective?",overlayZIndex=35,
+  touch=UIS.TouchEnabled,closed=function() dialog.objectiveDelete=nil end,actions={
+   {label="Cancel",variant="Secondary",run=function(modal) modal:close() end},
+   {label="Delete",variant="Destructive",run=function(modal)
+    modal:close()
+    if self.contexts.active==game.id and find(self:active().definition.goals,goal.id) then delete() end
+   end},
+  }})
+ dialog.objectiveDelete=window
+ local scroll=Controls.scroll(window.content)
+ scroll.Size=UDim2.fromScale(1,1)
+ Controls.text(scroll,content,"Body")
 end
 
 function Editor:goal(id,advanced,redraw,position)
@@ -1958,16 +1988,11 @@ function Editor:goal(id,advanced,redraw,position)
   self:change(function(_,draft) find(draft.goals,id)[key]=value end)
  end
  local function remove()
-  self:change(function(_,draft)
-   local _,at=find(draft.goals,id)
-   table.remove(draft.goals,at)
-   for _,other in draft.goals do
-    local n=table.find(other.dependsOn or {},id)
-    if n then table.remove(other.dependsOn,n) end
-   end
-  end)
-  self:page("Objectives")
+  self:change(function(game) Config.deleteGoal(game,id) end)
+  if redraw then redraw() else self:page("Objectives") end
  end
+ local function confirm() self:confirmGoalDeletion(goal,remove) end
+ if not redraw then self:detailAction("Delete",confirm,"Destructive") end
  section(dialog,"General",function()
   self:setting("Objective name","Identifies this objective in the HUD, validation messages and prerequisite picker.",function()
    self:nameField("Objective name",goal.name,100,function(value) edit("name",value) end,false,true)
@@ -2001,7 +2026,8 @@ function Editor:goal(id,advanced,redraw,position)
     if key=="repetition" then params.repeatable=nil end
    end)
    if key=="condition" or key=="interruption" or key=="repeatPolicy" or key=="completeGoal" then reload() end
-  end,{unit=Sections.objectiveUnit(goal.kind,key)})
+  end,{unit=Sections.objectiveUnit(goal.kind,key),caption=if goal.kind=="ZoneOccupancy" and key=="repeatPolicy"
+    then function(choice) return if choice=="Rearm" then "Recurring while occupied" else "Once" end else nil})
  end
  section(dialog,"Completion requirements",function()
   for _,key in basic do parameter(key,advanced) end
@@ -2033,7 +2059,7 @@ function Editor:goal(id,advanced,redraw,position)
      end)
     end
     local compatible=target and spec.objectives and table.find(spec.objectives.capabilities,target.capability)
-     and (not spec.objectives.cardinalities or table.find(spec.objectives.cardinalities,target.cardinality))
+     and (not spec.objectives.cardinalities or spec.objectives.cardinalities[target.cardinality])
     if not compatible or #(goal.objectives or {})>(spec.objectives and spec.objectives.max or 0) then
      compactAction(dialog,if target then "Remove target group · "..target.name else "Remove unavailable target group",function()
       self:change(function(_,draft)
@@ -2107,21 +2133,11 @@ function Editor:goal(id,advanced,redraw,position)
  end
  if redraw then
   compactAction(dialog,"Open objective",function() self:goal(id) end)
- else
-  local destructive=container(dialog,true)
-  destructive.AutomaticSize=Enum.AutomaticSize.None
-  destructive.Size=UDim2.new(1,-8,0,38)
-  inside(dialog,destructive,function()
-   local action=compactAction(dialog,"Remove objective",remove)
-   action.Size=UDim2.fromOffset(140,28)
-   action.Position=UDim2.new(1,-140,0,7)
-   action.TextColor3=Skin.error
-  end)
-  if position then
-   local footer=dialog.ruleFooter
-   dialog.list.CanvasPosition=position
-   task.defer(function() if dialog.ruleFooter==footer then dialog.list.CanvasPosition=position end end)
-  end
+  compactAction(dialog,"Delete objective",confirm,"Destructive")
+ elseif position then
+  local footer=dialog.ruleFooter
+  dialog.list.CanvasPosition=position
+  task.defer(function() if dialog.ruleFooter==footer then dialog.list.CanvasPosition=position end end)
  end
 end
 

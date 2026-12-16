@@ -41,5 +41,30 @@ for _=1,100 do ui:update(table.clone(stable))end
 check(formats==1,"unchanged snapshots do not repeatedly concatenate and page large log text")
 stable.bwMessage="Changed";ui:update(stable)
 check(formats==2,"meaningful status changes still refresh output immediately")
+local saves={}
+ui:enableProgramLibrary(function(action,payload)
+ if action=="Save" then
+  table.insert(saves,payload)
+  return {ok=true,program={id=payload.id or "copy",name=payload.name,source=payload.source,revision=(payload.revision or 0)+1}}
+ end
+ return {ok=true,programs={}}
+end)
+ui:bind("owned:101:merlin");ui:setControlEpoch(1)
+ui:receiveRuntime(ui.tankId,{generation=0,requestId=0,controlEpoch=1,source={
+ text="print(1)",name="Assigned program",program={id="assignment",name="Assigned program",revision=4},
+}})
+local library=ui.programLibrary
+check(library:binding().id=="assignment","pristine assigned tank source becomes a working library program")
+ui.editor.Text="print(2)"
+library.autosave=true
+local tested
+library:beforeTest(function(text) tested=text end)
+check(#saves==1 and saves[1].id=="assignment" and saves[1].name=="Assigned program" and saves[1].revision==4
+ and tested=="print(2)","testing the loaded assignment saves the edited source under its existing ID")
+library:requestName(true,nil,nil,nil,true)
+library.name.Text="Copy"
+library.saveButton.Activated:Fire()
+check(#saves==2 and saves[2].id==nil and saves[2].name=="Copy" and library:binding().id=="copy",
+ "the shared standalone editor explicitly saves a new copy")
 ui:destroy()
 print("BW authoritative tank source passed: "..count.." assertions")

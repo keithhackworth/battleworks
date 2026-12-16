@@ -97,6 +97,7 @@ local invalid=Data.copy(match.config);invalid.classification="Private"
 assert(not pcall(Match.configuration,invalid))
 
 local dying=host.active.tanks.test_4
+local priorBunny=assert(dying.bw)
 dying.state.supportAsset="bridge"
 dying.state.lift=10
 sessions:supportDestroyed({dying},"bridge",{matchId=match.config.id,participant="test_1",team="alpha"},now)
@@ -117,6 +118,11 @@ now=Config.TestDeathSequence
 assert(cycle(1).possession.index==5 and cycle(-1).possession.index==3,"finished wreck is skipped")
 sessions:step(.5)
 assert(member.tank~=dying and host.active.tanks.test_4.arenaLife==2)
+local replacedBunny=host.active.tanks.test_4.bw
+assert(priorBunny.status=="stopped" and replacedBunny~=priorBunny and replacedBunny.status=="running",
+ "Arena Bunny respawn starts a fresh invocation")
+sessions:step(.1)
+assert(host.active.tanks.test_4.bw==replacedBunny,"the next Arena tick does not start a second invocation")
 assert(cycle(1).possession.index==4 and not host:possession(41).dying,"respawned slot becomes selectable")
 assert(match.scores.alpha==2 and match.config.participants[1].userId==41 and not match.config.participants[4].userId)
 print("Developer roster, team-independent possession, preserved control state, death sequence, and authorization passed")

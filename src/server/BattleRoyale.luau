@@ -5,6 +5,7 @@ local Config=require(Shared.BattleRoyaleConfig)
 local BWConfig=require(Shared.BWConfig)
 local BW=require(script.Parent.BWController)
 local Components=require(Shared.VehicleComponents)
+local Simulation=require(Shared.TankSimulation)
 local Hardware=require(Shared.BWChassis)
 local Motion=require(Shared.VehicleMotion)
 local Effects=require(Shared.DamageEffects)
@@ -95,6 +96,21 @@ function R:spawn(slot)
 end
 function R:startAutonomy(tank)
  self.options.autonomy.start(tank,(self.options.autonomyClock or self.options.clock)())
+end
+function R:resumeProgram(tank,intent)
+ if not intent or tank.state.health<=0 then return end
+ if self.options.autoBlocked and self.options.autoBlocked(tank) then
+  tank.parkedProgram=intent
+  tank.state.controlMode="Parked"
+  return
+ end
+ if intent.personality then
+  self:startAutonomy(tank)
+ elseif BW.start(tank,intent.source) then
+  tank.state.controlMode="Auto"
+  tank.state.bwProgramKind=intent.kind
+  tank.state.bwProgramName=intent.name
+ end
 end
 function R:attachPrompt(tank)
  if tank.promptConnection then tank.promptConnection:Disconnect()end
@@ -191,6 +207,7 @@ function R:enter(player,id,epoch)
  tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=player.UserId
  clearControl(tank,"Manual control.");tank.state.controlMode="Manual";tank.autoRestartAt=nil
  local source=member.editorSources and member.editorSources[tank]
+ tank.parkedProgram=nil
  tank.occupantBWSource=source
  if source or tank.ownedTankId then tank.bwSource=source or tank.ownedSource end
  tank.prompt.Enabled=false;tank.hitbox:SetAttribute("OccupantUserId",player.UserId)
@@ -213,6 +230,14 @@ local function restoreTrainingPaint(tank)
 end
 function R:release(member,reason,kill,silent,eject)
  local tank=member.tank;if not tank then return false end
+ local assigned=eject and self.options.programAutonomy and not tank.arenaMatchId and not tank.specificStart
+  and tank.ownedTankId and tank.ownedSource
+ local blocked=self.options.autoBlocked and self.options.autoBlocked(tank)
+ local keepPersonality=eject and tank.personality and tank.autonomyActive and tank.bwSource==tank.personality.source
+  and tank.kind==tank.slot.kind and tank.assembly==tank.slot.assembly
+ local keepAssignment=assigned and tank.bwSource==assigned
+ local keepProgram=(keepPersonality or keepAssignment) and not blocked and tank.state.health>0
+  and not tank.state.publicRetired and BW.running(tank)
  local ejection
  if eject then
   local components=Components.get(tank.state)
@@ -220,22 +245,30 @@ function R:release(member,reason,kill,silent,eject)
   local velocity=Motion.ensure(tank.state)
   ejection={position=tank.state.position+Vector3.new(0,top+Config.EjectClearance,0),velocity=Vector3.new(velocity.X,Config.EjectSpeed,velocity.Z)}
  end
- clearControl(tank,reason)
+ tank.parkedProgram=nil
+ if keepProgram then
+  tank.lastBWRequest=0;tank.bwRunRequestId=0;tank.lastBWRun=nil
+  tank.state.bwRequestId=0;tank.state.bwRunRequestId=0
+ else clearControl(tank,reason) end
  tank.course=nil;tank.state.course=nil
  tank.occupantBWSource=nil
  if tank.arenaMatchId then
   tank.prompt.Enabled=false
  elseif tank.ownedTankId then
-  tank.hardware=Hardware.copy(tank.ownedHardware)
-  BW.applyHardware(tank)
+  if not keepProgram then
+   tank.hardware=Hardware.copy(tank.ownedHardware)
+   BW.applyHardware(tank)
+  end
   tank.bwSource=tank.ownedSource
  else
   tank.bwSource=tank.personality and tank.personality.source or nil
   restoreTrainingPaint(tank)
-  if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
-  if tank.personality then self.options.autonomy.hardware(tank)
-  else
-   tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)
+  if not keepProgram then
+   if self.options.restoreLoadout then self.options.restoreLoadout(tank) end
+   if tank.personality then self.options.autonomy.hardware(tank)
+   else
+    tank.hardware=Hardware.forTank(tank.state);BW.applyHardware(tank)
+   end
   end
  end
  member.tank=nil;tank.occupant=nil;tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch;tank.state.occupantUserId=nil
@@ -243,7 +276,13 @@ function R:release(member,reason,kill,silent,eject)
  if not tank.arenaMatchId and tank.state.health>0 and not tank.state.publicRetired then self:attachPrompt(tank)else tank.prompt.Enabled=false end
  member.revision+=1;self.options.select(member.player,nil,member)
  self.options.characters:restore(member.player,tank.state.position+Vector3.new(12,0,0),kill,ejection)
- if self.options.autoBlocked and self.options.autoBlocked(tank) then
+ if keepProgram then
+  tank.state.controlMode="Auto"
+  if keepAssignment then tank.state.bwProgramKind="Player";tank.state.bwProgramName="Saved program" end
+ elseif assigned and tank.state.health>0 and not tank.state.publicRetired then
+  tank.state.controlMode="Manual"
+  self:resumeProgram(tank,{source=assigned,kind="Player",name="Saved program"})
+ elseif blocked then
   tank.state.controlMode="Parked"
  elseif tank.personality and tank.state.health>0 and not tank.state.publicRetired then self:startAutonomy(tank)
  else tank.state.controlMode=nil end
@@ -349,6 +388,7 @@ function R:request(player,action,requestId,id,epoch,draftSource)
   end
   local now=os.clock();if now-member.lastAction<Config.ActionInterval then member.revision+=1;self:notify(member,"Please wait before switching control mode.");return false end
   member.lastAction=now
+  tank.parkedProgram=nil
   clearControl(tank,"Control mode changed.")
   tank.slot.epoch+=1;tank.state.controlEpoch=tank.slot.epoch
   tank.state.controlMode="Manual";tank.autoRestartAt=nil
@@ -396,7 +436,7 @@ end
 function R:cancelRespawn(member)
  local tank=member.respawnTank
  if not tank then return end
- member.respawnTank=nil;member.respawnRetryAt=nil;tank.course=nil;tank.retireAt=self.options.clock()
+ member.respawnTank=nil;member.respawnRetryAt=nil;tank.course=nil;tank.respawnProgram=nil;tank.retireAt=self.options.clock()
 end
 function R:tryRespawn(member)
  local tank=member.respawnTank
@@ -423,6 +463,9 @@ function R:seatReplacement(member,tank,message,mode)
  tank.state.personalityId=tank.personality and tank.personality.id
  tank.state.personalityHash=tank.personality and tank.personality.hash
  tank.hitbox:SetAttribute("OccupantUserId",tank.occupant)
+ local program=tank.respawnProgram
+ tank.respawnProgram=nil
+ self:resumeProgram(tank,program)
  member.revision+=1;self.options.select(member.player,tank,member,true);self:notify(member,message)
 end
 local function clearPossessionInput(tank)
@@ -476,18 +519,32 @@ function R:destroyed(tank,killer,characterAlreadyDied,cause)
  if victim then victim.deaths+=1 end
  if killer then killer.kills+=1 end
  if victim or killer then self.scoreRevision+=1 end
+ if self.options.respawn and not tank.specificStart then
+  local state=tank.state
+  if state.controlMode=="Auto" and (tank.bwSource or tank.autonomyActive) then
+   tank.respawnProgram={source=tank.bwSource,kind=state.bwProgramKind,name=state.bwProgramName,personality=tank.autonomyActive}
+  else tank.respawnProgram=tank.parkedProgram end
+ end
+ tank.parkedProgram=nil
  tank.state.publicRetired=true;clearControl(tank,"Tank destroyed.")
- tank.hitbox.CFrame=CFrame.new(tank.state.position+Vector3.new(0,Components.get(tank.state).Chassis.HitboxHeight,0))*CFrame.Angles(0,tank.state.yaw,0)
+ tank.hitbox.CFrame=Simulation.hitboxFrame(tank.state)
  tank.hitbox.CanQuery=false
  Motion.setVelocity(tank.state,Vector3.zero)
  tank.state.angularVelocity=Vector3.zero;Motion.sync(tank.state)
  tank.prompt.Enabled=false;tank.retireAt=self.options.clock()+self.options.delay
  local member=tank.occupant and self.members[tank.occupant]
+ if not tank.ownedTankId then
+  restoreTrainingPaint(tank)
+  -- A destroyed deployment ends all operators’ temporary paint for it.
+  for _,operator in self.members do
+   local saved=operator.trainingLoadouts and operator.trainingLoadouts[tank]
+   if saved then saved.paint=nil end
+  end
+ end
  if member then
   if not self.options.respawn then
    self:release(member,"Tank destroyed. Find another public tank.",true)
   else
-   restoreTrainingPaint(tank)
    tank.state.health=0;tank.retireAt=nil
    member.tank=nil;member.respawnTank=tank;tank.occupant=nil
    tank.state.occupantUserId=nil;tank.hitbox:SetAttribute("OccupantUserId",nil)
@@ -512,6 +569,12 @@ function R:step(autonomyPaused)
   if (tank.ownedTankId or not self.options.autonomy) and tank.state.controlMode=="Auto" and not BW.running(tank) then
    tank.state.controlMode="Manual"
   end
+  if tank.parkedProgram and tank.state.health>0 and not tank.state.publicRetired and not autonomyPaused
+   and (not self.options.autoBlocked or not self.options.autoBlocked(tank)) then
+   local program=tank.parkedProgram
+   tank.parkedProgram=nil
+   self:resumeProgram(tank,program)
+  end
   if tank.ownedTankId and tank.retireAt and now>=tank.retireAt then
    local owner=self.members[tank.owner]
    if owner and owner.inBattle and self.options.respawn(tank,owner.player) then
@@ -519,6 +582,10 @@ function R:step(autonomyPaused)
     tank.state.public=true
     tank.slot.epoch+=1;tank.slot.generation=tank.state.generation
     tank.state.controlEpoch=tank.slot.epoch
+    local program=tank.respawnProgram
+    tank.respawnProgram=nil
+    tank.state.controlMode="Manual"
+    self:resumeProgram(tank,program)
     self:attachPrompt(tank)
    elseif not owner or not owner.inBattle then
     self.options.onVacated(tank)
@@ -527,7 +594,8 @@ function R:step(autonomyPaused)
  end
  for _,slot in self.slots do
   local tank=slot.tank
-  if tank and tank.state.controlMode=="Parked" and tank.state.health>0 and not autonomyPaused and not self.options.autoBlocked(tank) then
+  if tank and not tank.parkedProgram and tank.state.controlMode=="Parked" and tank.state.health>0
+   and not autonomyPaused and not self.options.autoBlocked(tank) then
    if tank.personality then self:startAutonomy(tank) else tank.state.controlMode=nil end
   end
   if tank and tank.state.health>0 and self.options.hazard and self.options.hazard(tank.state.position)then

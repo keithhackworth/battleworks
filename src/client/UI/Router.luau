@@ -1,6 +1,7 @@
 local Style = require(script.Parent.InteractionStyle)
 local Controls = require(script.Parent.Components.Controls)
 local PageScope = require(script.Parent.PageScope)
+local Routes = require(script.Parent.Routes)
 local Router = {}
 Router.__index = Router
 
@@ -45,6 +46,7 @@ function Router:navigate(route, params)
 	if self.closed then return false, "Router is closed" end
 	if self.navigating then return false, "A page transition is already in progress" end
 	if type(route) ~= "string" or route == "" then return false, "Expected a route name" end
+	if Routes.disabled[route] then return false, "Route is unavailable: " .. route end
 	if self:current() == route and params == nil then return true end
 	local entry = findEntry(self.pages, route)
 	if not entry then return false, "Unknown route: " .. route end

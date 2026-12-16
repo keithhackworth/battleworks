@@ -5,7 +5,8 @@ local Materials=require(script.Parent.TerrainMaterials)
 H.Paint={"Grass","Mud","Ice","Snow","Pavement"}
 H.WaterOffset=1024
 H.MarkingSize=2
-H.MaxMarkings=1024
+H.MaxMarkings=10000
+H.MaxPaintRadius=100
 H.MaxSpeedPercent=200
 local function dimensions(width,depth)
  return math.clamp(math.ceil(width/6),4,36),math.clamp(math.ceil(depth/6),4,36)
@@ -24,49 +25,55 @@ function H.markingCell(key,width,depth)
  return x,z
 end
 
-local function markAt(field,width,depth,point,radius,color,markings,count,dirty)
- local limited=false
- local size=H.MarkingSize
- local cx,cz=math.floor(point.X/size),math.floor(point.Z/size)
- for z=math.floor((point.Z-radius)/size),math.floor((point.Z+radius)/size) do
-  for x=math.floor((point.X-radius)/size),math.floor((point.X+radius)/size) do
-   local key=x..":"..z
-   local dx,dz=(x+.5)*size-point.X,(z+.5)*size-point.Z
-   if (x==cx and z==cz or dx*dx+dz*dz<=radius*radius) and H.markingCell(key,width,depth) and markings[key]~=color then
-    if color==nil or markings[key]~=nil or count<H.MaxMarkings then
-     count+=if color==nil then -1 elseif markings[key]==nil then 1 else 0
-     markings[key]=color
-     local x0,z0=H.cell(field,width,depth,x*size,z*size)
-     local x1,z1=H.cell(field,width,depth,(x+1)*size-1e-6,(z+1)*size-1e-6)
-     for iz=math.floor(z0/H.Chunk),math.floor(z1/H.Chunk) do
-      for ix=math.floor(x0/H.Chunk),math.floor(x1/H.Chunk) do dirty[iz*field.columns+ix]={ix,iz} end
-     end
-    else limited=true end
-   end
-  end
- end
- return count,limited
-end
-
 function H.markLine(field,width,depth,start,finish,radius,color)
  local markings=field.markings or {}
  local count=0
  for _ in markings do count+=1 end
- local dirty={}
- local delta=finish-start
- local distance=math.sqrt(delta.X*delta.X+delta.Z*delta.Z)
- local steps=math.ceil(distance/(H.MarkingSize*.5))
- for step=0,steps do
-  local point=if steps==0 then start else start+delta*(step/steps)
-  local limited
-  count,limited=markAt(field,width,depth,point,radius,color,markings,count,dirty)
-  if limited then
-   field.markings=markings
-   return dirty,true
+ local size=H.MarkingSize
+ local dirty,limited={},false
+ local dx,dz=finish.X-start.X,finish.Z-start.Z
+ local lengthSquared=dx*dx+dz*dz
+ local radiusSquared=radius*radius
+ local worldLeft,worldRight=math.floor(-width/2/size),math.ceil(width/2/size)-1
+ local top=math.max(math.floor((math.min(start.Z,finish.Z)-radius)/size),math.floor(-depth/2/size))
+ local bottom=math.min(math.floor((math.max(start.Z,finish.Z)+radius)/size),math.ceil(depth/2/size)-1)
+ local centerCells={}
+ if radius<size/math.sqrt(2) then
+  local steps=math.max(1,math.ceil(math.sqrt(lengthSquared)/(size/2)))
+  for step=0,steps do
+   local t=step/steps
+   centerCells[math.floor((start.X+dx*t)/size)..":"..math.floor((start.Z+dz*t)/size)]=true
+  end
+ end
+ for z=top,bottom do
+  local pz=(z+.5)*size-start.Z
+  local t0,t1=0,1
+  if math.abs(dz)>1e-6 then
+   local a,b=(pz-radius)/dz,(pz+radius)/dz
+   t0,t1=math.clamp(math.min(a,b),0,1),math.clamp(math.max(a,b),0,1)
+  end
+  local a,b=start.X+dx*t0,start.X+dx*t1
+  local left=math.max(worldLeft,math.floor((math.min(a,b)-radius)/size))
+  local right=math.min(worldRight,math.floor((math.max(a,b)+radius)/size))
+  for x=left,right do
+   local key=x..":"..z
+   local old=markings[key]
+   if old==color then continue end
+   local px=(x+.5)*size-start.X
+   local t=if lengthSquared>0 then math.clamp((px*dx+pz*dz)/lengthSquared,0,1) else 0
+   if not centerCells[key] and (px-dx*t)^2+(pz-dz*t)^2>radiusSquared then continue end
+   if color~=nil and old==nil and count>=H.MaxMarkings then limited=true;continue end
+   count+=if color==nil then -1 elseif old==nil then 1 else 0
+   markings[key]=color
+   local x0,z0=H.cell(field,width,depth,x*size,z*size)
+   local x1,z1=H.cell(field,width,depth,(x+1)*size-1e-6,(z+1)*size-1e-6)
+   for iz=math.floor(z0/H.Chunk),math.floor(z1/H.Chunk) do
+    for ix=math.floor(x0/H.Chunk),math.floor(x1/H.Chunk) do dirty[iz*field.columns+ix]={ix,iz} end
+   end
   end
  end
  field.markings=if next(markings) then markings else nil
- return dirty,false
+ return dirty,limited
 end
 
 function H.mark(field,width,depth,point,radius,color)

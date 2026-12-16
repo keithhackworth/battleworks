@@ -21,7 +21,7 @@ local function removeLobby(state,id,reason,drop,now,required)
   if user==drop or entry.expires<=now or (required and not entry[required]) then
    state.entries[user]=nil
   else
-   entry.lobby=nil;entry.team=nil;entry.slot=nil;entry.accepted=nil;entry.ready=nil
+   entry.lobby=nil;entry.team=nil;entry.slot=nil;entry.accepted=nil;entry.ready=nil;entry.committed=nil;entry.finalized=nil
    entry.notice=reason
   end
  end
@@ -33,12 +33,19 @@ local function closeBallot(lobby,now,roll)
  lobby.deadline=now+50
 end
 
-local function clean(state,now)
+local function clean(state,now,preMatch)
  for id,lobby in state.lobbies do
-  if lobby.deadline<=now and ((lobby.phase~="VoteMode" and lobby.phase~="VoteWorld") or now>=lobby.deadline+50) then
+  local grace=if lobby.phase=="VoteMode" or lobby.phase=="VoteWorld" then 50
+   elseif preMatch and lobby.phase=="Prepare" then 12 else 0
+  if now>=lobby.deadline+grace then
    if lobby.phase=="Travel" then
     for user,entry in state.entries do if entry.lobby==id then state.entries[user]=nil end end
     state.lobbies[id]=nil
+   elseif preMatch and lobby.phase=="Prepare" then
+    for _,entry in state.entries do
+     if entry.lobby==id and not entry.ready then entry.terminal=true end
+    end
+    removeLobby(state,id,"A player did not have an eligible saved tank. Check Motor Pool and try again.",nil,now)
    else
     removeLobby(state,id,lobby.phase.." timed out. Returned to queue.",nil,now,if lobby.phase=="Accept" then "accepted" elseif lobby.phase=="Prepare" then "ready" else nil)
    end
@@ -52,15 +59,15 @@ local function clean(state,now)
 end
 
 function Queue:change(fn)
- return self.adapter:change("public_queue_v2",7200,function(state,now)
+ return self.adapter:change(if self.options.preMatch then "public_queue_v3" else "public_queue_v2",7200,function(state,now)
   state=state or {entries={},lobbies={}}
-  clean(state,now)
+  clean(state,now,self.options.preMatch)
   if fn then fn(state,now) end
   return state
  end)
 end
 
-function Queue:read() return self.adapter:read("public_queue_v2") end
+function Queue:read() return self.adapter:read(if self.options.preMatch then "public_queue_v3" else "public_queue_v2") end
 
 function Queue:join(user,job,format,tank,name)
  assert(Queue.supports(format),"Unsupported public format")
@@ -110,7 +117,7 @@ function Queue:form(format,id,teams,individualSizes,filledSizes)
  return self:change(function(state,now)
   local candidates={}
   for user,entry in state.entries do
-   if entry.format==format and not entry.lobby then table.insert(candidates,user) end
+   if entry.format==format and not entry.lobby and not entry.terminal then table.insert(candidates,user) end
   end
   table.sort(candidates,function(a,b)
    local first,second=state.entries[a],state.entries[b]
@@ -190,7 +197,7 @@ function Queue:vote(user,job,id,phase,ballotId,choice,roll)
   assert(entry and entry.job==job and entry.lobby==id and entry.accepted,"You are not a voting participant")
   assert(lobby and lobby.phase==phase and (phase=="VoteMode" or phase=="VoteWorld")
    and lobby.ballot.id==ballotId and now<lobby.deadline,"Voting has closed")
-  Voting.cast(lobby.ballot,user,choice)
+  Voting.cast(lobby.ballot,user,choice,self.options.preMatch==true and phase=="VoteWorld")
   local _,voted=Voting.tally(lobby.ballot)
   if voted==(lobby.humans or Queue.formats[lobby.format]) then closeBallot(lobby,now,roll) end
  end)
@@ -214,12 +221,17 @@ function Queue:claimSelection(id,phase,token)
  end)
 end
 
-function Queue:advance(id,phase,worker,update)
+function Queue:advance(id,phase,worker,update,unavailable)
  return self:change(function(state,now)
   local lobby=state.lobbies[id]
   if not lobby or lobby.phase~=phase or lobby.selectionWorker~=worker or lobby.selectionUntil<=now then return end
   if not update then
-   removeLobby(state,id,"Selected Arena content is unavailable. Returned to queue.",nil,now)
+   if unavailable then
+    for _,entry in state.entries do
+     if entry.lobby==id then entry.terminal=true end
+    end
+   end
+   removeLobby(state,id,unavailable or "Selected Arena content is unavailable. Returned to queue.",nil,now)
    return
   end
   lobby.phase=update.phase
@@ -244,18 +256,50 @@ function Queue:advance(id,phase,worker,update)
 end
 
 function Queue:ready(user,job,id,tank,snapshot,revision)
- return self:change(function(state)
+ return self:change(function(state,now)
   local entry,lobby=state.entries[user],state.lobbies[id]
-  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare","Preparation expired")
+  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare" and now<lobby.deadline,"Preparation expired")
   entry.tank=tank;entry.ready={snapshot=snapshot,revision=revision}
+  if self.options.preMatch then entry.committed=entry.ready end
  end)
 end
 
 function Queue:unready(user,job,id)
- return self:change(function(state)
+ return self:change(function(state,now)
   local entry,lobby=state.entries[user],state.lobbies[id]
-  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare","Preparation expired")
+  assert(entry and entry.job==job and entry.lobby==id and lobby and lobby.phase=="Prepare" and now<lobby.deadline,"Preparation expired")
   entry.ready=nil
+ end)
+end
+
+-- Only a participant's origin validates committed Motor Pool configurations.
+function Queue:commit(user,job,id,tank,snapshot,revision,expectedTank)
+ return self:change(function(state,now)
+  local entry,lobby=state.entries[user],state.lobbies[id]
+  if not entry or entry.job~=job or entry.lobby~=id or not lobby or lobby.phase~="Prepare" then return end
+  if entry.finalized or (expectedTank and entry.tank~=expectedTank) then return end
+  if snapshot and entry.committed and entry.tank==tank and entry.committed.revision>revision then return end
+  if snapshot then
+   if tank~=entry.tank then
+    if now>=lobby.deadline then return end
+    entry.tank=tank;entry.ready=nil
+   end
+   entry.committed={snapshot=snapshot,revision=revision}
+  end
+  if now>=lobby.deadline then
+   entry.finalized=true
+   entry.ready=if entry.committed and entry.committed.revision==revision then entry.committed else nil
+  end
+ end)
+end
+
+function Queue:unavailable(format,job,message)
+ return self:change(function(state)
+  for _,entry in state.entries do
+   if entry.job==job and entry.format==format and not entry.lobby and not entry.terminal then
+    entry.terminal=true;entry.notice=message
+   end
+  end
  end)
 end
 
@@ -263,7 +307,10 @@ function Queue:claim(id,token)
  return self:change(function(state,now)
   local lobby=state.lobbies[id]
   if not lobby or lobby.phase~="Prepare" then return end
-  for _,entry in state.entries do if entry.lobby==id and not entry.ready then return end end
+  local timedOut=self.options.preMatch and now>=lobby.deadline
+  for _,entry in state.entries do
+   if entry.lobby==id and (not entry.ready or (timedOut and not entry.finalized)) then return end
+  end
   lobby.phase="Allocating";lobby.worker=token;lobby.deadline=now+self.options.allocation
  end)
 end

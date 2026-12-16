@@ -177,7 +177,7 @@ end
   end
   gameplay:setActive(false)
  end
- local modeSwitch=Instance.new("TextButton");modeSwitch.Name="PlaygroundControlMode";modeSwitch.AnchorPoint=Vector2.new(.5,1);modeSwitch.Position=UDim2.new(.5,0,1,-12);modeSwitch.Size=UDim2.new(.42,0,0,56);MenuStyle.paintAction(modeSwitch,"Selection",Palette);modeSwitch.TextWrapped=true;modeSwitch.Visible=false;modeSwitch.Parent=navigation
+ local modeSwitch=Instance.new("TextButton");modeSwitch.Name="PlaygroundControlMode";modeSwitch.AnchorPoint=Vector2.new(.5,1);modeSwitch.Position=UDim2.new(.5,0,1,-MenuStyle.spacing.md);modeSwitch.Size=UDim2.new(.42,0,0,MenuStyle.metrics.footer);MenuStyle.paintAction(modeSwitch,"Selection",Palette);modeSwitch.TextWrapped=true;modeSwitch.Visible=false;modeSwitch.Parent=navigation
  local currentMode="Manual"
  local inConfigurationZone=false
  local modePending=false

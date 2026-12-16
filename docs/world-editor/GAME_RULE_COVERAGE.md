@@ -194,4 +194,4 @@ Paths are relative to `definition.goals[].parameters`. All fields apply to the o
 | ZoneOccupancy | `interruption` | When occupancy breaks | Dropdown · Reset, Pause, Decay | ArenaOccupancyGoal |
 | ZoneOccupancy | `minimum` | Minimum distinct participants | Whole number · 1–64 | ArenaOccupancyGoal |
 | ZoneOccupancy | `points` | Points per completion | Whole number · -10000–10000 | ArenaOccupancyGoal |
-| ZoneOccupancy | `repeatPolicy` | Completion frequency | Dropdown · Single, Rearm | ArenaOccupancyGoal |
+| ZoneOccupancy | `repeatPolicy` | Completion frequency | Dropdown · Once, Recurring while occupied | ArenaOccupancyGoal |

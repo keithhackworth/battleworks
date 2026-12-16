@@ -809,8 +809,21 @@ do
  local ok,message=pcall(publishAutonomous,game.id)
  assert(not ok and tostring(message):find("Select at least one BW program",1,true))
  game.autonomous.programs={"ahead"}
+ local paint=require("WorldHeightfield")
+ paint.mark(global.settings.terrain,global.settings.width,global.settings.depth,Vector3.zero,30,0xABC123)
+ local shapes=require("WorldShapes")
+ local cylinder=shapes.draft("Circle",{{-5,-5},{5,5}},{171,193,35},1)
+ table.insert(global.objects,{id="published_cylinder",type=shapes.id,asset=shapes.asset,shape=cylinder,
+  bounds={10,1,10},position={20,0,20},rotation={15,25,40},scale=2,stretch={2,3,.5},solid=false,destructible=false,hp=100})
  local publication=publishAutonomous(game.id)
  global.settings.terrain.speed.Grass=100
+ global.settings.terrain.markings=nil
+ local pinnedDocument=arena:getPublished("game",publication.id,publication.version).value.document
+ local pinnedCylinder=pinnedDocument.objects[#pinnedDocument.objects]
+ assert(pinnedCylinder.id=="published_cylinder" and pinnedCylinder.scale==2 and pinnedCylinder.stretch[3]==.5 and pinnedCylinder.rotation[3]==40,
+  "published revision carries the transformed authored primitive")
+ assert(pinnedDocument.settings.terrain.markings["14:0"]==0xABC123,
+  "published terrain paint stays pinned after editing the Global draft")
  assert(speedReading(arena:getPublished("game",publication.id,publication.version).value.document)==25,
   "published terrain readings use the pinned Global terrain revision")
  local huntPublication=publishAutonomous(huntGame.id)
@@ -829,7 +842,7 @@ do
  end
  local public=Public.new({transport=transport,service=function() return arena end,setup=setupOptions,id=id,
   clock=function() return now end,job="west",place=1,revision=function()return 1 end,
-  playlistAllows=function(_,reference) return reference.game==publication.id end,fillAfter=30,
+  playlistAllows=function(_,reference) return reference.game==publication.id end,fillAfter=30,preMatch=true,
   presence=40,acceptance=20,preparation=60,allocation=60,timeout=30,reconnect=60})
  public.queue:join("1","west","no_teams","owned","Solo racer")
  local slots,sizes,_,filled=public:availability("no_teams")
@@ -838,7 +851,11 @@ do
  local state=public.queue:form("no_teams","configured_race",slots,sizes,filled)
  state=public:advance(state,"configured_race")
  local lobby=state.lobbies.configured_race
- assert(lobby.phase=="Prepare")
+ assert(lobby.phase=="VoteWorld" and lobby.ballot.count==1 and lobby.deadline==now+8)
+ state=public.queue:vote("1","west","configured_race","VoteWorld",lobby.ballot.id,0,0)
+ state=public:advance(state,"configured_race")
+ lobby=state.lobbies.configured_race
+ assert(lobby.phase=="Prepare" and lobby.deadline==now+30 and lobby.selection.game==publication.id)
  local readiness=public:configuration(1,"owned",public:resolvePinned(lobby))
  public.queue:ready("1","west","configured_race","owned",public:storeDisplay(readiness,100),readiness.revision)
  state=public.queue:claim("configured_race","allocator")
@@ -865,4 +882,15 @@ do
  local rival=teamRoom.match.config.participants[1]
  assert(rival.team=="bravo" and rival.tank.source=="forward(99)" and rival.tank.name=="Updated Rhino")
  print("BW-046 class policies, compatibility, named-game test, race scoring, publication pins, and public/private fill passed")
+end
+
+
+do
+ local game={definition={goals={{id="first"},{id="second",dependsOn={"first"},objectives={"pad"}}},
+  objectiveRequirements={{id="pad"}}},bindings={pad={"zone"}}}
+ local sibling=Data.copy(game)
+ assert(Config.deleteGoal(game,"first") and not Config.deleteGoal(game,"first"))
+ assert(#game.definition.goals==1 and #game.definition.goals[1].dependsOn==0)
+ assert(game.definition.goals[1].objectives[1]=="pad" and game.bindings.pad[1]=="zone")
+ assert(#sibling.definition.goals==2 and sibling.definition.goals[2].dependsOn[1]=="first")
 end

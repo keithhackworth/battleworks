@@ -23,7 +23,7 @@ local network={GetAttribute=function() return nil end,WaitForChild=function(_,na
 local access="Recruit"
 local libraryProgram={id="test-program",name="Eight threads",revision=1,source="with thread(8):\n    print(8)"}
 local libraryWrites={}
-local duringLibrarySave
+local duringLibrarySave, librarySaveFailure
 remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
  table.insert(requests,{name=action,args={id,epoch,draft}})
  if action=="ProgramLibrary" then
@@ -36,6 +36,7 @@ remotes.GarageConfiguration={InvokeServer=function(_,action,id,draft,epoch)
   if id=="Read" then return {ok=true,program=table.clone(libraryProgram)} end
   if id=="Save" then
    table.insert(libraryWrites,table.clone(draft))
+   if librarySaveFailure then return {ok=false,message=librarySaveFailure} end
    if duringLibrarySave then duringLibrarySave() end
    libraryProgram={id=draft.id or "fork",name=draft.name,source=draft.source,revision=(draft.revision or 0)+1}
    return {ok=true,program=table.clone(libraryProgram)}
@@ -143,7 +144,7 @@ UIS.InputBegan:Fire({KeyCode=Enum.KeyCode.W,UserInputType=Enum.UserInputType.Key
 check(inputCount()==before,"on-foot held keys cannot send tank input, even when a stale snapshot selects a tank")
 local previousSnapshot=table.clone(state);previousSnapshot.controlEpoch=1
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=previousSnapshot},{})
-remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true})
+remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true,sandbox=true})
 check(sprint(nil,Enum.UserInputState.Begin,shift)==Enum.ContextActionResult.Pass,"tank controls retain Shift")
 frame(1/30)
 check(named("TankHUD").Enabled and not client.gui.Enabled and not defaultControls.controlsEnabled,"server occupancy activates tank HUD and disables native character controls")
@@ -152,12 +153,22 @@ check(lastInput().args[1].throttle==0 and lastInput().args[3]==2,"entry clears h
 UIS.InputBegan:Fire({KeyCode=Enum.KeyCode.W,UserInputType=Enum.UserInputType.Keyboard},false);frame(1/30)
 check(lastInput().args[1].throttle==1 and lastInput().args[3]==2,"a fresh key after the seat acknowledgment works before the first matching snapshot")
 bindings.BattleWorksExitTank(nil,Enum.UserInputState.Begin)
-remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true,message="Cannot exit here."})
+remotes.RoyaleControl.OnClientEvent:Fire({revision=2,mode="Tank",selected="public:1",epoch=2,manualInput=true,sandbox=true,message="Cannot exit here."})
 frame(1/30)
 check(lastInput().args[1].throttle==1,"a same-seat rejection preserves the held movement key")
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 frame(1/30)
 check(lastInput().args[1].throttle==1 and workspace.CurrentCamera.CameraType==Enum.CameraType.Scriptable,"the first matching snapshot preserves active input and attaches the tank camera")
+do
+ local cycleKey={KeyCode=Enum.KeyCode.N,UserInputType=Enum.UserInputType.Keyboard}
+ UIS.WindowFocusReleased:Fire()
+ local beforeCycle=#requests
+ UIS.InputBegan:Fire(cycleKey,true)
+ check(#requests==beforeCycle,"a UI-processed cycle key cannot change tanks")
+ UIS.InputBegan:Fire(cycleKey,false)
+ check(requests[#requests].args[1]=="SandboxNext" and requests[#requests].args[4]==2,
+  "the first gameplay cycle key works when Studio omits the focus-return event")
+end
 named("Run").Activated:Fire()
 local firstRun=requests[#requests]
 check(firstRun.name=="BWRun" and firstRun.args[3]=="public:1" and firstRun.args[4]==2,"BW editor Run carries the occupied public tank lease")
@@ -277,7 +288,26 @@ remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 remotes.RoyaleControl.OnClientEvent:Fire({revision=101,mode="Tank",selected="public:1",epoch=20,requestId=menuRequest-1})
 check(not client.navigation.Enabled and not defaultControls.controlsEnabled and not named("TankHUD").Enabled and UIS.MouseIconEnabled,
  "late Playground traffic cannot restore gameplay controls in the editor")
-shell.home()
+do
+ local view=shell.manager:get("WorldEditor").view
+ local field=view.name
+ field.Visible=true
+ field.CaptureFocus=function(self)
+  UIS.focusedTextBox=self
+  UIS.TextBoxFocused:Fire(self)
+ end
+ field.ReleaseFocus=function(self)
+  if UIS.focusedTextBox==self then UIS.focusedTextBox=nil end
+ end
+ field:CaptureFocus()
+ view.markerSections.race.instructions.Activated:Fire()
+ check(view.zoneGuide and UIS.focusedTextBox==nil,"the setup guide temporarily takes ownership from the editor field")
+ view:closeZoneGuide()
+ check(UIS.focusedTextBox==field,"closing the guide inside the editor restores its field")
+ view.markerSections.race.instructions.Activated:Fire()
+ shell.home()
+ check(UIS.focusedTextBox==nil,"leaving the editor with the guide open cannot refocus a hidden field")
+end
 check(shell.manager.current=="MainMenu" and shell.gui.Enabled,"returning from the editor restores the visible main menu")
 local main=shell.manager:get("MainMenu")
 check(main.buttons[1].Text=="The Playground","main screen clearly offers the shared running Royale")
@@ -296,8 +326,17 @@ check(client.session.mode=="Battle" and client.navigation.Enabled and defaultCon
  "a new Join acknowledgment restores gameplay even when the lease revision is unchanged")
 state.controlEpoch=22
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
-remotes.RoyaleControl.OnClientEvent:Fire({revision=103,mode="Tank",selected="public:1",epoch=22})
+remotes.RoyaleControl.OnClientEvent:Fire({revision=103,mode="Tank",selected="public:1",epoch=22,manualInput=true})
 check(named("TankHUD").Enabled and client.navigation.Enabled,"Main Menu action remains available while driving")
+do
+ local previousInput=UIS.PreferredInput
+ UIS.PreferredInput=Enum.PreferredInput.KeyboardAndMouse;UIS.preferredSignal:Fire()
+ local key={KeyCode=Enum.KeyCode.W,UserInputType=Enum.UserInputType.Keyboard}
+ UIS.InputBegan:Fire(key,false);frame(1/30)
+ check(lastInput().args[1].throttle==1,"a new driving key works after the editor to Training Grounds handoff")
+ UIS.InputEnded:Fire(key)
+ UIS.PreferredInput=previousInput;UIS.preferredSignal:Fire()
+end
 named("RoyaleMainMenu").Activated:Fire()
 remotes.RoyaleControl.OnClientEvent:Fire({revision=104,mode="Menu"})
 check(shell.manager.current=="MainMenu" and not named("TankHUD").Enabled,"leaving while driving closes tank controls before returning home")
@@ -381,14 +420,20 @@ state.configurationZone="config:west"
 client.battle.inputController:setMouseMode("Mouse Direct")
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 check(appearanceTab.Active and UIS.MouseIconEnabled,"server zone snapshot enables appearance and releases Mouse Direct cursor")
+check(editorToggle.Visible and editorToggle.Selectable and editorToggle.Position.X.Scale==.5
+ and editorToggle.Position.Y.Offset < client.modeSwitch.Position.Y.Offset-client.modeSwitch.Size.Y.Offset,
+ "the bay action is centered above the mode switch at desktop and compact widths")
+touchProvider.root.Visible=true;touchProvider.root:GetPropertyChangedSignal("Visible"):Fire()
+check(-editorToggle.Position.Y.Offset>16+touchProvider.sticks.Drive.frame.Size.Y.Offset,"the bay action clears touch driving controls")
+touchProvider.root.Visible=false;touchProvider.root:GetPropertyChangedSignal("Visible"):Fire()
 local function openBay()
  if not named("EditorPanel").Visible then editorToggle.Activated:Fire() end
  named("ConfigureHardware").Activated:Fire()
 end
-openBay()
+editorToggle.Activated:Fire()
 local zoneGui=named("TankHardwareWorkspace")
 local zoneRequest=requests[#requests]
-check(zoneGui.Visible and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"the Hardware tab opens Garage inside the editor using the current lease")
+check(zoneGui.Visible and zoneRequest.name=="ReadZone" and zoneRequest.args[1]=="public:1" and zoneRequest.args[2]==30,"Configure Tank opens Hardware directly using the current lease")
 local bayFrame=named("Tank Configuration")
 local bayContent=named("ConfigurationContent")
 local bayTabs=named("ConfigurationTabs")
@@ -529,6 +574,7 @@ check(#requests==beforeAuto,"Auto button is inhibited in the protected zone")
 state.configurationZone=nil
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 check(not appearanceTab.Active and not zoneGui.Visible and client.battle.inputController.externalControl,"leaving closes the bay and keeps controls suspended while Configure Tank is open")
+check(editorToggle.Position.X.Scale==1 and editorToggle.Position.Y.Offset==-12,"leaving the bay restores the regular HUD dock")
 named("CloseEditor").Activated:Fire()
 check(not client.battle.inputController.externalControl and not UIS.MouseIconEnabled,"closing Configure Tank restores manual controls and mouse capture")
 client.modeSwitch.Activated:Fire()
@@ -653,6 +699,16 @@ named("Source"):GetPropertyChangedSignal("Text"):Fire()
 named("Run").Activated:Fire()
 check(#libraryWrites==1 and named("BWFileMenu").Visible and named("ProgramName").Visible and named("ProgramName").Text=="",
  "an unnamed program prompts for an autosave destination before submission")
+check(named("CancelProgramSave").Visible,"the naming dialog provides a visible Cancel button")
+named("ProgramName").Text="Do not save"
+named("CancelProgramSave").Activated:Fire()
+check(not named("BWFileMenu").Visible and named("Source").Text=="print(23)" and #libraryWrites==1,
+ "Cancel leaves the draft intact and drops the pending save and test")
+named("File").Activated:Fire();named("SaveProgram").Activated:Fire()
+UIS.InputBegan:Fire({KeyCode=Enum.KeyCode.Escape,UserInputType=Enum.UserInputType.Keyboard},true)
+check(not named("BWFileMenu").Visible and named("Source").Text=="print(23)" and #libraryWrites==1,
+ "Escape dismisses explicit first Save even while typing its name")
+named("Run").Activated:Fire()
 named("ProgramName").Text="Separate experiment"
 named("SaveProgram").Activated:Fire()
 check(#libraryWrites==2 and not libraryWrites[2].id and libraryWrites[2].name=="Separate experiment","naming an experiment establishes a new destination")
@@ -673,6 +729,26 @@ named("Save").Activated:Fire()
 duringLibrarySave=nil
 check(libraryWrites[4].source=="print(25)" and named("Source").Text=="print(26)",
  "a save-before-replace acknowledgement cannot discard a newer edit")
+do
+ local function runs()
+  local total=0
+  for _,request in requests do if request.name=="BWRun" then total+=1 end end
+  return total
+ end
+ named("EditSelectedProgram").Activated:Fire()
+ if named("ProgramConfirmation").Visible then named("Cancel").Activated:Fire() end
+ named("ConfigureBW Code").Activated:Fire()
+ local before=runs()
+ librarySaveFailure="Could not confirm save."
+ named("Run").Activated:Fire()
+ check(#libraryWrites==5 and runs()==before and named("Source").Text=="print(26)"
+  and named("ProgramSaveStatus").Text:find(librarySaveFailure,1,true),"failed autosave reports failure and keeps the draft without running")
+ librarySaveFailure=nil
+ named("AutosaveProgram").Activated:Fire()
+ named("Run").Activated:Fire()
+ check(#libraryWrites==5 and runs()==before+1,"testing with autosave off leaves the stored program untouched")
+ acceptLastRun()
+end
 
 do
  ownedState.bwRunning=true

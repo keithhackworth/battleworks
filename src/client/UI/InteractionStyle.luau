@@ -66,7 +66,7 @@ Style.metrics=table.freeze({
 })
 local regular,medium,bold="Regular","Medium","Bold"
 Style.typography=table.freeze({
- Heading1={26,bold},Heading2={20,bold},Heading3={16,medium},WindowTitle={20,bold},
+ Countdown={48,bold},Heading1={26,bold},Heading2={20,bold},Heading3={16,medium},WindowTitle={20,bold},
  TabLabel={16,medium},ButtonLabel={14,medium},Body={14,regular},FieldLabel={14,medium},
  Caption={12,regular},FinePrint={11,regular},Code={14,regular,"RobotoMono"},
  Telemetry={12,regular,"RobotoMono"},

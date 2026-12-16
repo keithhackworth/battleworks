@@ -104,7 +104,13 @@ do
       for _,hitbox in created do
        if hitbox.Name=="TankHitbox" and not hitbox.destroyed and hitbox:GetAttribute("TankId")==id then
         local vehicle=if state.assembly then Components.resolve(Components.decodeAssembly(state.assembly)) else Components.get(state.tankType)
-        check((hitbox.CFrame.Position-(state.position+Vector3.new(0,vehicle.Chassis.HitboxHeight,0))).Magnitude<1e-6,"hitbox matches actual simulated recoil position at snapshot")
+        local height=vehicle.Chassis.HitboxHeight
+        local pivot=if vehicle.Mobility.Motion=="Inertial" then vehicle.Turret.MuzzleHeight else height
+        local up=require("TurretAim").toWorld(state,Vector3.new(0,1,0))
+        local center=state.position+Vector3.new(0,pivot+(state.bounce or 0),0)+up*(height-pivot)
+        check((hitbox.CFrame.Position-center).Magnitude<1e-6 and (hitbox.CFrame.UpVector-up).Magnitude<1e-6,
+         string.format("hitbox matches the simulated hull pose at snapshot for %s (position %.6f, up %.6f, health %g)",
+          id,(hitbox.CFrame.Position-center).Magnitude,(hitbox.CFrame.UpVector-up).Magnitude,state.health))
        end
       end
      end

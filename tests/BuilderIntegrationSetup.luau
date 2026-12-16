@@ -19,14 +19,34 @@ for _,item in builderItems do
   local mesh=Instance.new("Part");mesh.Name="Geometry";mesh.Transparency=0;mesh.Parent=model
   function mesh:IsA(class)return class=="Part" or class=="BasePart"end
   function model:GetScale()return self.scale end
-  function model:ScaleTo(scale)self.scale=scale end
+  local block=item.id=="builtin.block"
+  if block then
+   mesh.Shape=Enum.PartType.Block
+   mesh.Size=Vector3.new(table.unpack(item.size))
+   mesh.CFrame=CFrame.new(0,mesh.Size.Y/2,0)
+  end
+  function model:ScaleTo(scale)
+   if block then
+    mesh.CFrame=self.pivot*CFrame.new(0,item.size[2]*scale/2,0)
+    mesh.Size=Vector3.new(table.unpack(item.size))*scale
+   end
+   self.scale=scale
+  end
   function model:GetPivot()return self.pivot end
-  function model:PivotTo(cf)self.pivot=cf;mesh.CFrame=cf*CFrame.new(0,item.size[2]*self.scale/2,0);mesh.Size=Vector3.new(table.unpack(item.size))*self.scale end
+  function model:PivotTo(cf)
+   if not block then mesh.Size=Vector3.new(table.unpack(item.size))*self.scale end
+   mesh.CFrame=cf*CFrame.new(0,item.size[2]*self.scale/2,0)
+   self.pivot=cf
+  end
   function model:GetBoundingBox()return self.pivot*CFrame.new(0,item.size[2]*self.scale/2,0),Vector3.new(table.unpack(item.size))*self.scale end
   return model
  end
  function template:GetScale()return 1 end
- function template:GetDescendants()return {{IsA=function(_,class)return class=="BasePart"end}}end
+ function template:GetDescendants()
+  if item.id=="builtin.block" then return self:Clone():GetDescendants() end
+  return {{IsA=function(_,class)return class=="BasePart"end}}
+ end
+ function template:GetPivot()return CFrame.new() end
 end
 local previousService=game.GetService
 game.GetService=function(self,name)

@@ -10,6 +10,20 @@ Instance.new=function(class)
   if key=="Parent" then rawset(self,"_parent",value);if value and value.children then table.insert(value.children,self) end
   else original.__newindex(self,key,value) end
  end})
+ if class=="Part" then
+  function node:IsA(kind) return kind=="Part" or kind=="BasePart" end
+ end
+ if class=="Model" then
+  node.pivot=CFrame.new()
+  function node:GetPivot() return self.pivot end
+  function node:PivotTo(cf)
+   -- Authored shapes are first built in model-local coordinates.
+   for _,part in self:GetChildren() do
+    if part:IsA("Part") and part.CFrame then part.CFrame=cf*part.CFrame end
+   end
+   self.pivot=cf
+  end
+ end
  function node:Destroy()
   for _,child in self.children do if child.Parent==self then child:Destroy() end end
   self.destroyed=true;self.Parent=nil

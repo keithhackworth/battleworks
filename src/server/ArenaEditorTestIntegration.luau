@@ -270,7 +270,7 @@ function Integration.install(options)
       members[slot.userId]={team=slot.team,tankId=slot.tankId}
      end
     end
-    local lobby={id=config.id,host=config.hostUserId,members=members,invites={},bots={},rules=config.rules,
+    local lobby={id=config.id,host=config.hostUserId,publicMatch=true,members=members,invites={},bots={},rules=config.rules,
      mode={name=config.mode.name},format=config.format,world={name=config.world.document.name}}
     lobby.match=worlds.arenaPrivate.options.launch(config,runtime,lobby,{})
     for user in members do worlds.arenaPrivate.members[user]=lobby end
@@ -283,12 +283,16 @@ function Integration.install(options)
     if player then player:SetAttribute("ArenaPublicOffer",id) end
    end,
    revision=worlds.arenaPrivate.options.profileRevision,
+   configuring=function(actor)
+    local session=options.sessions[actor]
+    return session and (session.configuring or (session.appearance and session.appearance.saving))
+   end,
    ownsTank=function(actor,tankId)
     local session=options.sessions[actor]
     local profile=session and session.appearance
     return profile and profile.record and profile.record.tanks[tankId]~=nil
    end,
-   fillAfter=30,
+   fillAfter=30,preMatch=true,
    bot=function(resolved,team,random)
     local rules=resolved.checked.rules
     if resolved.minPlayers and rules.raceEnabled then
@@ -308,7 +312,7 @@ function Integration.install(options)
      end
     end
    end,
-   capacity=options.queueCapacity,voteDuration=options.voteDuration,worldCandidates=options.worldCandidates,
+   capacity=options.queueCapacity,
    busy=function(actor)
     local test=worlds.arenaTests:matchFor(actor)
     return worlds.arenaPrivate.members[actor]~=nil or (test~=nil and not test.terminal)
@@ -316,8 +320,7 @@ function Integration.install(options)
    leaveSession=function(actor)
     return worlds.arenaPrivate:leaveForQueue(actor) and worlds.arenaTests:leaveForQueue(actor)
    end,
-   interval=options.queuePoll or 4,heartbeat=12,presence=50,
-   acceptance=options.acceptanceTimeout or 20,preparation=options.preparationTimeout or 90,
+   interval=options.queuePoll or 2,heartbeat=12,presence=50,
    allocation=60,timeout=options.admissionTimeout or 30,reconnect=options.reconnectTimeout or 60,
   })
  end

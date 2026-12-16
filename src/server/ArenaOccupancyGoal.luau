@@ -71,16 +71,36 @@ function Goal.event(ctx,goal,state,event,subject)
  local eligible=state.eligible
  local present,unique={},{}
  local occupied=0
+ local contested=false
+ local hasOccupants=false
  for _,zone in state.zones do
   local members={}
   present[zone]=members
   for _,id in sample.zones[zone] or {} do
    local flags=sample.status[id]
-   if not eligible[id] or not flags or (flags.dead and not params.allowDestroyed)
-    or (flags.inactive and not params.allowInactive) or (flags.disconnected and not params.allowDisconnected) then continue end
-   unique[id]=true;table.insert(members,id)
+   if not flags or (flags.dead and not params.allowDestroyed) or (flags.inactive and not params.allowInactive)
+    or (flags.disconnected and not params.allowDisconnected) then continue end
+   hasOccupants=true
+   if not eligible[id] or (subject.kind=="Team" and flags.team and flags.team~=subject.id) then continue end
+   table.insert(members,id)
   end
-  if #members>0 then occupied+=1 end
+  if #members>0 then
+   local blocked=false
+   if subject.kind=="Team" then
+    for _,id in sample.zones[zone] or {} do
+     local flags=sample.status[id]
+     if flags and flags.team and ctx.relationship(subject.id,flags.team)=="Hostile"
+      and (ctx.config.testPossession or flags.kind=="Player" or params.allowBots)
+      and (not flags.dead or params.allowDestroyed) and (not flags.inactive or params.allowInactive)
+      and (not flags.disconnected or params.allowDisconnected) then blocked=true;break end
+    end
+   end
+   if blocked then contested=true;present[zone]={}
+   else
+    occupied+=1
+    for _,id in members do unique[id]=true end
+   end
+  end
  end
  local count,total=0,0
  for _ in unique do count+=1 end
@@ -93,6 +113,9 @@ function Goal.event(ctx,goal,state,event,subject)
   local assigned={}
   for _,zone in state.zones do if not augment(zone,present,assigned,{}) then satisfied=false;break end end
  end
+ state.contested=contested and not satisfied
+ state.hasOccupants=hasOccupants
+ state.presentByZone=present
  if state.occupied~=occupied or state.present~=count or state.satisfied~=satisfied then
   ctx.note("OccupancyChanged",{goal=goal.id,subject=subject.id,zones=occupied,participants=count,satisfied=satisfied})
  end
@@ -101,23 +124,37 @@ function Goal.event(ctx,goal,state,event,subject)
  state.requiredParticipants=if condition=="EveryEligible" then total else Goal.minimum(params,state.zones)
  state.duration=params.duration
  if not satisfied then
-  if params.interruption=="Reset" or state.latched then state.progress=0
+  if state.status=="Complete" and params.repeatPolicy~="Rearm" then return end
+  if params.interruption=="Reset" then state.progress=0
   elseif params.interruption=="Decay" then state.progress=math.max(0,state.progress-sample.dt*params.decayRate) end
-  state.latched=false
   return
  end
- if state.latched or (state.nextCredit and sample.time<state.nextCredit) then return end
- state.progress=math.min(params.duration,state.progress+sample.dt)
- if state.progress+1e-7<params.duration then return end
- state.latched=true
- state.nextCredit=sample.time+params.cooldown
- state.completions=(state.completions or 0)+1
+ state.controlTime=(state.controlTime or 0)+sample.dt
+ local repeating=params.repeatPolicy=="Rearm"
+ if not repeating and state.status=="Complete" then return end
+ local duration=if repeating and params.duration==0 and params.cooldown==0 then 1 else params.duration
+ local available=math.clamp(sample.time-(state.nextCredit or -math.huge),0,sample.dt)
+ if (state.nextCredit and sample.time<state.nextCredit) or (available<=0 and duration>0) then return end
+ local progress=state.progress+available
+ if progress+1e-7<duration then state.progress=progress;return end
+ local awards=1
+ if repeating then
+  local cycle=duration+params.cooldown
+  local over=math.max(0,progress-duration)
+  local extra=math.floor((over+1e-7)/cycle)
+  awards+=extra
+  local remainder=math.max(0,over-extra*cycle)
+  state.nextCredit=sample.time+math.max(0,params.cooldown-remainder)
+  state.progress=math.max(0,remainder-params.cooldown)
+ else state.progress=duration end
+ state.completions=(state.completions or 0)+awards
  state.status="Complete"
  if params.points~=0 then
-  if subject.id then ctx.score(subject.id,params.points,goal.name,subject.kind=="Participant")
+  local points=params.points*awards
+  if subject.id then ctx.score(subject.id,points,goal.name,subject.kind=="Participant")
   else
    for _,participant in ctx.config.participants do
-    if unique[participant.id] then ctx.score(participant.id,params.points,goal.name,true) end
+    if unique[participant.id] then ctx.score(participant.id,points,goal.name,true) end
    end
   end
  end

@@ -1,6 +1,8 @@
 -- Presentation is shared by an editor overlay and a future standalone HUD.
 local Style=require(script.Parent.Parent.UI.InteractionStyle)
-local Palette=require(script.Parent.Parent.UI.Theme).palettes.Engineering
+local Theme=require(script.Parent.Parent.UI.Theme)
+local Palette=Theme.palettes.Engineering
+local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 local View={}
 local function sorted(record)
  local keys={}
@@ -27,6 +29,34 @@ function View.scoreText(match)
  return table.concat(scores,"   •   ")
 end
 
+local function escapeRichText(value)
+ return (value:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
+end
+
+function View.controlText(match,richText)
+ local lines={}
+ for _,id in sorted(match.controlClocks) do
+  local goal=match.controlClocks[id]
+  local teams={}
+  local controlled=false
+  for _,team in sorted(goal.teams) do
+   local entry=goal.teams[team]
+   local tenths=math.floor(math.max(0,entry.time)*10)
+   local label=(match.teamNames or {})[team] or ("Team "..team)
+   controlled=controlled or entry.controlling or entry.contested
+   if richText then
+    local color=Markers.teamColor(team)
+    label=string.format('<font color="#%02x%02x%02x">●</font> %s',
+     math.round(color.R*255),math.round(color.G*255),math.round(color.B*255),escapeRichText(label))
+   end
+   local state=if entry.contested then "Contested" elseif entry.controlling then "Controls" else "—"
+   table.insert(teams,string.format("%s %d:%02d.%d %s",label,math.floor(tenths/600),math.floor(tenths/10)%60,tenths%10,state))
+  end
+  if #teams>0 then table.insert(lines,(if richText then escapeRichText(goal.name) else goal.name)..(if controlled then " · " elseif goal.occupied then " · Uncontrolled · " else " · Unoccupied · ")..table.concat(teams,"  •  ")) end
+ end
+ return table.concat(lines,"\n")
+end
+
 function View.createScoreBar(parent)
  local bar=Instance.new("TextLabel")
  bar.Name="ArenaScore"
@@ -49,8 +79,20 @@ end
 function View.updateScoreBar(bar,match)
  if not bar then return end
  local score=if match and match.state~="Results" then View.scoreText(match) else ""
+ local control=if match and match.state=="Active" then View.controlText(match,true) else ""
  bar.Text=score
  bar.Visible=score~=""
+ local clocks=bar:FindFirstChild("ObjectiveControlClocks")
+ if control~="" and not clocks then
+  clocks=Instance.new("TextLabel")
+  clocks.Name="ObjectiveControlClocks";clocks.Position=UDim2.fromScale(0,1)
+  clocks.Size=UDim2.new(1,0,0,Style.metrics.compact)
+  clocks.AutomaticSize=Enum.AutomaticSize.Y;clocks.RichText=true;clocks.TextWrapped=true;clocks.ZIndex=bar.ZIndex
+  Style.surface(clocks,Palette.Panel,Palette.Border,Style.metrics.controlRadius)
+  Style.text(clocks,"Caption",Palette.TextPrimary);clocks.Parent=bar
+ end
+ if clocks then clocks.Text=control;clocks.Visible=control~="" end
+ return if control~="" then math.max(Style.metrics.compact,clocks.AbsoluteSize.Y) else 0
 end
 
 local function values(lines,record,prefix)
@@ -209,7 +251,42 @@ function View.updateRaceMarker(marker,match,parent)
  return marker
 end
 
-function View.destroyRaceMarker(marker)
+-- Local viewport guidance. Rotation is measured against the camera's ground axes.
+function View.updateDirection(arrow,parent,camera,position,target)
+ if not position or not target then
+  if arrow then arrow.gui.Enabled=false end
+  return arrow
+ end
+ local delta=Vector3.new(target.x-position.X,0,target.z-position.Z)
+ local right=camera.CFrame.RightVector
+ right=Vector3.new(right.X,0,right.Z)
+ if delta.Magnitude<1 or right.Magnitude<1e-6 then
+  if arrow then arrow.gui.Enabled=false end
+  return arrow
+ end
+ right=right.Unit
+ local forward=Vector3.new(0,1,0):Cross(right)
+ if not arrow then
+  local anchor=Instance.new("Part")
+  anchor.Name="ArenaObjectiveDirection";anchor.Anchored=true
+  anchor.CanCollide=false;anchor.CanQuery=false;anchor.CanTouch=false;anchor.Transparency=1
+  anchor.Parent=workspace
+  local gui=Instance.new("BillboardGui")
+  gui.Name="ArenaDirectionArrow";gui.Adornee=anchor;gui.AlwaysOnTop=true
+  gui.Size=UDim2.fromOffset(Style.metrics.title,Style.metrics.title);gui.Parent=parent
+  local label=Instance.new("TextLabel")
+  label.BackgroundTransparency=1;label.Size=UDim2.fromScale(1,1);label.Text="↑"
+  Style.text(label,"Heading1",Theme.semantic.Warning)
+  label.TextStrokeTransparency=.25;label.Parent=gui
+  arrow={anchor=anchor,gui=gui,label=label}
+ end
+ arrow.anchor.Position=position+Vector3.new(0,8,0)
+ arrow.label.Rotation=math.deg(math.atan2(delta:Dot(right),delta:Dot(forward)))
+ arrow.gui.Enabled=true
+ return arrow
+end
+
+function View.destroyMarker(marker)
  if marker then marker.gui:Destroy();marker.anchor:Destroy() end
 end
 

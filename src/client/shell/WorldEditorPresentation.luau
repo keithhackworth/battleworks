@@ -1,3 +1,5 @@
+local Math = require(game.ReplicatedStorage.Shared.WorldEditorMath)
+local Heightfield = require(game.ReplicatedStorage.Shared.WorldHeightfield)
 local Markers = require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Layout and presentation for the existing World Editor controls.
 local Skin = require(script.Parent.WorldEditorSkin)
@@ -136,8 +138,18 @@ function Presentation.install(view, context, ui)
 		view.fieldLabels[name].Parent = groups[group]
 		view.fields[name].Parent = groups[group]
 	end
-	for _, name in ipairs({"x", "y", "z", "scale", "sizeX", "sizeY", "sizeZ"}) do field("Placement", name) end
+	for _, name in ipairs({"x", "y", "z", "scale", "sizeX", "sizeY", "sizeZ", "scaleX", "scaleY", "scaleZ"}) do field("Placement", name) end
 	for _, name in ipairs({"pitch", "yaw", "roll"}) do field("Rotation", name) end
+	local range=Heightfield.MaxPaintRadius-1
+	view.paintRadiusSlider,view.setPaintRadiusSlider=Controls.slider(view.brushPanel,nil,0,1/range,function(fraction)
+		local radius=1+math.round(fraction*range)
+		if view.changePaintRadius then view.changePaintRadius(radius) end
+		return (radius-1)/range
+	end,nil,function(fraction) return string.format("%.4g studs",1+fraction*range) end)
+	view.paintRadiusSlider.Name="PaintRadiusSlider"
+	view.paintRadiusSlider.LayoutOrder=view.brushFields.paintRadius.LayoutOrder+1
+	view.paintRadiusSlider.Visible=false
+	view.transformSpace=Controls.button(groups.Placement,"Axes: World","Secondary",function() if view.toggleTransformSpace then view.toggleTransformSpace() end end)
 	view.assetTint.Parent=groups.Placement
 	view.blockColor.Parent=groups.Placement
 	field("Physics", "hp")
@@ -241,9 +253,9 @@ function Presentation.install(view, context, ui)
 		local choice = hoveredMarker or focusedMarker
 		view:previewMessage(choice and markerDescriptions[choice.kind])
 	end
-	function view:closeZoneGuide()
+	function view:closeZoneGuide(restoreFocus)
 		if not self.zoneGuide then return false end
-		self.zoneGuide:close()
+		self.zoneGuide:close(restoreFocus)
 		return true
 	end
 	local function showGuide(section)
@@ -625,8 +637,7 @@ function Presentation.install(view, context, ui)
  local swatch=make("Frame",view.shapeColor,{Name="CurrentColor",BorderSizePixel=0,
   Position=UDim2.fromOffset(6,4),Size=UDim2.fromOffset(15,15),BackgroundColor3=Color3.fromRGB(118,126,82)})
  local colorShield=shield("ShapeColorPicker",25)
- local colorOutside=make("TextButton",colorShield,{Name="CancelOutside",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
- local pickerBody=scrolling(colorShield,"ShapeColorControls",UDim2.new(.9,0,0,214),UDim2.fromScale(.5,.5))
+ local pickerBody=scrolling(colorShield,"ShapeColorControls",UDim2.fromScale(.9,.9),UDim2.fromScale(.5,.5))
  pickerBody.AnchorPoint=Vector2.new(.5,.5)
  make("UISizeConstraint",pickerBody,{MaxSize=Vector2.new(330,214)})
  local pickerCard=panel(pickerBody,"ShapeColorCard")
@@ -636,6 +647,10 @@ function Presentation.install(view, context, ui)
  cancelColor.Position=UDim2.new(1,-76,0,3)
  cancelColor.Size=UDim2.fromOffset(72,23)
  Skin.button(view,cancelColor,{size=12})
+ local function colorPoint(position)
+  local screen=game:GetService("GuiService"):GetInsetArea(Enum.ScreenInsets.None).Min
+  return Math.guiPoint(Vector2.new(position.X,position.Y),screen)
+ end
  local applyColor
  local picker=require(script.Parent.TankColorPicker).new(pickerCard,pickerBody,function(event, callback)
   view:on(event,callback)
@@ -644,14 +659,18 @@ function Presentation.install(view, context, ui)
   local apply=applyColor or view.applyShapeColor
   applyColor=nil
   if apply then apply(hex:sub(2)) end
- end)
+ end,colorPoint)
  local function closeColor()
   picker:close()
   applyColor=nil
   colorShield.Visible=false
  end
  view:on(cancelColor.Activated,closeColor)
- view:on(colorOutside.Activated,closeColor)
+ view:on(colorShield.InputBegan,function(input)
+  if input.UserInputType~=Enum.UserInputType.MouseButton1 and input.UserInputType~=Enum.UserInputType.Touch then return end
+  local point,origin,size=colorPoint(input.Position),pickerBody.AbsolutePosition,pickerBody.AbsoluteSize
+  if point.X<origin.X or point.X>=origin.X+size.X or point.Y<origin.Y or point.Y>=origin.Y+size.Y then closeColor() end
+ end)
  function view:openShapeColor(color,apply,title)
   applyColor=apply
   pickerTitle.Text=title or (if apply then "Asset Color" else "Shape Color")
@@ -949,10 +968,11 @@ function Presentation.install(view, context, ui)
 		self:applyContext()
 	end
 	function view:applyContext()
+  local zone=Markers.isArenaZone(selection)
 		local raceMarkerResize = toolMode == "Resize" and selection
 			and (selection.kind == "RaceStart" or selection.kind == "RaceCheckpoint" or selection.kind == "RaceFinish")
 		local current = if toolMode == "Terrain" then "Terrain"
-			elseif raceMarkerResize or toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select" or toolMode == "Rotate") and selection and (selection.slot or selection.kind)) then "Start"
+			elseif (zone and (toolMode=="Resize" or toolMode=="Scale")) or raceMarkerResize or toolMode == "StartZones" or ((toolMode == "Move" or toolMode == "Select" or toolMode == "Rotate") and selection and (selection.slot or selection.kind)) then "Start"
 			elseif toolMode == "Rotate" then "Rotation"
 			elseif toolMode == "Audio" then "Sound"
 			elseif toolMode == "Physics" or toolMode == "Motion" then toolMode else "Placement"
@@ -970,14 +990,17 @@ function Presentation.install(view, context, ui)
 		end
 		catalogHeader.Visible = browsing
 		local selected = selection ~= nil
+		local primitive=selected and (selection.shape~=nil or selection.type=="builtin.block" or selection.type=="builtin.crate")
+		view.transformSpace.Parent=if toolMode=="Rotate" and not zone then groups.Rotation else groups.Placement
+		view.transformSpace.Visible=(primitive or zone) and (toolMode=="Move" or toolMode=="Rotate")
 		local start = current == "Start"
-		local fitMode = if raceMarkerResize then nil else ({Move="Move",Resize="Stretch",Scale="Scale"})[toolMode]
-		local clipboard = not raceMarkerResize and (toolMode == "Resize" or toolMode == "Scale")
+		local fitMode = if zone or raceMarkerResize then nil else ({Move="Move",Resize="Stretch",Scale="Scale"})[toolMode]
+		local clipboard = not zone and not raceMarkerResize and (toolMode == "Resize" or toolMode == "Scale")
 		for name, control in pairs(view.fitButtons) do control.Visible = name == fitMode end
 		view.edgeSnap.Visible = fitMode ~= nil
 		view.pinA.Visible, view.pinB.Visible, view.releasePin.Visible = fitMode ~= nil, fitMode ~= nil, fitMode ~= nil
 		view.copyScale.Visible, view.pasteScale.Visible = clipboard, clipboard
-		shared.Visible = not start and (fitMode ~= nil or toolMode == "Rotate")
+		shared.Visible = (zone and (toolMode=="Move" or toolMode=="Rotate" or toolMode=="Resize" or toolMode=="Scale")) or (not start and (fitMode ~= nil or toolMode == "Rotate"))
 		brushSettings.Visible = current == "Terrain"
 		self.soundRelationships.Visible = current == "Sound" and not (selection and selection.sound)
 		view.snapReadout.Visible = not start and fitMode ~= nil
@@ -1001,10 +1024,15 @@ function Presentation.install(view, context, ui)
 			controls.Visible = name == current and (selected or name ~= "Motion")
 			sectionHeaders[controls].Visible = controls.Visible
 		end
-		for _, name in ipairs({"x", "y", "z", "sizeX", "sizeY", "sizeZ", "scale", "yaw"}) do
+		for _, name in ipairs({"x", "y", "z", "sizeX", "sizeY", "sizeZ", "scaleX", "scaleY", "scaleZ", "scale", "yaw"}) do
 			local isSize = name:match("^size") ~= nil
-			local visible = if start then selected and (selection.slot~=nil or selection.kind~=nil) and (name == "x" or name == "z" or name == "yaw")
-				elseif isSize then toolMode == "Resize" elseif name == "scale" then toolMode == "Scale"
+			local isFactor = name:match("^scale[XYZ]$") ~= nil
+			local visible = if zone and start then
+     (toolMode=="Scale" and (isFactor or name=="scale")) or (toolMode=="Resize" and isSize)
+     or ((toolMode=="Move" or toolMode=="StartZones" or toolMode=="Select") and (name=="x" or name=="z"))
+     or ((toolMode=="Rotate" or toolMode=="StartZones" or toolMode=="Select") and name=="yaw")
+    elseif start then selected and (selection.slot~=nil or selection.kind~=nil) and (name == "x" or name == "z" or name == "yaw")
+				elseif isFactor then toolMode=="Scale" and primitive elseif isSize then toolMode=="Resize" elseif name == "scale" then toolMode == "Scale"
 				elseif name == "yaw" then false else toolMode ~= "Resize" and toolMode ~= "Scale"
 			if name == "yaw" then
 				local parent = if start then groups.Placement else groups.Rotation
@@ -1025,6 +1053,9 @@ function Presentation.install(view, context, ui)
 			local visible = start and definition and definition.fields and definition.fields[key] ~= nil
 				and (selection.kind~="RaceStart" or key~="capacity")
     and (not raceMarkerResize or key=="width" or key=="depth" or key=="height")
+    and (not zone or (toolMode~="Resize" and toolMode~="Scale"
+     and (toolMode~="Rotate" or key=="pitch" or key=="roll")
+     and (toolMode~="Move" or key=="elevation")))
 			record.field.Visible = visible==true
 			record.label.Visible = visible==true
 			if visible then record.label.Text=definition.fields[key].label end
