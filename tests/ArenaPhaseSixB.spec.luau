@@ -642,3 +642,22 @@ do
  assert(a:view(201).unavailable and not a:view(201).entry,"an emptied rotation returns a waiting player with an explanation")
  print("Arena pre-match roster, distinct map ballot, abstention, deadlines, committed tank fallback, travel and cleanup passed")
 end
+
+do
+ local options=table.clone(durations)
+ options.typedQueue=true
+ options.preMatch=true
+ options.fillAfter=30
+ local typed=Queue.new(transport,options)
+ local format="one_vs_one"
+ local slots={"alpha","bravo"}
+ typed:join("301","west",format,"tank","Alice","Trials")
+ typed:join("302","east",format,"tank","Bob","TeamBattle")
+ local waiting=typed:form(format,"mixed",slots,nil,nil,"Trials")
+ assert(not waiting.lobbies.mixed,"typed playlists cannot fill seats from other game types")
+ typed:join("303","east",format,"tank","Cleo","Trials")
+ local formed=typed:form(format,"trials",slots,nil,nil,"Trials")
+ assert(formed.lobbies.trials.gameTypeId=="Trials")
+ assert(formed.entries["301"].lobby=="trials" and formed.entries["303"].lobby=="trials")
+ assert(not formed.entries["302"].lobby,"other game types retain their waiting entries")
+end

@@ -93,13 +93,18 @@ end
 function State.defaultSolid(item)
  return item.solid==true or (item.collider~=nil and item.collider.explicitCollision==true)
 end
-function State:add(item,position,bounds,scale,deferHistory)
+function State:add(item,position,bounds,scale,deferHistory,placement)
  assert(#self.document.objects<512,"Object limit: 512")
  local id=self:nextId()
  local function insert()
   self:sealInstanceSequence()
-  table.insert(self.document.objects,{id=id,type=item.id,asset=item.model,position={self:snapValue(position[1]),0,self:snapValue(position[3])},rotation={0,0,0},scale=scale or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,bounds=copy(bounds or item.size)})
-  if Audio.isAsset(item.model) then self.document.objects[#self.document.objects].sound=copy(Audio.Default) end
+  local entry=if placement then copy(placement) else {type=item.id,asset=item.model,
+   position={self:snapValue(position[1]),0,self:snapValue(position[3])},rotation={0,0,0},
+   scale=scale or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,
+   hp=item.hp or 100,bounds=copy(bounds or item.size)}
+  entry.id=id
+  if not placement and Audio.isAsset(item.model) then entry.sound=copy(Audio.Default) end
+  table.insert(self.document.objects,entry)
   self.selection={[id]=true}
  end
  if deferHistory then insert() else self:change(insert) end

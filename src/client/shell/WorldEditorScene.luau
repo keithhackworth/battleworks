@@ -686,18 +686,80 @@ function Scene:startPreview(spawn,valid)
  self.startGhostSlot=spawn.slot or spawn.kind;self.startGhostValid=valid;self.startGhostPosition=position
  for _,p in self.startGhost:GetDescendants() do if p:IsA("BasePart") then p.Transparency=.4;if not valid then p.Color=Color3.fromRGB(245,90,75) end end end
 end
-function Scene:ghost(entry,item,valid)
- if self.ghostPath~=item.model then
-  self:clearGhost();local model=self:make(entry,item,self.world);if not model then return end
-  self.ghostModel=model;self.ghostPath=item.model
+function Scene:placementTargets(point,origin,direction,tolerance)
+ if not self.placementOverlap then
+  local overlap=OverlapParams.new()
+  overlap.FilterType=Enum.RaycastFilterType.Include
+  overlap.FilterDescendantsInstances={self.root}
+  self.placementOverlap=overlap
+  local ray=RaycastParams.new()
+  ray.FilterType=Enum.RaycastFilterType.Include
+  ray.FilterDescendantsInstances={self.root}
+  self.placementRay=ray
  end
- if not self.ghostModel then return end
- Placement.pose(self.ghostModel,self:template(item):GetScale(),{position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale})
- for _,p in self.ghostModel:GetDescendants() do if p:IsA("BasePart") then p.CanQuery=false;p.Transparency=.6;p.Color=if not valid then Color3.fromRGB(244,95,78) elseif Audio.isAsset(item.model) then Color3.fromRGB(66,167,247) else Color3.fromRGB(94,224,171) end end
+ local boxes,seen={},{}
+ local hit=self.world:Raycast(origin,direction*5000,self.placementRay)
+ local aim=if hit then hit.Position else point
+ local function add(part)
+  local parent=part
+  while parent and parent.Parent~=self.root do parent=parent.Parent end
+  local id=parent and parent:GetAttribute("EditorObjectId")
+  local record=id and self.models[id]
+  if not record or seen[id] or record.entry.sound then return end
+  seen[id]=true
+  local frame,size=Visual.measure(record.model,record.model:GetPivot())
+  table.insert(boxes,Geometry.fromBox(frame,size))
+ end
+ if hit then add(hit.Instance) end
+ for _,part in self.world:GetPartBoundsInRadius(aim,tolerance,self.placementOverlap) do add(part) end
+ return boxes,aim
 end
+
+function Scene:placementGhosts(entries,item,valid)
+ if self.ghostPath~=item.model then self:clearGhost();self.ghostPath=item.model end
+ self.ghosts=self.ghosts or {}
+ local template=self:template(item)
+ if not template then return end
+ local ok,problem=pcall(function()
+  for i,entry in entries do
+   local record=self.ghosts[i]
+   if not record then
+    local model,message=self:make(entry,item,self.world)
+    assert(model,message)
+    local parts=Visual.parts(model)
+    for _,p in parts do p.CanQuery=false;p.CanTouch=false;p.CanCollide=false end
+    record={model=model,parts=parts}
+    self.ghosts[i]=record
+   end
+   local poseKey=table.concat(entry.position,",")..":"..table.concat(entry.rotation,",")..":"..entry.scale..":"..table.concat(entry.stretch or {},",")
+   if record.poseKey~=poseKey then
+    Placement.pose(record.model,template:GetScale(),{position=Vector3.new(table.unpack(entry.position)),
+     rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes})
+    record.poseKey=poseKey
+   end
+   local lookKey=tostring(valid)..":"..tostring(entry.transparent)..":"..table.concat(entry.tint or {},",")
+   if record.lookKey~=lookKey then
+    local color=if not valid then Color3.fromRGB(244,95,78) elseif entry.tint then Color3.fromRGB(table.unpack(entry.tint))
+     elseif Audio.isAsset(item.model) then Color3.fromRGB(66,167,247) else Color3.fromRGB(94,224,171)
+    for _,p in record.parts do
+     p.Transparency=math.max(.6,p.Transparency or 0)
+     p.LocalTransparencyModifier=if entry.transparent then .65 else 0
+     p.Color=color
+    end
+    record.lookKey=lookKey
+   end
+   record.model.Parent=self.world
+  end
+  for i=#entries+1,#self.ghosts do self.ghosts[i].model.Parent=nil end
+  self.ghostModel=entries[1] and self.ghosts[1].model or nil
+ end)
+ if not ok then self:clearGhost();return false,problem end
+ return true
+end
+
 function Scene:clearGhost()
- if self.ghostModel then self.ghostModel:Destroy() end
- self.ghostModel=nil;self.ghostPath=nil
+ for _,record in self.ghosts or {} do record.model:Destroy() end
+ self.ghosts=nil;self.ghostPath=nil;self.ghostModel=nil
 end
 function Scene:setMode(mode,rotationAxis,markerRotation)
  self.mode=mode
@@ -1085,6 +1147,7 @@ function Scene:pick(origin,direction,pixel,viewportSize)
  if closest then return closest,nil,nil,origin+direction*distance end
 end
 function Scene:destroy()
+ self:clearGhost()
  for _,badge in self.markerBadges do badge:Destroy() end
  for _,badge in self.durabilityBadges do badge:Destroy() end
  for _,record in self.models do if record.badge then record.badge:Destroy() end end

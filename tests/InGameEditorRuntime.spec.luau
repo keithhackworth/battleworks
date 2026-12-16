@@ -1044,6 +1044,59 @@ do
  check(controller.focus.X==68,"F focus targets the selected asset")
  controller:frameWorld()
  check(controller.focus==Vector3.zero,"frame world restores the scene-centered camera")
+ local item=controller.catalog.byPath["Trees/Oak"]
+ local priorPlacement=controller.state:snapshot()
+ local priorPast,priorFuture=table.clone(controller.state.past),table.clone(controller.state.future)
+ controller.state.document.spawns={}
+ controller:setPlacementMode("Continuous Line")
+ controller:choose(item)
+ view.onPlacementChanged("yaw",15)
+ view.onPlacementChanged("spacing",2)
+ local beforeLine=controller.state:snapshot()
+ controller:place(Vector3.new(-80,0,-70))
+ check(controller.placementAnchor~=nil and #controller.state.document.objects==#beforeLine.document.objects,
+  "the first line click holds a private start without adding objects")
+ local plan=controller:placementPlan(Vector3.new(70,0,-70))
+ check(#plan>1,"the line preview contains repeated transformed assets")
+ controller:place(Vector3.new(70,0,-70))
+ check(#controller.state.document.objects==#beforeLine.document.objects+#plan and controller.placing==item,
+  "committing the line places the exact preview and keeps placement armed: "..tostring(view.statusMessage))
+ local latest=controller.state.document.objects[#controller.state.document.objects]
+ check(latest.rotation[2]==plan[#plan].rotation[2] and latest.scale==1.5 and latest.id~="placement_preview",
+  "each piece saves its rotation and retained scale with an independent ID")
+ controller:history(false)
+ check(#controller.state.document.objects==#beforeLine.document.objects,"one Undo removes the complete line")
+ controller:history(true)
+ check(#controller.state.document.objects==#beforeLine.document.objects+#plan,"one Redo restores the complete line")
+ controller:history(false)
+
+ controller:setPlacementMode("Auto-Snap Repeat")
+ controller:choose(item)
+ local realTarget=controller.placementTarget
+ controller.placementTarget=function() return {point=Vector3.new(-65,0,-70),outward=Vector3.new(1,0,0)} end
+ controller:place(Vector3.new(-65,0,-70))
+ check(controller.placementPivot~=nil and #controller.state.document.objects==#beforeLine.document.objects,
+  "a snap click locks a preview instead of placing an asset")
+ local firstPlan=controller:placementPlan(Vector3.new(-50,0,-70))
+ local secondPlan=controller:placementPlan(Vector3.new(-65,0,-45))
+ check(firstPlan[1].rotation[2]~=secondPlan[1].rotation[2],"the locked preview rotates toward the pointer")
+ local rightClick={UserInputType=Enum.UserInputType.MouseButton2}
+ controller:beginCamera(rightClick,controller.view.viewport.AbsolutePosition+Vector2.new(50,50))
+ check(not controller.cameraDrag and not controller.placementPivot and controller.placing==item
+  and #controller.state.document.objects==#beforeLine.document.objects,"right-click cancels the pivot without a camera drag or mutation")
+ controller.placementCancelInput=nil
+ controller:place(Vector3.new(-65,0,-70))
+ controller:place(Vector3.new(-50,0,-70))
+ check(#controller.state.document.objects==#beforeLine.document.objects+1 and controller.placing==item,
+  "Auto-Snap Repeat commits one asset and remains armed")
+ controller:history(false)
+ controller.placementTarget=realTarget
+ controller.placementSettings.mode="Single"
+ controller.repeatPlacement=false
+ controller.state:restore(priorPlacement)
+ controller.state.past,controller.state.future=priorPast,priorFuture
+ controller:refresh()
+
 end
 do
  local view=controller.view

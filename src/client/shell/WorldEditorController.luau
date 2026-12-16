@@ -11,6 +11,7 @@ local Geometry=require(Shared.WorldObjectGeometry)
 local Snap=require(Shared.WorldEditorSnap)
 local Visual=require(Shared.AssetGeometry)
 local Placement=require(Shared.ModelPlacement)
+local AssetPlacement=require(Shared.WorldEditorPlacement)
 local Motion=require(Shared.WorldMotion)
 local Audio=require(Shared.WorldSound)
 local Catalog=require(Shared.CatalogData)
@@ -62,6 +63,8 @@ function Controller.new(context)
  local view=View.new(context)
  local self=setmetatable({context=context,view=view,frame=view.frame,buttons=view.buttons,state=State.new(Document.editorFresh()),catalog=Document.catalog({}),mode="Select",runtime={},keys={},yaw=.55,pitch=1,distance=210,focus=Vector3.zero},Controller)
  self.state.snap=false;self.assetScales={};self.cameraSensitivity=1;self.recentAssets={}
+ self.placementSettings={mode="Single",alignment="Upright",spacing=0,tolerance=Snap.Radius}
+ self.placementProperties={}
  self.toolWorkspaces={}
  self.catalogWorkspace={expanded={},browse={},search={},recent={}}
  self.brush={traction={},speed={},operation="Raise",sculpt="Raise",radius=26,strength=24,falloff=.65,elevation=0,depth=4}
@@ -423,10 +426,31 @@ function Controller.new(context)
   self:refresh()
  end)
  action(view.repeatPlacement.Activated,function()
-  self.repeatPlacement=not self.repeatPlacement
-  view.repeatPlacement.Text=if self.repeatPlacement then "Repeat: On" else "Repeat: Off"
-  view:setControlSelected(view.repeatPlacement,self.repeatPlacement)
+  local current=table.find(AssetPlacement.modes,self.placementSettings.mode)
+  self:setPlacementMode(AssetPlacement.modes[current%#AssetPlacement.modes+1])
  end)
+ view.onPlacementChanged=function(key,value)
+  local item=self.placing or self:selectedCatalogAsset()
+  if not item then return end
+  if key=="alignment" or key=="spacing" or key=="tolerance" then
+   self.placementSettings[key]=value
+  else
+   self:placementPropertiesFor(item)[key]=value
+  end
+  self.placementCache=nil
+ end
+ view.onPlacementCancelled=function() self:cancelPlacementStage() end
+ view.onPlacementColor=function()
+  local item=self.placing or self:selectedCatalogAsset()
+  if not item or not Document.canTint(item) then return end
+  local properties=self:placementPropertiesFor(item)
+  self.view:openShapeColor(Color3.fromRGB(table.unpack(properties.tint or item.color or {255,255,255})),function(hex)
+   local rgb=tonumber(hex,16)
+   if not rgb then return end
+   properties.tint={math.floor(rgb/65536),math.floor(rgb/256)%256,rgb%256}
+   self.placementCache=nil
+  end,"Placement Color")
+ end
  action(view.recentAssets.Activated,function()
   self.catalogWorkspace.showRecent=not self.catalogWorkspace.showRecent;self:browse()
  end)
@@ -436,7 +460,7 @@ function Controller.new(context)
  end)
  action(view.pasteScale.Activated,function()
   local entry=self:selected();if not entry or entry.slot or entry.kind or not self.copiedScale then return end
-  if self:perform(function() entry.scale=self.copiedScale end,"Applied copied scale.") then self.assetScales[entry.asset]=entry.scale end
+  if self:perform(function() entry.scale=self.copiedScale end,"Applied copied scale.") then self:rememberAssetScale(entry.asset,entry.scale) end
  end)
  action(view.delete.Activated,function() self:deleteSelection() end)
  action(view.deleteCommand.Activated,function() self:deleteSelection() end)
@@ -589,7 +613,7 @@ function Controller.new(context)
    elseif key=="x" then entry.position[1]=n elseif key=="y" then entry.position[2]=n elseif key=="z" then entry.position[3]=n elseif key=="pitch" then entry.rotation[1]=n elseif key=="yaw" then entry.rotation[2]=n elseif key=="roll" then entry.rotation[3]=n elseif key=="scale" then entry.scale=n else entry.hp=n end
    if axis or key=="scale" then self:checkResizeSize(entry) end
   end,"Updated "..key)
-  if changed and key=="scale" and entry.asset then self.assetScales[entry.asset]=entry.scale end
+  if changed and key=="scale" and entry.asset then self:rememberAssetScale(entry.asset,entry.scale) end
  end) end
  action(view.motionDraw.Activated,function() self:toggleMotionDraw() end)
  local modes={activation=Audio.Modes,playback=Audio.Playback,rollOff=Audio.RollOff,filter=Audio.Filters,origin=Audio.Origins}
@@ -1735,6 +1759,7 @@ function Controller:browse()
   current.selected=item.model
   view:highlightCatalogAsset(item.model)
   view:showCatalogAsset(item,self.context.editorAssets)
+  self:showPlacementSettings()
  end,function(item)
   if item.available then
    self.catalogDrag={item=item,position=self:mousePosition()}
@@ -1743,6 +1768,7 @@ function Controller:browse()
  view.assetScroll.CanvasPosition=current.scroll or Vector2.zero
  self.renderingCatalog=false
  view:showCatalogAsset(self:selectedCatalogAsset(),self.context.editorAssets)
+ self:showPlacementSettings()
 end
 function Controller:choose(item)
  if not item.available then
@@ -1759,7 +1785,7 @@ function Controller:choose(item)
  if self.mode=="Terrain" then self:setMode("Select") end
  self:cancel();self.placing=item;self.paletteDrag=self:mousePosition()
  if Audio.isAsset(item.model) then self.soundBlocksHidden=false end
- self.state.selection={};self:refresh()
+ self.state.selection={};self:refresh();self:showPlacementSettings()
  self.view:message(item.model.." • "..(item.collisionWarning or "Drag onto ground or click ground to place. Esc cancels."))
 end
 function Controller:duplicateSelection()
@@ -1772,6 +1798,7 @@ function Controller:duplicateSelection()
  end
 end
 function Controller:updateGrid()
+ self.placementCache=nil
  self.view.snap.Text="Grid snap: "..(if self.state.snap then "ON" else "OFF")
  self.view:setControlSelected(self.view.snap,self.state.snap==true)
  local settings=self.state.document.settings
@@ -1861,7 +1888,7 @@ function Controller:pointer(mouse,motion)
  local origin,direction=Math.ray(self.scene.camera.CFrame,self.view.viewport.AbsoluteSize,mouse-self.view.viewport.AbsolutePosition,self.scene.camera.FieldOfView)
  local settings=self.state.document.settings
  local movingMarker=self.gesture and self.gesture.kind=="StartMove" and self.gesture.surface
- local followsTerrain=movingMarker or self.mode=="Terrain" or motion or self.placingStart or self.placingMarker or self.drawingShape
+ local followsTerrain=movingMarker or self.mode=="Terrain" or motion or self.placing or self.placingStart or self.placingMarker or self.drawingShape
  local point=if followsTerrain and settings.terrain then Heightfield.pick(settings.terrain,settings.width,settings.depth,origin,direction) else Math.ground(origin,direction)
  if self.drawingShape and self.drawingShape.paint then
   -- Reuse fitted world surfaces and ignore editor-only markers when painting.
@@ -2036,10 +2063,130 @@ function Controller:finishTerrain(cancel)
  end
  self:refresh()
 end
-function Controller:candidate(point)
- local item=self.placing
- return {id="placement_preview",type=item.id,asset=item.model,position={self.state:snapValue(point.X),0,self.state:snapValue(point.Z)},rotation={0,0,0},scale=self.assetScales[item.model] or item.defaultScale or 1,solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,bounds=State.copy(item.size),sound=if Audio.isAsset(item.model) then State.copy(Audio.Default) else nil}
+function Controller:rememberAssetScale(path,value)
+ self.assetScales[path]=value
+ local properties=self.placementProperties[path]
+ if properties then properties.scale=value end
 end
+
+function Controller:placementPropertiesFor(item)
+ local properties=self.placementProperties[item.model]
+ if not properties then
+  properties={pitch=0,yaw=0,roll=0,scale=self.assetScales[item.model] or item.defaultScale or 1,
+   width=1,height=1,length=1,transparent=false}
+  self.placementProperties[item.model]=properties
+ end
+ return properties
+end
+
+function Controller:showPlacementSettings()
+ local item=self.placing or self:selectedCatalogAsset()
+ self.view:showPlacementSettings(item,item and self:placementPropertiesFor(item),self.placementSettings)
+end
+
+function Controller:setPlacementMode(mode)
+ self:cancelPlacementStage()
+ self.placementSettings.mode=mode
+ -- Preserve the boolean used by callers of the original Repeat control.
+ self.repeatPlacement=mode=="Repeat"
+ self.view.repeatPlacement.Text="Mode · "..mode
+ self.view:setControlSelected(self.view.repeatPlacement,mode~="Single")
+ local item=self:selectedCatalogAsset()
+ if item and not self.placing then self:choose(item) end
+ self:showPlacementSettings()
+end
+
+function Controller:cancelPlacementStage()
+ if not self.placementAnchor and not self.placementPivot then return false end
+ self.placementAnchor=nil;self.placementPivot=nil;self.placementCache=nil
+ if self.scene then self.scene:clearGhost();self.scene:snapFeedback(nil) end
+ self.view:message("Placement cancelled. Click to start again.")
+ return true
+end
+
+function Controller:candidate(point,ignoreSlope)
+ local item=self.placing
+ local properties=self:placementPropertiesFor(item)
+ local stretch={properties.width,properties.height,properties.length}
+ local entry={id="placement_preview",type=item.id,asset=item.model,position={0,0,0},
+  rotation={properties.pitch,properties.yaw,properties.roll},scale=properties.scale,
+  solid=State.defaultSolid(item),destructible=item.destructible or false,hp=item.hp or 100,
+  bounds=State.copy(item.size),tint=State.copy(properties.tint),
+  transparent=if properties.transparent then true else nil,
+  stretch=if stretch[1]~=1 or stretch[2]~=1 or stretch[3]~=1 then stretch else nil,
+  sound=if Audio.isAsset(item.model) then State.copy(Audio.Default) else nil}
+ local pointAtGrid=Vector3.new(self.state:snapValue(point.X),0,self.state:snapValue(point.Z))
+ local alignment=if item.zone or ignoreSlope then "Level" else self.placementSettings.alignment
+ return AssetPlacement.terrainPose(entry,pointAtGrid,self.state.document.settings,alignment)
+end
+
+function Controller:placementTarget(point,origin,direction)
+ if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then return nil end
+ if not origin or not direction or self.placing.zone then return nil end
+ local tolerance=self.placementSettings.tolerance
+ local boxes,aim=self.scene:placementTargets(point,origin,direction,tolerance)
+ return AssetPlacement.nearestTarget(boxes,aim,tolerance)
+end
+
+function Controller:placementPlan(point)
+ local settings=self.placementSettings
+ local entry=self:candidate(if self.placementPivot then self.placementPivot.basePoint else point,self.placementAnchor~=nil)
+ if self.placementPivot then return {AssetPlacement.pivot(entry,self.placementPivot,point)} end
+ if not self.placementAnchor then return {entry} end
+ return AssetPlacement.line(entry,self.placementAnchor.point,point,self.state.document.settings,
+  if self.placing.zone then {alignment="Level",spacing=settings.spacing} else settings,
+  512-#self.state.document.objects,self.placementAnchor.snapped)
+end
+
+function Controller:checkPlacement(entries)
+ assert(#entries>0,"Extend the line far enough to fit a whole asset.")
+ assert(#entries+#self.state.document.objects<=512,"Object limit: 512")
+ local first=entries[1]
+ if first.stretch and self.placing.resizeAxes then
+  Placement.checkResizeSize(self.scene:template(self.placing),first.scale,first.stretch)
+ end
+ for _,entry in entries do Document.checkEntry(self.state.document,self.catalog,entry) end
+end
+
+function Controller:placeAsset(point,origin,direction)
+ local item=self.placing
+ local mode=if self.repeatPlacement then "Repeat" else self.placementSettings.mode
+ if not self.placementAnchor and mode=="Continuous Line" then
+  local target=self:placementTarget(point,origin,direction)
+  local entry=self:candidate(point)
+  self.placementAnchor={point=if target then target.point else Vector3.new(entry.position[1],point.Y,entry.position[3]),snapped=target~=nil}
+  self.placementCache=nil
+  self.view:message("Move to preview the line, then click to place. Right-click cancels.")
+  return
+ end
+ if not self.placementPivot and mode=="Auto-Snap Repeat" then
+  local target=self:placementTarget(point,origin,direction)
+  if target then
+   local lock=AssetPlacement.lock(self:candidate(point),target,point)
+   if lock then
+    lock.basePoint=point
+    self.placementPivot=lock
+    self.placementCache=nil
+    return
+   end
+  end
+ end
+ local entries,problem=self:placementPlan(point)
+ local valid,reason=pcall(self.checkPlacement,self,entries)
+ if problem or not valid then self.view:message(problem or tostring(reason),true);return end
+ local anchor,pivot=self.placementAnchor,self.placementPivot
+ local committed=self:perform(function()
+  for _,entry in entries do self.state:add(item,nil,nil,nil,true,entry) end
+ end,if #entries==1 then "Placed "..item.name else string.format("Placed %d assets",#entries))
+ if not committed or mode~="Single" then self.placing=item end
+ if not committed then self.placementAnchor,self.placementPivot=anchor,pivot;return end
+ local previous=table.find(self.recentAssets,item.model)
+ if previous then table.remove(self.recentAssets,previous) end
+ table.insert(self.recentAssets,1,item.model)
+ if #self.recentAssets>12 then table.remove(self.recentAssets) end
+ if self.mode=="Assets" and self.catalogWorkspace.showRecent then self:browse() end
+end
+
 function Controller:finishShape()
  local drawing=self.drawingShape
  if not drawing then return end
@@ -2120,7 +2267,7 @@ function Controller:locateGameSetupEntity(id)
  self:focusSelected()
 end
 
-function Controller:place(point)
+function Controller:place(point,origin,direction)
  if self.drawingShape and point then
   local drawing=self.drawingShape
   if #drawing.points>=Shapes.maxVertices or (drawing.kind~="Polygon" and #drawing.points>=2) then self:finishShape();return end
@@ -2145,17 +2292,7 @@ function Controller:place(point)
   return
  end
  if not self.placing or not point then return end
- local item=self.placing
- local valid,reason=pcall(Document.checkEntry,self.state.document,self.catalog,self:candidate(point))
- if not valid then self.view:message(reason);return end
- if self:perform(function() self.state:add(item,{point.X,0,point.Z},item.size,self.assetScales[item.model]) end,"Placed "..item.model) then
-  local previous=table.find(self.recentAssets,item.model)
-  if previous then table.remove(self.recentAssets,previous) end
-  table.insert(self.recentAssets,1,item.model)
-  if #self.recentAssets>12 then table.remove(self.recentAssets) end
-  if self.mode=="Assets" and self.catalogWorkspace.showRecent then self:browse() end
-  if self.repeatPlacement then self.placing=item end
- end
+ self:placeAsset(point,origin,direction)
 end
 function Controller:cancel()
  self.paintLineAnchor=nil
@@ -2174,6 +2311,7 @@ function Controller:cancel()
   self.state:restore(self.gesture.before);self.gesture=nil
   if self.scene then self.scene.draggingSnap=false;self.scene:sync(self.state.document,self.catalog) end
  end
+ self.placementPivot=nil;self.placementAnchor=nil;self.placementCache=nil;self.placementPoint=nil
  self.placing=nil;self.placingStart=nil;self.placingMarker=nil;self.markerPlacementProperties=nil;self.placementElevation=nil;self.markerSupportBlocked=nil;self.paletteDrag=nil;self.catalogDrag=nil;self.catalogDrop=nil;self:stopCamera()
  self.snapPreview=nil
  if self.scene then self.scene:snapFeedback(nil);self.scene:clearEdgeTargets();self.scene:setSnap(self.edgeSnap,self.state.pins,self.snapSide) end
@@ -2214,7 +2352,7 @@ function Controller:finishGesture(cancel)
  if cancel or not ok then self.state:restore(g.before) else
   self.state:record(g.before)
   local entry=self.state:find(g.id)
-  if entry and entry.asset and entry.scale~=g.base.scale then self.assetScales[entry.asset]=entry.scale end
+  if entry and entry.asset and entry.scale~=g.base.scale then self:rememberAssetScale(entry.asset,entry.scale) end
  end
  self.snapPreview=nil;if self.scene then self.scene:snapFeedback(nil) end
  self:refresh();self.view:message(if cancel then "Transform canceled." elseif not ok then tostring(err) elseif g.kind=="PaintSoundTrail" then "Sound trail painted." else "Transform applied.")
@@ -2329,6 +2467,10 @@ function Controller:beginCamera(input,point)
  if not self.active or not self.scene or self.terrainStroke or self.paused or UIS:GetFocusedTextBox() or self.view:isModal() or not self.view:isScene(point or self:mousePosition()) then return false end
  local button=input.UserInputType
  if button~=Enum.UserInputType.MouseButton2 and button~=Enum.UserInputType.MouseButton3 then return false end
+ if button==Enum.UserInputType.MouseButton2 then
+  if self.placementCancelInput==input then return true end
+  if self:cancelPlacementStage() then self.placementCancelInput=input;return true end
+ end
  if self:gestureBlocksCamera() then return false end
  self:stopCamera()
  self.cameraDrag={button=button}
@@ -2338,6 +2480,7 @@ function Controller:beginCamera(input,point)
 end
 function Controller:cameraAction(_,state,input)
  if state==Enum.UserInputState.End or state==Enum.UserInputState.Cancel then
+  if self.placementCancelInput==input then self.placementCancelInput=nil;return Enum.ContextActionResult.Sink end
   if self.cameraDrag and self.cameraDrag.button==input.UserInputType then self:stopCamera();return Enum.ContextActionResult.Sink end
  elseif state==Enum.UserInputState.Begin then
   if self:beginCamera(input) then return Enum.ContextActionResult.Sink end
@@ -2422,7 +2565,7 @@ function Controller:begin(input,processed,viewportPoint)
  if touch then
   if self.gesture or self.terrainStroke then return end
   if self.placing or self.placingStart or self.placingMarker then
-   self:traceClick(input,"Placement");self:place(point);return
+   self:traceClick(input,"Placement");self:place(point,origin,direction);return
   end
   if self.mode=="Terrain" then return end
   local pixel=mouse-self.view.viewport.AbsolutePosition
@@ -2455,7 +2598,7 @@ function Controller:begin(input,processed,viewportPoint)
   end
   return
  end
- if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:traceClick(input,"Placement");self:place(point);return end
+ if self.placing or self.placingStart or self.placingMarker or self.drawingShape then self:traceClick(input,"Placement");self:place(point,origin,direction);return end
  local pixel=mouse-self.view.viewport.AbsolutePosition
  local painting=self.gesture
  if painting and painting.kind=="PaintSoundTrail" then
@@ -2608,6 +2751,11 @@ function Controller:key(input,processed)
  if input.KeyCode==Enum.KeyCode.Escape then self:cancel();self:refresh()
  elseif control and input.KeyCode==Enum.KeyCode.Z then self:history(shift)
  elseif control and input.KeyCode==Enum.KeyCode.Y then self:history(true)
+ elseif self.placing and (input.KeyCode==Enum.KeyCode.LeftBracket or input.KeyCode==Enum.KeyCode.RightBracket) then
+  local properties=self:placementPropertiesFor(self.placing)
+  properties.yaw=(properties.yaw+(if input.KeyCode==Enum.KeyCode.RightBracket then 15 else -15))%360
+  self.placementCache=nil
+  self:showPlacementSettings()
  elseif control and input.KeyCode==Enum.KeyCode.D then self:duplicateSelection()
  elseif input.KeyCode==Enum.KeyCode.Delete or input.KeyCode==Enum.KeyCode.Backspace then self:deleteSelection()
  elseif input.KeyCode==Enum.KeyCode.One then self:setMode("Move") elseif input.KeyCode==Enum.KeyCode.Two then self:setMode("Rotate")
@@ -2808,12 +2956,29 @@ function Controller:step(dt)
   scene:sync(self.state.document,self.catalog,g)
   scene:snapFeedback(self.snapPreview and self.snapPreview.target,not self.snapPreview or self.snapPreview.valid)
  end
- if self.placing and point and self.view:isScene(mouse) then
-  local candidate=self:candidate(point)
-  local ok,err=pcall(Document.checkEntry,self.state.document,self.catalog,candidate)
-  scene:ghost(candidate,self.placing,ok)
-  self.view:message(if ok then self.placing.model.." • release / click to place" else tostring(err),not ok)
- else scene:clearGhost() end
+ if self.placing then
+  if point and overScene and not self.cameraDrag then
+   local old=self.placementPoint
+   if not old or (old-point).Magnitude>.005 then self.placementPoint=point end
+  end
+  local cursor=self.placementPoint
+  if cursor and (not self.placementCache or self.placementCache~=cursor) then
+   self.placementCache=cursor
+   local entries,problem=self:placementPlan(cursor)
+   local ok,reason=pcall(self.checkPlacement,self,entries)
+   local visual,visualError=scene:placementGhosts(entries,self.placing,ok and not problem)
+   local pivot=self.placementPivot
+   local anchor=self.placementAnchor
+   local locked=if pivot then pivot.point elseif anchor and anchor.snapped then anchor.point else nil
+   scene:snapFeedback(locked and {point={locked.X,locked.Y,locked.Z}},ok and not problem)
+   local hint=if pivot then "Click to place at the locked pivot. Right-click cancels."
+    elseif anchor then string.format("%d assets · Click to place line. Right-click cancels.",#entries)
+    elseif self.placementSettings.mode=="Auto-Snap Repeat" then "Click near a connection to lock the pivot. Shift bypasses snapping."
+    elseif self.placementSettings.mode=="Continuous Line" then "Click to start the line. Shift bypasses snapping."
+    else "Click to place. Use [ and ] to rotate."
+   self.view:message(problem or (if not visual then tostring(visualError) elseif not ok then tostring(reason) else hint),problem~=nil or not ok or not visual)
+  end
+ end
  local selected=self:selected();self:updateSnap()
  if self.gesture and selected then
   local valid=if self.gesture.kind=="RaceMarkerResize" or self.gesture.kind=="RaceMarkerMoveY" or self.gesture.kind=="ZoneTransform" then true else pcall(Document.checkEntry,self.state.document,self.catalog,selected)
@@ -2934,6 +3099,7 @@ function Controller:enter(playtest)
  end)
  connect(UIS.InputEnded,function(input)
   handled[input]=nil
+  if self.placementCancelInput==input then self.placementCancelInput=nil end
   if self.terrainStroke and self.terrainStroke.touch==input then self:finishTerrain(false);return end
   if self.gesture and self.gesture.touch==input then self:finishGesture(false);return end
   if self:endShapePointer(input) then return end
@@ -2954,11 +3120,11 @@ function Controller:enter(playtest)
    if self.cameraDrag then self.paletteDrag=nil;return end
    if self.paused then self:cancel();return end
    if self.paletteDrag then
-    local point,_,_,mouse=self:pointer()
+    local point,origin,direction,mouse=self:pointer()
     local start,catalogDrop=self.paletteDrag,self.catalogDrop
     self.paletteDrag=nil;self.catalogDrop=nil
     if point and (mouse-start).Magnitude>6 and self.view:isScene(mouse) then
-     self:place(point)
+     self:place(point,origin,direction)
     elseif catalogDrop then
      self:cancel()
      self:refresh()

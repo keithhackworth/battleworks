@@ -136,13 +136,14 @@ assert(border.Thickness==Style.metrics.border)
 
 do
  local Landing=require("ArenaLanding")
- local codeSubmitted,gameSelected,reviewRequested,queuedFormat
+ local codeSubmitted,gameSelected,reviewRequested,queuedFormat,queuedType
  local started=false
  local interior=require("Footlocker").interior(root)
  assert(interior.Position.X.Scale>0 and interior.Position.X.Scale+interior.Size.X.Scale<1)
  assert(interior.Position.Y.Scale>0 and interior.Position.Y.Scale+interior.Size.Y.Scale<1)
  local view=Landing.mount(interior,{
-  public=function(format)queuedFormat=format end,catalog=function()end,back=function()end,saved=function()end,reconnect=function()end,
+  browse=function(format)queuedFormat=format end,
+  public=function(format,gameTypeId)queuedFormat,queuedType=format,gameTypeId end,catalog=function()end,back=function()end,saved=function()end,reconnect=function()end,
   reviewRace=function() reviewRequested=true end,
   start=function()started=true end,
   join=function(code) codeSubmitted=code end,
@@ -189,7 +190,17 @@ do
  join.Activated:Fire()
  assert(codeSubmitted=="abc")
 
+ view.browse({groups={{id="Race",name="Race",format="no_teams",matches={{capacity=4,remaining=12,members={{name="Alice"}}}}}}},"no_teams")
+ local group=last("TextButton","Race ▾")
+ assert(group.Text=="Race ▾")
+ group.Activated:Fire()
+ assert(group.Text=="Race ▸")
+ group.Activated:Fire()
+ last("TextButton","Join Matchmaking").Activated:Fire()
+ assert(queuedFormat=="no_teams" and queuedType=="Race")
  view.catalog({developer=false,games={{id="published",name="Course",worldName="Hills",formats={"one_vs_one"}}}})
+ last("TextButton","Choose a game type").Activated:Fire()
+ last("TextButton","Team Battle").Activated:Fire()
  local continue=last("TextButton","Continue")
  continue.Activated:Fire()
  assert(gameSelected==nil)

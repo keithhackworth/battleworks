@@ -139,7 +139,7 @@ try {
     ['WorldElevation'],
     ['HttpWorldStore'],
     ['RestoredLoadouts'],
-    ['WorldEditorSnap'],
+    ['WorldEditorSnap', 'WorldEditorPlacement'],
     ['StartingPositions'],
     ['WorldTestContext'],
     ['TeamWorldServerIntegration'],

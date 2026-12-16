@@ -201,6 +201,7 @@ function Landing.mount(parent,actions)
     heading.Text=group.name..(if rows.Visible then " ▾" else " ▸")
    end)
    rows.LayoutOrder=1
+   rows.Visible=true
    for _,match in group.matches do
     local names={}
     for _,member in match.members do table.insert(names,member.name or "Player") end

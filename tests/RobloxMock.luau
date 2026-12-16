@@ -88,7 +88,10 @@ end}
 function Instance.new(class)
 	local object = { ClassName = class, AbsoluteSize = Vector2.new(640, 320), AbsolutePosition = Vector2.zero,
 		InputBegan = signal(), InputEnded = signal(), Activated = signal(), Destroying = signal(), ChildAdded = signal(), children = {}, properties = {}, Enabled = true }
- if class=="TextBox" then object.FocusLost=signal();object.Focused=signal() end
+ if class=="TextBox" then
+  object.FocusLost=signal();object.Focused=signal();object.SelectionGained=signal();object.SelectionLost=signal()
+  function object:IsFocused() return self.capturedFocus and not self.releasedFocus end
+ end
  if class=="TextButton" then
   object.MouseEnter=signal(); object.MouseLeave=signal(); object.SelectionGained=signal(); object.SelectionLost=signal()
   object.MouseButton1Down=signal();object.MouseButton1Up=signal()
@@ -106,6 +109,14 @@ function Instance.new(class)
 	function object:CaptureFocus() self.capturedFocus=true;self.releasedFocus=false end
 	function object:ReleaseFocus() self.releasedFocus=true end
 	function object:IsA(name) return self.ClassName == name end
+ function object:IsDescendantOf(ancestor)
+  local parent=self.Parent
+  while parent do
+   if parent==ancestor then return true end
+   parent=parent.Parent
+  end
+  return false
+ end
 	function object:GetChildren() return self.children end
 	function object:GetFullName() return self.Name or self.ClassName end
 	function object:GetDescendants()

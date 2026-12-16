@@ -231,7 +231,7 @@ function View.new(context)
  for _,name in {"Raise","Lower","Smooth","Flatten"} do
   self.terrainTools[name]=button(toolbar,"Terrain"..name,name)
  end
- self.repeatPlacement=button(pane,"RepeatPlacement","Repeat: Off")
+ self.repeatPlacement=button(pane,"RepeatPlacement","Mode · Single")
  self.recentAssets=button(pane,"RecentAssets","Recent Assets")
  self.frameWorld.Text="Frame world  •  Home"
  self.brushPanel=scrolling(frame,"BrushSettings",UDim2.fromOffset(0,0),UDim2.fromOffset(0,0))

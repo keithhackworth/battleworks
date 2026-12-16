@@ -1,5 +1,6 @@
 local Math = require(game.ReplicatedStorage.Shared.WorldEditorMath)
 local Heightfield = require(game.ReplicatedStorage.Shared.WorldHeightfield)
+local Document = require(game.ReplicatedStorage.Shared.WorldEditorDocument)
 local Markers = require(game.ReplicatedStorage.Shared.GameplayMarkers)
 -- Layout and presentation for the existing World Editor controls.
 local Skin = require(script.Parent.WorldEditorSkin)
@@ -696,6 +697,72 @@ function Presentation.install(view, context, ui)
 		for _, child in previewBox:GetChildren() do child:Destroy() end
 		table.clear(view.thumbnails)
 	end
+ local placementPanel=Controls.column(assetPreview,Style.spacing.sm)
+ placementPanel.Size=UDim2.new(1,-14,0,0)
+ placementPanel.LayoutOrder=1
+ local placementTouch=Input.TouchEnabled
+ local placementItem,placementMode,placementFields
+ function view:showPlacementSettings(item,properties,settings)
+  if placementItem~=item or placementMode~=settings.mode then
+   for _,child in placementPanel:GetChildren() do if child:IsA("GuiObject") then child:Destroy() end end
+   placementItem,placementMode,placementFields=item,settings.mode,{}
+   if not item or not item.available then return end
+   Controls.text(placementPanel,"Placement · "..item.name,"Heading3")
+   local function numberField(key,label,minimum,maximum)
+    local function current() return (properties[key] or settings[key]) end
+    local input=Controls.field(placementPanel,label,tostring(current()),placementTouch)
+    placementFields[key]=input
+    input:GetPropertyChangedSignal("Text"):Connect(function()
+     local value=tonumber(input.Text)
+     if value and value>=minimum and value<=maximum and view.onPlacementChanged then
+      view.onPlacementChanged(key,value)
+     end
+    end)
+    input.FocusLost:Connect(function()
+     local value=tonumber(input.Text)
+     if not value or value<minimum or value>maximum then
+      input.Text=tostring(current())
+      view:message(string.format("Use %g–%g for %s.",minimum,maximum,label:lower()),true)
+     end
+    end)
+   end
+   if settings.mode=="Auto-Snap Repeat" or settings.mode=="Continuous Line" then
+    numberField("tolerance","Snap tolerance (studs)",.1,50)
+    Controls.button(placementPanel,"Cancel Pending Placement","Secondary",function() view.onPlacementCancelled() end,{touch=placementTouch})
+   end
+   if settings.mode=="Continuous Line" then numberField("spacing","Gap (studs)",0,100) end
+   if not item.zone then
+    local alignments={"Level","Upright","Slope"}
+    Controls.dropdown(placementPanel,"Terrain alignment",alignments,table.find(alignments,settings.alignment),
+     function(value) view.onPlacementChanged("alignment",value) end,placementTouch)
+   end
+   numberField("yaw",if settings.mode=="Continuous Line" then "Rotation offset (degrees)" else "Yaw (degrees)",-360,360)
+   if not item.zone then
+    numberField("pitch","Pitch (degrees)",-360,360)
+    numberField("roll","Roll (degrees)",-360,360)
+   end
+   numberField("scale","Uniform scale",.001,1000)
+   for axis,key in {"width","height","length"} do
+    if Document.canResize(item,axis) then numberField(key,key:sub(1,1):upper()..key:sub(2).." factor",.001,1000) end
+   end
+   if Document.canTint(item) then
+    Controls.button(placementPanel,"Placement Color","Secondary",function() view.onPlacementColor() end,{touch=placementTouch})
+   end
+   if Document.canSetTransparency(item) then
+    local control
+    local function caption() return if properties.transparent then "Transparency · On" else "Transparency · Off" end
+    control=Controls.button(placementPanel,caption(),"Secondary",function()
+     view.onPlacementChanged("transparent",not properties.transparent)
+     control.Text=caption()
+    end,{touch=placementTouch})
+   end
+  elseif placementFields and properties then
+   for key,input in placementFields do
+    if Input:GetFocusedTextBox()~=input then input.Text=tostring(properties[key] or settings[key]) end
+   end
+  end
+ end
+
 	function view:showCatalogAsset(item, assets)
 		if self.previewedAsset ~= item then
 			self.previewedAsset = item

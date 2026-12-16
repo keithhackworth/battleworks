@@ -20,8 +20,9 @@ function A.checkFaceProfile(size,collider,stretch)
  for i,n in {size.X,size.Y,size.Z}do assert(type(source[i])=="number" and source[i]>0 and math.abs(n/source[i]/(stretch and stretch[i] or 1)/scale-1)<.01,"GLB collision profile dimensions do not match native model")end
 end
 local function dot(a,b)return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
-function A.measure(model)
+function A.measure(model,orientation)
  local frame,size=model:GetBoundingBox()
+ frame=orientation or frame
  local parts=A.parts(model);assert(#parts>0,"Asset has no visible BasePart geometry")
  local low={math.huge,math.huge,math.huge};local high={-math.huge,-math.huge,-math.huge};local count=0
  local axes={frame.RightVector,frame.UpVector,frame.LookVector*-1}
