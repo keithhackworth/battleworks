@@ -95,14 +95,7 @@ node tools/import-glb.js GLBs/coaster/ --auto-collision --recursive --asset-pref
 node tools/import-glb.js Coaster/curve GLBs/coaster/curve.glb --auto-collision --mode exact --prepare-only /tmp/curve.visual.glb
 ```
 
-The last command validates and writes visual-only bytes locally. Sync Rojo
-after registration. When the server loads the asset, it compares automatically
-generated collision faces with the native mesh and applies clear orientation
-matches. Check server Output for the collision check summary and for assets
-that need review. Ambiguous matches keep their existing profile. Confirmed
-per-asset overrides live under `nativeProfileAxes` in
-`worlds/asset-collision-generation.json`. Rebuild the editor catalog to apply
-an override to an existing model and its saved placements.
+The last command validates and writes visual-only bytes locally. Sync Rojo after registration. Use the [native collision audit](NATIVE_COLLISION_VERIFICATION.md) to verify the orientation against the native asset and persist corrections. The catalog reports unsupported source geometry and records manually verified overrides under `nativeProfileAxes` in `worlds/asset-collision-generation.json`.
 
 In the editor, place two adjacent modules, snap their
 deck edges, and resize and rotate one. In Play Test, drive across the seam,

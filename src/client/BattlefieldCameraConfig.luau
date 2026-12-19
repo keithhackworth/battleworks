@@ -1,6 +1,11 @@
 local TankConfig = require(game.ReplicatedStorage.Shared.TankConfig)
 return table.freeze({
 	Elevation = 50, -- degrees above ground
+	MinOrbitElevation = -6, -- degrees, allowing a slight upward view
+	MaxOrbitElevation = 80,
+	LowOrbitTransition = 30, -- below this angle, ease toward a closer, raised pivot
+	LowOrbitDistance = 24,
+	LowOrbitPivotHeight = 4, -- studs above the tank's base
 	Azimuth = 45, -- overhead CCW from camera on +Z toward +X
 	FieldOfView = 40, -- vertical FOV of the competitive battlefield window
 	AspectRatio = 16 / 9, -- identical visible window on every device; unused screen is masked

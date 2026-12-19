@@ -27,7 +27,7 @@ local nested={
 for key,value in ContactEffects.defaults do nested.contactEffects[key]=type(value) end
 for key,value in Sound.Default do nested.sound[key]=type(value) end
 local immutableObjectFields={id="string",type="string",asset="string",bounds="table"}
-local markerFields={name="string",position="table",heading="number",team="string",group="string",modeId="string",capacity="number"}
+local markerFields={name="string",position="table",heading="number",team="string",group="string",modeId="string",capacity="number",contactEffects="table"}
 local objectiveFields={objectId="string",team="string",modeId="string",properties="table"}
 local spawnFields={position="table",heading="number",elevation="number",tank="string",slot="number"}
 local axes={x=1,y=2,z=3}
@@ -114,6 +114,9 @@ local function fieldType(kind,entity,root,leaf)
   return objectFields[root]
  elseif kind=="markers" then
   local definition=Markers.types[entity.kind]
+  if root=="contactEffects" and entity.kind=="ScoringZone" then
+   return if leaf then nested.contactEffects[leaf] else "table"
+  end
   if root=="properties" and leaf then
    local field=definition and definition.fields[leaf]
    if field and not markerFields[leaf] then
@@ -142,6 +145,7 @@ function Authoring.fields(kind,entity)
    if fieldType(kind,entity,"properties",leaf) then keys[leaf]=true end
   end
   groups.properties=keys
+  if fields.contactEffects then groups.contactEffects=nested.contactEffects end
  end
  for root in vectorProperties do if fields[root] then groups[root]=axes end end
  return fields,groups

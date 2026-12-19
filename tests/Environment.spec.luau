@@ -17,6 +17,10 @@ for _,size in {Vector2.new(25,25),Vector2.new(40,300),Vector2.new(230,230),Vecto
  end
 end
 local cmd={throttle=1,steer=0,aimMode="Rate",turretX=0,turretY=0}
+local terrainStats={terrainSampleQueries=0}
+local measured=Simulation.new(Vector3.new(0,0,20))
+Simulation.step(measured,cmd,1/60,terrain.size,terrain,true,terrainStats)
+check(terrainStats.terrainSampleQueries>0,"optional physics metrics count terrain samples")
 for index,ratio in {0.9,0.75} do
  local zone=terrain.zones[index]
  local state=Simulation.new(Vector3.new(zone.x,0,zone.z))

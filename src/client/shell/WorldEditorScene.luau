@@ -6,6 +6,7 @@ local Paths=require(Shared.AssetPaths)
 local Math=require(Shared.WorldEditorMath)
 local Snap=require(Shared.WorldEditorSnap)
 local Geometry=require(Shared.WorldObjectGeometry)
+local Settings=require(Shared.WorldSettings)
 local AudioFill=require(Shared.AudioSurfaceFill)
 local Visual=require(Shared.AssetGeometry)
 local StartingAreas=require(Shared.StartingAreas)
@@ -26,7 +27,36 @@ local function part(parent,name,size,frame,color,transparency)
  p.Size=size;p.CFrame=frame;p.Color=color;p.Transparency=transparency or 0;p.Parent=parent;return p
 end
 local Markers=require(Shared.GameplayMarkers)
-local function markerModel(parent,marker,height,editable)
+local ZoneGeometry=require(Shared.GameplayZoneGeometry)
+local function drawTerrainZone(model,marker,settings,editable,selected)
+ local color=if selected then Color3.fromRGB(255,209,91) elseif marker.team then Markers.teamColor(marker.team)
+  else Color3.fromRGB(table.unpack(Markers.types[marker.kind].color))
+ local edges=model:GetChildren()
+ local count=0
+ ZoneGeometry.wire(ZoneGeometry.volume(marker,settings),function(a,b)
+  -- Keep individual preview parts within the supported world/part size.
+  local segments=math.ceil((b-a).Magnitude/2000)
+  for i=1,segments do
+   local start,finish=a+(b-a)*(i-1)/segments,a+(b-a)*i/segments
+   count+=1
+   local edge=edges[count]
+   if not edge then edge=part(model,"TerrainZoneBoundary",Vector3.one,CFrame.new(),color,.2) end
+   edge.Size=Vector3.new(.18,.18,(finish-start).Magnitude)
+   edge.CFrame=CFrame.lookAt((start+finish)/2,finish)
+   edge.Color=color;edge.CanQuery=editable
+  end
+ end)
+ for i=count+1,#edges do edges[i]:Destroy() end
+end
+
+local function markerVisualKey(marker,height,normal)
+ local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
+ for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth","bottomOffset","pitch","roll","verticalMode"} do table.insert(key,marker.properties[name] or 0) end
+ if normal then table.insert(key,normal.X);table.insert(key,normal.Y);table.insert(key,normal.Z) end
+ return table.concat(key,":")
+end
+
+local function markerModel(parent,marker,height,editable,normal,settings)
  local model=Instance.new("Model");model.Name="GameplayMarker";model.Parent=parent
  if editable then model:SetAttribute("EditorObjectId",marker.id) end
  local definition=Markers.types[marker.kind]
@@ -39,11 +69,23 @@ local function markerModel(parent,marker,height,editable)
   elseif definition.shape=="zone" then Vector3.new(props.radius*2,.2,props.radius*2)
   elseif definition.shape=="configuration" then Vector3.new(props.zoneWidth,.2,props.zoneDepth)
   elseif definition.shape=="groundLabel" then Vector3.new(props.labelWidth,.2,props.labelDepth) else Vector3.new(8,.2,8)
+ if definition.shape=="group" and normal then
+  local heading=math.rad(marker.heading)
+  local x,z=math.cos(heading),math.sin(heading)
+  local right=Vector3.new(x,-(normal.X*x+normal.Z*z)/normal.Y,z).Unit
+  local back=right:Cross(normal).Unit
+  pose=CFrame.fromMatrix(Vector3.new(marker.position[1],height+.3,marker.position[3]),right,normal,back)
+  size=Vector3.new(size.X/Vector2.new(right.X,right.Z).Magnitude,size.Y,size.Z/Vector2.new(back.X,back.Z).Magnitude)
+ end
  if definition.shape=="checkpoint" then
   size=Markers.checkpointSize(marker)
   local volume=part(model,"CheckpointVolume",size,Markers.checkpointPose(marker,height),color,.76)
   volume.CanQuery=editable
   size=Vector3.new(size.X,.2,size.Z)
+ end
+ if Markers.terrainRelative(marker) then
+  drawTerrainZone(model,marker,settings,editable)
+  return model
  end
  if Markers.isArenaZone(marker) then
   size=Markers.scoringZoneSize(marker)
@@ -195,6 +237,7 @@ function Scene.new(viewport,assets,document)
 end
 function Scene:template(item) return self.assets and Paths.resolve(self.assets:FindFirstChild("Templates"),item.model) end
 function Scene:make(entry,item,parent)
+ if not item then return nil,"Asset is missing from the editor catalog: "..entry.asset end
  local template=not entry.shape and self:template(item)
  if not entry.shape and not template then return nil,"Native template unavailable: "..item.model end
  local model,reason=Placement.place(self.assets and self.assets:FindFirstChild("Templates"),{id=entry.id,shape=entry.shape,tint=entry.tint,template=item.model,terrainSettings=self.document.settings,bounds=entry.bounds,position=Vector3.new(table.unpack(entry.position)),rotation=Vector3.new(table.unpack(entry.rotation)),scale=entry.scale,stretch=entry.stretch,resizeAxes=item.resizeAxes},nil,parent or self.root)
@@ -363,14 +406,26 @@ function Scene:sync(document,catalog,preview)
   for _,marker in Markers.list(document) do
    if self.hiddenZones and self.hiddenZones[marker.id] then continue end
    starts[marker.id]=true
-   local height=marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
-   local key={marker.kind,marker.heading,height,marker.position[1],marker.position[3],marker.team or "",marker.capacity or 0,marker.name or ""}
-   for _,name in {"sequence","width","depth","height","spacing","radius","text","labelWidth","labelDepth","zoneWidth","zoneDepth","bottomOffset","pitch","roll"} do table.insert(key,marker.properties[name] or 0) end
-   key=table.concat(key,":")
+   local height=if Markers.terrainRelative(marker) then Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3]) else marker.properties.elevation or Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+   local normal
+   if marker.kind=="TeamSpawnGroup" then height,normal=self:groupSupport(marker,height) end
+   local key=markerVisualKey(marker,height,normal)
    local old=self.spawnModels[marker.id]
-   if not old or old.key~=key then
-    if old then old.model:Destroy() end
-    local record={key=key,spawn=true,model=markerModel(self.root,marker,height,true),entry=marker,height=height}
+   local signature
+   if Markers.terrainRelative(marker) then
+    signature=if old and old.key==key and old.terrainGeneration==self.terrainGeneration then old.terrainSignature
+     else ZoneGeometry.terrainSignature(ZoneGeometry.volume(marker,settings))
+   end
+   if not old or old.key~=key or old.terrainSignature~=signature then
+    local model
+    if old and signature and old.terrainSignature then
+     model=old.model
+     drawTerrainZone(model,marker,settings,true,self.selectedTerrainZone==model)
+    else
+     if old then old.model:Destroy() end
+     model=markerModel(self.root,marker,height,true,normal,settings)
+    end
+    local record={key=key,spawn=true,model=model,entry=marker,height=height,terrainSignature=signature,terrainGeneration=self.terrainGeneration}
     local badge=self.markerBadges[marker.id]
     if not badge then
      badge=Instance.new("TextLabel");badge.Name="GameplayMarkerLabel";badge.AnchorPoint=Vector2.new(.5,1)
@@ -382,7 +437,7 @@ function Scene:sync(document,catalog,preview)
     badge.Text=Markers.label(marker)
     self.spawnModels[marker.id]=record
    else
-    old.entry=marker
+    old.entry=marker;old.terrainGeneration=self.terrainGeneration
    end
   end
  end
@@ -542,6 +597,20 @@ function Scene:syncTerrain(settings,dirty)
   end
  end
  self.lastTerrainHidden=hidden
+ if dirty then
+  for _,record in self.spawnModels do
+   if not Markers.terrainRelative(record.entry) then continue end
+   local signature=ZoneGeometry.terrainSignature(ZoneGeometry.volume(record.entry,settings))
+   if signature~=record.terrainSignature then
+    local marker=record.entry
+    record.height=Heightfield.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
+    drawTerrainZone(record.model,marker,settings,true,self.selectedTerrainZone==record.model)
+    record.terrainSignature=signature
+    record.key=markerVisualKey(marker,record.height)
+   end
+   record.terrainGeneration=self.terrainGeneration
+  end
+ end
  if self.traversability and not hidden then
   if not self.terrainOverlay or self.overlaySource~=settings.terrain or self.overlayWidth~=settings.width or self.overlayDepth~=settings.depth
    or self.overlayMaterial~=settings.ground.material or self.overlayTunnels~=settings.tunnels then
@@ -686,15 +755,18 @@ function Scene:startPreview(spawn,valid)
  if not spawn then if self.startGhost then self.startGhost:Destroy();self.startGhost=nil end;return end
  local settings=self.document.settings
  local x,z=spawn.position[1],spawn.position[3]
- local position=Vector3.new(x,spawn.elevation or (spawn.properties and spawn.properties.elevation) or Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z),z)
- if self.startGhost and self.startGhostSlot==(spawn.slot or spawn.kind) and self.startGhostValid==valid then
+ local height=spawn.elevation or (spawn.properties and spawn.properties.elevation) or Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z)
+ local normal
+ if spawn.kind=="TeamSpawnGroup" then height,normal=self:groupSupport(spawn,height) end
+ local position=Vector3.new(x,height,z)
+ if not Markers.terrainRelative(spawn) and self.startGhost and self.startGhostSlot==(spawn.slot or spawn.kind) and self.startGhostValid==valid and self.startGhostNormal==normal then
   self.startGhost:PivotTo(CFrame.new(position-self.startGhostPosition)*self.startGhost:GetPivot())
   self.startGhostPosition=position
   return
  end
  if self.startGhost then self.startGhost:Destroy() end
- self.startGhost=if spawn.kind then markerModel(self.world,spawn,position.Y,false) else StartingAreas.make(self.world,spawn,false,position.Y)
- self.startGhostSlot=spawn.slot or spawn.kind;self.startGhostValid=valid;self.startGhostPosition=position
+ self.startGhost=if spawn.kind then markerModel(self.world,spawn,position.Y,false,normal,settings) else StartingAreas.make(self.world,spawn,false,position.Y)
+ self.startGhostSlot=spawn.slot or spawn.kind;self.startGhostValid=valid;self.startGhostPosition=position;self.startGhostNormal=normal
  for _,p in self.startGhost:GetDescendants() do if p:IsA("BasePart") then p.Transparency=.4;if not valid then p.Color=Color3.fromRGB(245,90,75) end end end
 end
 function Scene:placementTargets(point,origin,direction,tolerance)
@@ -806,6 +878,23 @@ local function sourceEdges(record,profile)
 end
 function Scene:selection(id,distance)
  local record=id and (self.models[id] or self.spawnModels[id])
+ local relative=record and Markers.terrainRelative(record.entry)
+ local selectedModel=if relative then record.model else nil
+ if self.selectedTerrainZone~=selectedModel then
+  if self.selectedTerrainZone and self.selectedTerrainZone.Parent then
+   for _,p in self.selectedTerrainZone:GetChildren() do
+    if p:IsA("BasePart") then p.Color=self.selectedTerrainZoneColor end
+   end
+  end
+  self.selectedTerrainZone=selectedModel
+  if selectedModel then
+   self.selectedTerrainZoneColor=Color3.fromRGB(table.unpack(Markers.types[record.entry.kind].color))
+   if record.entry.team then self.selectedTerrainZoneColor=Markers.teamColor(record.entry.team) end
+   for _,p in selectedModel:GetChildren() do
+    if p:IsA("BasePart") then p.Color=Color3.fromRGB(255,209,91) end
+   end
+  end
+ end
  if record and record.soundHidden then record=nil end
  local zone=record and Markers.isArenaZone(record.entry)
  local headingOnly=record and record.spawn and not zone
@@ -847,10 +936,6 @@ function Scene:selection(id,distance)
   end
  end
  local box,bounds
- if record.entry.shape then
-  local shape=Snap.box(record.entry)
-  box,bounds=CFrame.fromMatrix(shape.position,shape.right,shape.up,shape.back),shape.size
- else box,bounds=Visual.measure(record.model) end
  if zone then
   local right,up,back=Geometry.axes(Markers.zoneRotation(record.entry))
   box=CFrame.fromMatrix(Markers.scoringZoneCenter(record.entry,record.height),right,up,back)
@@ -858,7 +943,10 @@ function Scene:selection(id,distance)
  elseif self.mode=="Resize" and record.spawn and Markers.raceResizeField(record.entry,1) then
   local gate=record.model:FindFirstChild(if record.entry.kind=="RaceStart" then "MarkerArea" else "CheckpointVolume")
   box,bounds=gate.CFrame,gate.Size
- end
+ elseif record.entry.shape then
+  local shape=Snap.box(record.entry)
+  box,bounds=CFrame.fromMatrix(shape.position,shape.right,shape.up,shape.back),shape.size
+ else box,bounds=Visual.measure(record.model) end
  local center=box.Position
  local reach=math.max(bounds.X,bounds.Y,bounds.Z)/2+size*2
  for code,p in self.anchors do
@@ -882,7 +970,16 @@ function Scene:selection(id,distance)
    local u,v=Math.rotationBasis({rotation=if zone then Markers.zoneRotation(record.entry) else {record.pitch or 0,record.yaw or 0,record.roll or 0}},kind,self.worldRotate and (zone or Document.isPrimitive(record.item)))
    offset=(u*math.cos(a)+v*math.sin(a))*reach
   end
-  p.CFrame=CFrame.new(center+offset)
+  local anchor=center+offset
+  if relative and axis then
+   local flat=ZoneGeometry.volume(record.entry,self.document.settings)
+   anchor=ZoneGeometry.warp(flat,flat.center+offset)
+  end
+  p.CFrame=CFrame.new(anchor)
+ end
+ if relative then
+  for _,p in self.wire do p.Transparency=1 end
+  return
  end
  local index=0
  -- Actual wire geometry renders in ViewportFrames, unlike Studio Handles.
@@ -909,20 +1006,47 @@ function Scene:collisionSnap(record,hitOnly)
  end
  return record.snapGeometry
 end
+local function markerColliders(scene,record)
+ local entry,profile=record.entry,record.item and record.item.collider
+ if not profile or not ContactEffects.blocks(entry) then return nil end
+ if profile.fit=="faces" then return scene:collisionSnap(record,true).faces end
+ local box=Geometry.from(entry.position,entry.rotation,Snap.bounds(entry),entry.scale,
+  {profile.widthFraction,profile.heightFraction,profile.depthFraction})
+ return Geometry.cells(box,profile.boxes)
+end
+
+function Scene:groupSupport(marker,height)
+ local x,z=marker.position[1],marker.position[3]
+ local settings=self.document.settings
+ if not marker.properties.elevation then
+  local y,dx,dz=Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z,true)
+  local normal=Vector3.new(-(dx or 0),1,-(dz or 0)).Unit
+  return y,if normal.Y>=Geometry.MinSupportNormal then normal else nil
+ end
+ local function fitted(px,pz,maxHeight)
+  local terrain=Heightfield.sample(settings.terrain,settings.width,settings.depth,px,pz)
+  local best,surface
+  for _,record in self.models do
+   for _,face in markerColliders(self,record) or {} do
+    local y=Geometry.support(face,px,pz,maxHeight)
+    if y and y>=terrain and (not best or y>best) then best,surface=y,face end
+   end
+  end
+  return best,surface
+ end
+ local y,reference=Settings.spawnSurface(fitted,x,z,height)
+ if y and reference then return y,reference.up end
+ return height,nil
+end
+
 function Scene:markerSupport(origin,direction,terrain,snap,coordinates)
  local nearest=if terrain then (terrain-origin).Magnitude else 5000
  local settings=self.document.settings
  local colliders,models={},{}
  for _,record in self.models do
-  local entry,profile=record.entry,record.item and record.item.collider
-  if not profile or not ContactEffects.blocks(entry) then continue end
-  if profile.fit=="faces" then
-   colliders[record]=self:collisionSnap(record,true).faces
-  else
-   local box=Geometry.from(entry.position,entry.rotation,Snap.bounds(entry),entry.scale,
-    {profile.widthFraction,profile.heightFraction,profile.depthFraction})
-   colliders[record]=Geometry.cells(box,profile.boxes)
-  end
+  local faces=markerColliders(self,record)
+  if not faces then continue end
+  colliders[record]=faces
   if record.model then models[record.model]=record end
  end
  local function fittedPoint(record,point)
@@ -1157,6 +1281,14 @@ function Scene:pick(origin,direction,pixel,viewportSize)
     local t=Math.blockHit(part.CFrame,part.Size,origin,direction)
     if t and (t<distance or (t==distance and id<closest)) then closest,distance=id,t end
    end
+  end
+ end
+ for id,record in self.spawnModels do
+  if Markers.terrainRelative(record.entry) then
+   local volume=ZoneGeometry.volume(record.entry,self.document.settings)
+   local fraction=ZoneGeometry.entry(volume,origin,origin+direction*5000)
+   local t=fraction and fraction*5000
+   if t and t<distance then closest,distance=id,t end
   end
  end
  if closest then return closest,nil,nil,origin+direction*distance end

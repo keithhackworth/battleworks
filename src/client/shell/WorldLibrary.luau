@@ -18,7 +18,7 @@ local function button(parent,text,x,y,width)
  return control
 end
 function Library.new(parent,request,onLoad,onPlay)
- local self=setmetatable({request=request,onLoad=onLoad,onPlay=onPlay,revisions={},saved={},authoringSaved={},authoringPending={},globalPending={},autosaveWorlds={},authoringUnavailable={},epoch=0},Library)
+ local self=setmetatable({request=request,onLoad=onLoad,onPlay=onPlay,revisions={},saved={},authoringSaved={},authoringPending={},globalPending={},autosaveWorlds={},copyIds={},authoringUnavailable={},epoch=0},Library)
  self.frame=make("Frame",parent,{Name="MyWorlds",Position=UDim2.fromScale(.1,.12),Size=UDim2.fromScale(.8,.76),BackgroundColor3=Color3.fromRGB(33,39,25),Visible=false,Active=true,ZIndex=20})
  Style.surface(self.frame,Style.navy)
  self.backdrop=make("TextButton",parent,{Name="WorldLibraryBackdrop",Visible=false,Text="",BackgroundTransparency=1,
@@ -28,18 +28,18 @@ function Library.new(parent,request,onLoad,onPlay)
  local function field(name,y)
   return make("TextBox",self.frame,{Name=name,PlaceholderText=name,Text="",ClearTextOnFocus=false,Position=UDim2.fromOffset(20,y),Size=UDim2.new(1,-40,0,32),TextColor3=Color3.fromRGB(241,222,174),BackgroundColor3=Color3.fromRGB(61,71,45),Font=Enum.Font.Gotham,TextSize=14})
  end
- self.name=field("World name",56);self.id=field("World ID (change for a new save)",96)
- self.save=button(self.frame,"Save",20,140,90)
- self.play=button(self.frame,"Save & Play",120,140,150);Style.action(self.play,"primary");self.play.Selectable=false
- self.refresh=button(self.frame,"Refresh saves",280,140,140)
+ self.name=field("World name",56)
+ self.save=button(self.frame,"Save",20,96,90)
+ self.play=button(self.frame,"Save & Play",120,96,150);Style.action(self.play,"primary");self.play.Selectable=false
+ self.refresh=button(self.frame,"Refresh saves",280,96,140)
  for index, control in ipairs({self.save,self.play,self.refresh}) do
-  control.Position=UDim2.new((index-1)/3,20,0,140)
+  control.Position=UDim2.new((index-1)/3,20,0,96)
   control.Size=UDim2.new(1/3,-17,0,32)
   control.TextScaled=true
   make("UITextSizeConstraint",control,{MaxTextSize=14})
  end
- self.status=make("TextLabel",self.frame,{Text="",Position=UDim2.fromOffset(20,180),Size=UDim2.new(1,-40,0,60),BackgroundTransparency=1,TextColor3=Color3.fromRGB(241,222,174),TextSize=14,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham})
- self.list=make("ScrollingFrame",self.frame,{Position=UDim2.fromOffset(20,248),Size=UDim2.new(1,-40,1,-300),BackgroundTransparency=1,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=5,BorderSizePixel=0})
+ self.status=make("TextLabel",self.frame,{Text="",Position=UDim2.fromOffset(20,136),Size=UDim2.new(1,-40,0,60),BackgroundTransparency=1,TextColor3=Color3.fromRGB(241,222,174),TextSize=14,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,Font=Enum.Font.Gotham})
+ self.list=make("ScrollingFrame",self.frame,{Position=UDim2.fromOffset(20,204),Size=UDim2.new(1,-40,1,-256),BackgroundTransparency=1,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=5,BorderSizePixel=0})
  make("UIListLayout",self.list,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
  self.close=button(self.frame,"Back to editing",20,0,160);self.close.Position=UDim2.new(0,20,1,-42)
  self.close.Activated:Connect(function() self:hide() end)
@@ -318,19 +318,28 @@ function Library:renderPicker()
   self.pickerStatus.Text=(self.pickerStorage or "")..prompt..(if self.arenaError then " "..self.arenaError else "")
  end
 end
-function Library:applyLoad(saved)
+function Library:applyLoad(saved,epoch)
+ local status=if self.picker.Visible then self.pickerStatus else self.status
+ while self:current(epoch) and self.catalogState do
+  local ready,reason=self.catalogState()
+  if ready then break end
+  if reason then error(reason,0) end
+  status.Text="Waiting for the asset library to open this world…"
+  task.wait(.1)
+ end
+ if not self:current(epoch) then return end
  local id=saved.document.id
+ local document=self.onLoad(saved.document,saved.authoring and saved.authoring.document)
  self.trainingDraft=saved.trainingDraft==true
- self.document=self.onLoad(saved.document,saved.authoring and saved.authoring.document)
  self.authoringSaved[id]=saved.authoring
  self.authoringUnavailable[id]=if saved.authoringUnavailable then true else nil
  self.authoringPending[id]=nil
  self.globalPending[id]=nil
  self.revisions[id]=saved.revision
  if self.onSavedWorldChanged then self.onSavedWorldChanged() end
- self.saved[id]=State.copy(self.document)
+ self.saved[id]=State.copy(document)
  self.copyMode=false
- self.name.Text=saved.document.name;self.id.Text=id
+ self.name.Text=saved.document.name
  if saved.authoringUnavailable and self.onStatus then
   self.onStatus("Global opened. Game configurations are unavailable. Reopen this world to retry.")
  end
@@ -339,7 +348,7 @@ end
 function Library:loadWorld(world,epoch)
  local saved=if world.system then self:call("Playground",{training=true,authoring=true})
   else self:call(if self.editingAuthoring then "LoadEditing" else "Load",world.id)
- if self:current(epoch) then self:applyLoad(saved) end
+ self:applyLoad(saved,epoch)
 end
 function Library:openSelected()
  local world=self.selectedWorld
@@ -387,7 +396,7 @@ function Library:fetch(epoch, retryBusy)
  for index,world in result.worlds do
   listed[world.id]=world.revision
   local row=make("Frame",self.list,{Size=UDim2.new(1,-8,0,36),LayoutOrder=index,BackgroundTransparency=1})
-  local open=button(row,"Open  •  "..world.name.."  ["..world.id.."]",0,0,200)
+  local open=button(row,"Open  •  "..world.name,0,0,200)
   open.Size=UDim2.fromScale(1,1);open.TextTruncate=Enum.TextTruncate.AtEnd
   open.Activated:Connect(function()
    self:run(function(token)
@@ -400,14 +409,14 @@ function Library:fetch(epoch, retryBusy)
  for id,revision in self.revisions do
   if listed[id]~=revision then self.revisions[id]=nil;self.saved[id]=nil end
  end
- self.status.Text=(if result.temporary then "STUDIO: saves last only until you stop Play. " elseif result.storage=="Http" then "Saved privately to the BattleWorks world service. " else "Saved privately to your Roblox account. ").."Open a save before updating it. Opening replaces your draft. Change World ID for a separate save."
+ self.status.Text=(if result.temporary then "STUDIO: saves last only until you stop Play. " elseif result.storage=="Http" then "Saved privately to the BattleWorks world service. " else "Saved privately to your Roblox account. ").."Open a save before updating it. Opening replaces your draft. Use Save As to make a separate copy."
  if result.teamTest then self.status.Text="TEAM TEST • Your Studio saves. Open a world, then Save & Play to load it for everyone in this test session."..(if #result.worlds==0 then " No saves found for this account; check that you saved in local Studio using the same account." else "") end
 end
 
 function Library:open(document,mode)
  self.save.Text="Save"
- self.epoch+=1;self.busy=false;self.document=document
- self.name.Text=document.name;self.id.Text=if mode=="copy" then "" else document.id;self.frame.Visible=true
+ self.epoch+=1;self.busy=false
+ self.name.Text=document.name;self.frame.Visible=true
  self.backdrop.Visible=true
  self.copyMode=mode=="copy"
  self.picker.Visible=mode=="open"
@@ -430,12 +439,12 @@ function Library:open(document,mode)
   self:run(function(epoch)
    local saved=self:call("Playground",{authoring=true})
    if not self:current(epoch) then return end
-   self:applyLoad(saved)
-   self:hide()
+   self:applyLoad(saved,epoch)
+   if self:current(epoch) then self:hide() end
   end)
  elseif mode=="save" then self:saveWorld(false)
  elseif mode=="test" then self:saveWorld(true)
- elseif self.copyMode then self.status.Text="Enter a new World ID and select Save."
+ elseif self.copyMode then self.status.Text="Select Save to create a separate copy."
  else self:run(function(epoch) self:fetch(epoch) end) end
 end
 function Library:hasUnsavedGames()
@@ -535,7 +544,10 @@ function Library:flush(callback,explicit)
     local override=action and type(action.explicit)=="table" and action.explicit or nil
     if override and not self:current(override.epoch) then return nil end
     local envelope=self.gameContexts:envelope()
-    if override then envelope.global.id,envelope.global.name=override.id,override.name end
+    if override then
+     if envelope.global.id~=override.id then envelope.global.gameplay.sourceIdentity=nil end
+     envelope.global.id,envelope.global.name=override.id,override.name
+    end
     local source=self.gameContexts:global()
     generation=self.saveGeneration
     local saved=self.saved[envelope.global.id]
@@ -575,12 +587,15 @@ function Library:saveWorld(play)
   end
   return
  end
- self.id:ReleaseFocus();self.name:ReleaseFocus()
- local id,name=self.id.Text,self.name.Text
- local gameId=self.gameContexts and self.gameContexts.active
- if self.copyMode and (id=="" or id==self.document.id or (self.revisions[id] or 0)>0) then
-  self.status.Text="Enter an unused World ID to save a copy."
-  return
+ self.name:ReleaseFocus()
+ local world=self.gameContexts:global()
+ local sourceId=world.id
+ local id=sourceId
+ local name=if self.name.Text:match("^%s*$") then world.name else self.name.Text
+ local gameId=self.gameContexts.active
+ if self.copyMode then
+  self.copyIds[sourceId]=self.copyIds[sourceId] or "world_"..Http:GenerateGUID(false):gsub("-","")
+  id=self.copyIds[sourceId]
  end
  local epoch=self.epoch
  self.busy=true
@@ -594,7 +609,9 @@ function Library:saveWorld(play)
    self.status.Text="Save failed · "..result
    return
   end
+  if self.copyMode then self.copyIds[sourceId]=nil end
   self.copyMode=false
+  self.name.Text=name
   self.status.Text="Saved — Revision "..result
   if not play then
    self.save.Text="Save again"

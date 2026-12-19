@@ -6,7 +6,7 @@ local function dot2(a, b) return a.X * b.X + a.Y * b.Y end
 local function distance2(a, b) return (a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2 end
 function Math.basis(elevation, azimuth)
 	local e, a = math.rad(elevation), math.rad(azimuth)
-	assert(elevation > 0 and elevation < 90, "Camera elevation must be between 0 and 90")
+	assert(math.abs(elevation) < 90, "Camera elevation must be between -90 and 90")
 	return {
 		forward = Vector3.new(-math.sin(a) * math.cos(e), -math.sin(e), -math.cos(a) * math.cos(e)),
 		right = Vector3.new(math.cos(a), 0, -math.sin(a)),

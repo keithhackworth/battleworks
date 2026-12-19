@@ -27,3 +27,9 @@
 - Build output is in build/battleworks-training-and-deletion.rbxl. The checked packager included 60 native models. The legacy rope-fence export is still missing.
 - Automated Luau groups 28, 29, 30, 82, 93, 94 and 101 passed, along with syntax validation for 299 source files. Studio and hosted acceptance still need separate accounts, the administrator deletion confirmation and recovery path, private deployment and delay, and normal Training Grounds restoration and editor return.
 - The remaining feature gaps are favorite-player highlighting and the unrecovered tracker hotkey ticket. The codebase has Roblox friend eligibility, with no separate favorite list located. The configured tracker returned no work items during the earlier audit.
+
+## Editor acceptance fixes
+
+- WASD pans the viewport while placement is armed. New collider-backed props default to solid in all placement modes. Existing placements retain their saved collision settings.
+- Quick named-game tests dismiss the format picker before saving, bypass the generic lobby, and show the test HUD after admission. Rejected admission returns the temporary Arena session and reports through editor status. Editor execution failures report the failed stage and underlying cause to the developer who launched the test.
+- Studio build `build/battleworks-editor-occupancy.rbxl` includes these fixes. Run Test → Test this game → 1v1 on an eligible saved game in Studio and confirm direct deployment, controls, and return to the same editor draft. Quick team tests with a generated stock roster restore developer possession for human-only occupancy goals. The native rope-fence export remains missing.

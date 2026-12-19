@@ -71,17 +71,25 @@ end
 function Simulation.groundRiseBlocked(rise,distance)
  return rise>math.min(Geometry.MaxStep,distance*Traversal.MaxGradient)+1e-6
 end
-function Simulation.terrainRiseBlocked(start,finish,terrain,environment)
+function Simulation.terrainRiseBlocked(start,finish,terrain,environment,stats)
  if not terrain or not start then return false end
  local distance=math.sqrt((finish.X-start.X)^2+(finish.Z-start.Z)^2)
  if distance<=1e-6 then return end
- local a=Environment.tunnelFloor(environment,start.X,start.Z,start.Y+.01) or Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,start.X,start.Z)
- local b=Environment.tunnelFloor(environment,finish.X,finish.Z,start.Y+.01) or Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,finish.X,finish.Z)
+ local a=Environment.tunnelFloor(environment,start.X,start.Z,start.Y+.01)
+ local b=Environment.tunnelFloor(environment,finish.X,finish.Z,start.Y+.01)
+ if not a then
+  if stats then stats.terrainSampleQueries+=1 end
+  a=Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,start.X,start.Z)
+ end
+ if not b then
+  if stats then stats.terrainSampleQueries+=1 end
+  b=Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,finish.X,finish.Z)
+ end
  -- An airborne tank already above this ground may cross it. For a ground
  -- crossing, use a numerical tolerance only so slow motion cannot creep up a wall.
  return start.Y<=b+Geometry.MaxStep and Simulation.groundRiseBlocked(b-a,distance)
 end
-function Simulation.platformTerrainBlocked(state,body,environment)
+function Simulation.platformTerrainBlocked(state,body,environment,stats)
  local terrain=environment.terrainSettings
  local finish=state.position
  if body.carryVelocity then
@@ -89,14 +97,15 @@ function Simulation.platformTerrainBlocked(state,body,environment)
   -- actual chassis clearance instead of applying the uphill drive limit.
   local start=state.motionStepStart or finish
   local middle=(start+finish)/2
-  return finish.Y<Environment.sample(environment,finish.X,finish.Z)-.025
-   or middle.Y<Environment.sample(environment,middle.X,middle.Z)-.025
+  return finish.Y<Environment.sample(environment,finish.X,finish.Z,nil,stats)-.025
+   or middle.Y<Environment.sample(environment,middle.X,middle.Z,nil,stats)-.025
  end
- return Simulation.terrainRiseBlocked(state.motionStepStart,finish,terrain,environment)
+ return Simulation.terrainRiseBlocked(state.motionStepStart,finish,terrain,environment,stats)
 end
-local function limitTerrainRise(state,terrain,environment)
+local function limitTerrainRise(state,terrain,environment,stats)
  local start,finish=state.motionStepStart,state.position
- if not Simulation.terrainRiseBlocked(start,finish,terrain,environment) then return end
+ if not Simulation.terrainRiseBlocked(start,finish,terrain,environment,stats) then return end
+ if state.movementDiagnostic then state.movementDiagnostic.poweredRiseGuardRejected=true end
  state.position=Vector3.new(start.X,finish.Y,start.Z)
  state.motionForwardTravel=state.motionForwardStart
  local velocity=Motion.ensure(state)
@@ -110,10 +119,10 @@ function Simulation.stepDeepWater(state,terrain,dt,environment)
  state.deepWaterRemaining=if state.deepWaterRemaining then math.max(0,state.deepWaterRemaining-dt) else Config.DeepWaterSeconds
  return state.deepWaterRemaining<=1e-6
 end
-local function groundContact(environment,position,yaw,c,surfaceKind,pitch,roll,material)
+local function groundContact(environment,position,yaw,c,surfaceKind,pitch,roll,material,stats)
  local speedScale,painted,speedLimit=1,nil,nil
  if environment then
-  local _,_,scale,_,profile,limit=Environment.sample(environment,position.X,position.Z,position.Y+1.5)
+  local _,_,scale,_,profile,limit=Environment.sample(environment,position.X,position.Z,position.Y+1.5,stats)
   speedScale=scale;painted=profile;speedLimit=limit
  end
  local base=(if material and material.assetTraction then material else painted) or (if material and material.authoredTraction~=nil then material
@@ -128,11 +137,11 @@ end
 
 -- Conditional on a visible, locally supported surface. This is a forward
 -- propulsion/contact rating at the sample, not a collision sweep to it.
-function Simulation.observeGround(state,position,yaw,environment,drivePerformance)
+function Simulation.observeGround(state,position,yaw,environment,drivePerformance,stats)
  local c=Components.get(state)
- local ground,pitch,roll,kind,_,material=Environment.pose(environment,position,yaw,c.Chassis)
+ local ground,pitch,roll,kind,_,material=Environment.pose(environment,position,yaw,c.Chassis,stats)
  if math.abs(ground-position.Y)>Geometry.MaxStep then return nil end
- local scale,static,kinetic,_,_,traction,limit=groundContact(environment,position,yaw,c,kind,pitch,roll,material)
+ local scale,static,kinetic,_,_,traction,limit=groundContact(environment,position,yaw,c,kind,pitch,roll,material,stats)
  local downhill,_,staticGrip,kineticGrip,climb=Traversal.contact(pitch,roll,c.Mobility.Kind=="Tracked",static,kinetic,traction)
  if downhill<0 then scale*=climb end
  local steep=math.abs(math.tan(pitch))>Traversal.MaxGradient
@@ -142,10 +151,17 @@ function Simulation.observeGround(state,position,yaw,environment,drivePerformanc
   c.Drivetrain.Speed*scale*(drivePerformance or 1),c.Mobility.LongitudinalGrip,c.Mobility.LateralGrip
 end
 
-function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
+function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts,stats)
  local c=Components.get(state)
- local ground,pitch,roll,surfaceKind,_,material,platform=0,0,0,nil,nil,nil,nil
- if environment then ground,pitch,roll,surfaceKind,_,material,platform=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
+ local ground,pitch,roll,surfaceKind,_,material,platform,supportAsset=0,0,0,nil,nil,nil,nil,nil
+ local diagnostic=state.movementDiagnostic
+ if diagnostic then diagnostic.currentVelocity=Motion.ensure(state) end
+ if environment then ground,pitch,roll,surfaceKind,_,material,platform,supportAsset=Environment.pose(environment,state.position,state.yaw,c.Chassis,stats) end
+ if diagnostic then
+  local normal=(CFrame.Angles(0,state.yaw,0)*CFrame.Angles(pitch,0,roll)).UpVector
+  diagnostic.currentSupport={height=ground+(state.groundPlaneY or 0),normal=normal,
+   slope=math.deg(math.acos(math.clamp(normal.Y,-1,1))),kind=surfaceKind,asset=supportAsset}
+ end
  local support=ground+(state.groundPlaneY or 0)
  Environment.applyForces(environment,state)
  local supported=state.position.Y<=support+0.001 and Motion.ensure(state).Y<=0 and (state.lift or 0)<=0.001
@@ -157,7 +173,7 @@ function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  end
  if state.position.Y>support+0.001 then state.lift=math.max(state.lift or 0,state.position.Y-support) end
  local airborne=Recoil.airborne(state)
- local speedScale,static,kinetic,resistance,passiveGrip,traction=groundContact(environment,state.position,state.yaw,c,surfaceKind,pitch,roll,material)
+ local speedScale,static,kinetic,resistance,passiveGrip,traction=groundContact(environment,state.position,state.yaw,c,surfaceKind,pitch,roll,material,stats)
  state.terrainSpeedScale=speedScale
  if not airborne then
   state.terrainSpeedScale=Drive.ground(state,command,dt,speedScale,static,kinetic,resistance,passiveGrip,pitch,roll,traction)
@@ -166,15 +182,26 @@ function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  state.motionStepStart=state.position; state.motionYawStart=state.yaw
  state.motionForwardStart=state.motionForwardTravel or 0; state.motionYawTravelStart=state.motionYawTravel or 0
  Motion.integrateHorizontal(state,dt)
+ if diagnostic then
+  diagnostic.requestedMovement=state.position-state.motionStepStart
+  local proposedHeight,proposedPitch,proposedRoll,proposedKind,_,_,_,proposedAsset=0,0,0,nil,nil,nil,nil,nil
+  if environment then
+   proposedHeight,proposedPitch,proposedRoll,proposedKind,_,_,_,proposedAsset=
+    Environment.pose(environment,state.position,state.yaw,c.Chassis,stats)
+  end
+  local normal=(CFrame.Angles(0,state.yaw,0)*CFrame.Angles(proposedPitch,0,proposedRoll)).UpVector
+  diagnostic.proposedSupport={height=proposedHeight+(state.groundPlaneY or 0),normal=normal,
+   slope=math.deg(math.acos(math.clamp(normal.Y,-1,1))),kind=proposedKind,asset=proposedAsset}
+ end
  local terrain=environment and environment.terrainSettings
- limitTerrainRise(state,terrain,environment)
+ limitTerrainRise(state,terrain,environment,stats)
  if not deferContacts then
   Contacts.solve({Contacts.body("vehicle",state,c.Chassis)},Contacts.obstacles(environment,mapSize or Vector2.new(Config.ArenaLimit*2,Config.ArenaLimit*2)),dt)
-  limitTerrainRise(state,terrain,environment)
+  limitTerrainRise(state,terrain,environment,stats)
  end
  local x,z=state.position.X,state.position.Z
  local ground,pitch,roll,kind=0,0,0,"Grass"
- if environment then ground,pitch,roll,kind=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
+ if environment then ground,pitch,roll,kind=Environment.pose(environment,state.position,state.yaw,c.Chassis,stats) end
  ground+=(state.groundPlaneY or 0)
  state.position=Vector3.new(x,state.position.Y,z)
  state.groundPitch=pitch; state.groundRoll=roll; state.surface=kind
@@ -182,13 +209,14 @@ function Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
  Motion.sync(state)
  return if supported then platform else nil
 end
-function Simulation.reconcileGround(state,environment,carried)
+function Simulation.reconcileGround(state,environment,carried,stats)
  local terrain=environment and environment.terrainSettings
- if state.motionDeferredDt and not carried then limitTerrainRise(state,terrain,environment) end
+ if state.motionDeferredDt and not carried then limitTerrainRise(state,terrain,environment,stats) end
  local c=Components.get(state); local h,p,r,kind,supportAsset=0,0,0,"Grass",nil
  local _
- if environment then h,p,r,kind,_,_,_,supportAsset=Environment.pose(environment,state.position,state.yaw,c.Chassis) end
+ if environment then h,p,r,kind,_,_,_,supportAsset=Environment.pose(environment,state.position,state.yaw,c.Chassis,stats) end
  if terrain then
+  if stats then stats.terrainSampleQueries+=1 end
   local _,gx,gz=Heightfield.sample(terrain.terrain,terrain.width,terrain.depth,state.position.X,state.position.Z,true)
   state.terrainFaceDegrees=math.deg(math.atan(math.sqrt(gx*gx+gz*gz)))
  end
@@ -219,7 +247,7 @@ function Simulation.reconcileGround(state,environment,carried)
  state.supportAsset=if math.abs(state.position.Y-h-(state.groundPlaneY or 0))<=.001 then supportAsset else nil
  Motion.sync(state)
 end
-function Simulation.step(state, command, dt, mapSize, environment, deferContacts)
+function Simulation.step(state, command, dt, mapSize, environment, deferContacts,stats)
  local c=Components.get(state); local turret=c.Turret
 	command=DamageEffects.input(state,command)
     if state.drivePerformance==0 or state.turretPerformance==0 then
@@ -230,7 +258,7 @@ function Simulation.step(state, command, dt, mapSize, environment, deferContacts
 	state.cooldown = math.max(0, state.cooldown - dt)
 	TurretRecoil.step(state,dt)
 	if state.health<=0 then state.firing=false end
-    local platform=Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts)
+    local platform=Simulation.moveBody(state,command,dt,mapSize,environment,deferContacts,stats)
     if not deferContacts then
      suspension(state,dt)
      state.bodyPitch+=state.groundPitch or 0; state.bodyRoll+=state.groundRoll or 0

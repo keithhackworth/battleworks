@@ -107,7 +107,7 @@ function Service:entryMessage()
 end
 function Service:validate(document)
  assert(type(document)=="table" and #self.http:JSONEncode(document)<=260000,"World exceeds 260 KB")
- return Adapter.validate(document,self.items,self.assets)
+ return Adapter.validate(document,self.items,self.assets,self.assetCatalog)
 end
 -- Server-only adapter for Arena publication. The Arena service authorizes the
 -- publisher before asking for this explicitly pinned private draft revision.

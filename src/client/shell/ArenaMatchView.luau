@@ -3,6 +3,7 @@ local Style=require(script.Parent.Parent.UI.InteractionStyle)
 local Theme=require(script.Parent.Parent.UI.Theme)
 local Palette=Theme.palettes.Engineering
 local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
+local Teams=require(game.ReplicatedStorage.Shared.ArenaTeams)
 local View={}
 local function sorted(record)
  local keys={}
@@ -11,7 +12,11 @@ local function sorted(record)
  return keys
 end
 
-function View.scoreText(match)
+local function escapeRichText(value)
+ return (value:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
+end
+
+function View.scoreText(match,richText)
  local scores={}
  local own=match.raceViewer
  if match.individual then
@@ -19,18 +24,24 @@ function View.scoreText(match)
    table.insert(scores,"Your score  "..match.scores[own])
   end
  else
-  for _,id in sorted(match.scores) do
-   table.insert(scores,((match.teamNames or {})[id] or ("Team "..id)).."  "..match.scores[id])
+  local ids=sorted(match.scores)
+  if match.viewerTeam and match.scores and match.scores[match.viewerTeam]~=nil then
+   table.remove(ids,table.find(ids,match.viewerTeam))
+   table.insert(ids,1,match.viewerTeam)
+  end
+  for _,id in ids do
+   local label=(if id==match.viewerTeam then "YOUR TEAM · " else "")..Teams.name(match.teamNames,id).."  "..match.scores[id]
+   if richText then
+    local color=Teams.color(id)
+    label=string.format('<font color="#%s">%s</font>',color:ToHex(),escapeRichText(label))
+   end
+   table.insert(scores,label)
   end
   if own and match.individualScores and match.individualScores[own]~=nil then
    table.insert(scores,"Your points  "..match.individualScores[own])
   end
  end
  return table.concat(scores,"   •   ")
-end
-
-local function escapeRichText(value)
- return (value:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
 end
 
 function View.controlText(match,richText)
@@ -42,12 +53,11 @@ function View.controlText(match,richText)
   for _,team in sorted(goal.teams) do
    local entry=goal.teams[team]
    local tenths=math.floor(math.max(0,entry.time)*10)
-   local label=(match.teamNames or {})[team] or ("Team "..team)
+   local label=Teams.name(match.teamNames,team)
    controlled=controlled or entry.controlling or entry.contested
    if richText then
     local color=Markers.teamColor(team)
-    label=string.format('<font color="#%02x%02x%02x">●</font> %s',
-     math.round(color.R*255),math.round(color.G*255),math.round(color.B*255),escapeRichText(label))
+    label=string.format('<font color="#%s">●</font> %s',color:ToHex(),escapeRichText(label))
    end
    local state=if entry.contested then "Contested" elseif entry.controlling then "Controls" else "—"
    table.insert(teams,string.format("%s %d:%02d.%d %s",label,math.floor(tenths/600),math.floor(tenths/10)%60,tenths%10,state))
@@ -71,15 +81,31 @@ function View.createScoreBar(parent)
  bar.Visible=false
  bar.Parent=parent
  local limit=Instance.new("UISizeConstraint")
- limit.MaxSize=Vector2.new(520,30)
+ limit.MaxSize=Vector2.new(520,90)
  limit.Parent=bar
  return bar
 end
 
 function View.updateScoreBar(bar,match)
  if not bar then return end
- local score=if match and match.state~="Results" then View.scoreText(match) else ""
+ local score=if match and match.state~="Results" then View.scoreText(match,true) else ""
  local control=if match and match.state=="Active" then View.controlText(match,true) else ""
+ local teamMatch=match and not match.individual and score~=""
+ local height=30
+ if teamMatch then
+  -- Telemetry uses a monospace font. Reserve wrapping space for authored names
+  -- at the current viewport width and keep short scoreboards on one line.
+  local plain=View.scoreText(match)
+  local width=math.max(1,bar.AbsoluteSize.X-2*Style.spacing.sm)
+  local columns=math.floor(width/(Style.typography.Telemetry[1]*.65))
+  if (utf8.len(plain) or #plain)>columns then
+   height=2*Style.metrics.compact+Style.spacing.xs
+  end
+ end
+ bar.Size=UDim2.new(.9,0,0,height)
+ bar.RichText=teamMatch==true
+ bar.TextWrapped=teamMatch==true
+ bar.TextTruncate=if teamMatch then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd
  bar.Text=score
  bar.Visible=score~=""
  local clocks=bar:FindFirstChild("ObjectiveControlClocks")
@@ -92,7 +118,7 @@ function View.updateScoreBar(bar,match)
   Style.text(clocks,"Caption",Palette.TextPrimary);clocks.Parent=bar
  end
  if clocks then clocks.Text=control;clocks.Visible=control~="" end
- return if control~="" then math.max(Style.metrics.compact,clocks.AbsoluteSize.Y) else 0
+ return height-30+(if control~="" then math.max(Style.metrics.compact,clocks.AbsoluteSize.Y) else 0)
 end
 
 local function values(lines,record,prefix)
@@ -163,7 +189,7 @@ function View.summary(match)
    if match.scores[id]~=0 then table.insert(lines,((match.teamNames or {})[id] or id).." points   "..match.scores[id]) end
   end
  elseif match.teamNames and not match.individual then
-  for _,id in sorted(match.scores) do table.insert(lines,(match.teamNames[id] or ("Team "..id)).."   "..match.scores[id]) end
+  for _,id in sorted(match.scores) do table.insert(lines,(if id==match.viewerTeam then "YOUR TEAM · " else "")..Teams.name(match.teamNames,id).."   "..match.scores[id]) end
  else values(lines,match.scores,if match.individual then "Participant " else "Team ") end
  if not match.individual then
   for _,id in sorted(match.individualScores) do

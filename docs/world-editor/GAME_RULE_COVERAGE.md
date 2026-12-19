@@ -90,7 +90,7 @@ Paths are relative to `definition.rules`. Every row inherits Global by exact key
 | `environmentTanksTeamA` | Environmental damage to tanks | Combat / Environmental targeting | Dropdown | Default, Allow, Deny | First team taking damage | Team format and contact damage enabled | ArenaTestSessions |
 | `environmentTanksTeamB` | Environmental damage to tanks | Combat / Environmental targeting | Dropdown | Default, Allow, Deny | Second team taking damage | Team format and contact damage enabled | ArenaTestSessions |
 | `scoreLimit` | Score limit | Scoring / Victory conditions | Number | 0–1000 pts | Shared | Always | TeamDeathmatch |
-| `enemyScore` | Points for destroying an opponent | Scoring / Scoring events | Number | 1–100 pts | Shared | Always | ArenaGoals |
+| `enemyScore` | Points for destroying an opponent | Scoring / Scoring events | Number | 0–100 pts | Shared | Always | ArenaGoals |
 | `friendlyPenalty` | Friendly destruction penalty | Scoring / Scoring events | Number | 0–100 pts | Shared | Team format | ArenaGoals |
 | `environmentKills` | Score environmental destruction | Scoring / Environmental kill credit | Toggle | On or off | Shared | Always | ArenaDestruction, ArenaGoals |
 | `environmentPoints` | Points for environmental destruction | Scoring / Environmental kill credit | Number | 0–100 pts | Shared | Environmental kill scoring enabled | ArenaGoals |

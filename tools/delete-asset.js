@@ -10,6 +10,7 @@ const {validatePath}=require('./world/asset-path');
 const {findExport}=require('./native-assets');
 const {catalogData}=require('./world-builder/catalog');
 const {readHiddenAssets,hiddenAssetFile}=require('./world-builder/hidden-assets');
+const {buildEditorCatalog}=require('./build-editor-catalog');
 
 async function optional(file){
  try{return await fs.readFile(file);}
@@ -53,19 +54,76 @@ async function worldReferences(root,identities){
  return new Map([...worlds].filter(([,info])=>info.used).sort(([a],[b])=>a.localeCompare(b)));
 }
 
-async function confirmHide(count){
+async function confirmHide(count,action='hide'){
  if(!process.stdin.isTTY)throw new Error('Referenced worlds require interactive confirmation. Rerun --apply in a terminal.');
  const prompt=createInterface({input:process.stdin,output:process.stdout});
  const cancelled=new AbortController();
  prompt.once('close',()=>cancelled.abort());
  prompt.once('SIGINT',()=>prompt.close());
  try{
-  const answer=await prompt.question(`Hide the asset from the picker? ${count} existing world(s) will keep their placements. [y/N] `,{signal:cancelled.signal});
+  const message=action==='unregister'
+   ? `Unregister this asset? ${count} existing world(s) will retain placements that may no longer resolve. [y/N] `
+   : `Hide the asset from the picker? ${count} existing world(s) will keep their placements. [y/N] `;
+  const answer=await prompt.question(message,{signal:cancelled.signal});
   return /^(y|yes)$/i.test(answer.trim());
  }catch(error){
   if(error.name==='AbortError')return false;
   throw error;
  }finally{prompt.close();}
+}
+
+async function writeAtomic(file,contents){
+ const pending=file+'.pending';
+ await fs.writeFile(pending,contents);
+ await fs.rename(pending,file);
+}
+
+async function unregisterAsset(root,item,aliases,hidden){
+ const registryFile=path.join(root,'worlds/roblox-assets.json');
+ const bindings=JSON.parse(await fs.readFile(registryFile,'utf8'));
+ const keys=Object.keys(bindings).filter(key=>(bindings[key].path||bindings[key].model)===item.model);
+ if(!keys.length)throw new Error(`No registry binding found for '${item.model}'`);
+
+ const hiddenFile=hiddenAssetFile(root);
+ const metadataFiles=[
+  registryFile,
+  path.join(root,'assets/editor-catalog.model.json'),
+  path.join(root,'assets/asset-index.model.json'),
+  path.join(root,'assets/collision-report.json'),
+  hiddenFile,
+ ];
+ const snapshots=new Map();
+ for(const file of metadataFiles)snapshots.set(file,await optional(file));
+ for(const key of keys)delete bindings[key];
+ const pendingFiles=[
+  registryFile+'.pending',
+  hiddenFile+'.pending',
+  path.join(root,'assets/editor-catalog.model.json.pending'),
+  path.join(root,'assets/asset-index.model.json.pending'),
+ ];
+ try{
+  await writeAtomic(registryFile,JSON.stringify(bindings,null,2)+'\n');
+  await buildEditorCatalog(root);
+  const hiddenPaths=new Set(aliases.map(candidate=>candidate.model));
+  const remaining=hidden.filter(candidate=>!hiddenPaths.has(candidate));
+  if(remaining.length!==hidden.length){
+   await writeAtomic(hiddenFile,JSON.stringify({ClassName:'StringValue',Properties:{Value:JSON.stringify(remaining)}},null,2)+'\n');
+  }
+ }catch(error){
+  const failures=[error];
+  for(const [file,contents] of snapshots){
+   try{
+    if(contents===null){
+     try{await fs.unlink(file);}catch(unlinkError){if(unlinkError.code!=='ENOENT')throw unlinkError;}
+    }else await fs.writeFile(file,contents);
+   }catch(restoreError){failures.push(restoreError);}
+  }
+  for(const file of pendingFiles){
+   try{await fs.unlink(file);}catch(unlinkError){if(unlinkError.code!=='ENOENT')failures.push(unlinkError);}
+  }
+  if(failures.length>1)throw new AggregateError(failures,`Could not unregister '${item.model}' cleanly`);
+  throw error;
+ }
 }
 
 async function deleteAsset(root,requested,options={},log=console.log){
@@ -92,14 +150,33 @@ async function deleteAsset(root,requested,options={},log=console.log){
   }
   const worlds=await worldReferences(root,identities);
   const hidden=await readHiddenAssets(root);
+  const alreadyHidden=aliases.every(candidate=>hidden.includes(candidate.model));
   log(`Asset: ${item.model}`);
   log(`Repository worlds using this asset: ${worlds.size} (hosted worlds excluded)`);
   for(const [id,{files}] of worlds){
    log(`  ${id} (${files.length?files.map(file=>path.relative(root,file)).join(', '):'Studio world catalog'})`);
   }
-  if(aliases.every(candidate=>hidden.includes(candidate.model))){log('Already hidden from the object picker.');return;}
-  if(!options.apply){log('Preview only. Add --apply to hide this asset from the object picker.');return;}
-  if(worlds.size&&!await (options.confirm||confirmHide)(worlds.size)){
+  if(options.unregister){
+   if(native)throw new Error(`'${item.model}' has a native export; unregistering its binding would not remove it from the editor catalog`);
+   const registry=JSON.parse(await fs.readFile(path.join(root,'worlds/roblox-assets.json'),'utf8'));
+   if(!Object.values(registry).some(binding=>(binding.path||binding.model)===item.model)){
+    throw new Error(`No registry binding found for '${item.model}'`);
+   }
+   if(!options.apply){log('Preview only. Add --apply to remove this asset from the registry and rebuild the editor catalog.');return;}
+   if(worlds.size&&!await (options.confirm||confirmHide)(worlds.size,'unregister')){
+    log('Cancelled. Registry and editor catalog are unchanged.');
+    return;
+   }
+   await unregisterAsset(root,item,aliases,hidden);
+   log(`Unregistered ${item.model} and rebuilt the editor catalog. The Roblox asset and local source files remain; existing placements are preserved but may no longer resolve.`);
+   return;
+  }
+  if(alreadyHidden){log('Already hidden from the object picker.');return;}
+  if(!options.apply){
+   log('Preview only. Add --apply to hide this asset from the object picker.');
+   return;
+  }
+  if(worlds.size&&!await (options.confirm||confirmHide)(worlds.size,'hide')){
    log('Cancelled. Asset visibility is unchanged.');
    return;
   }
@@ -115,8 +192,8 @@ async function deleteAsset(root,requested,options={},log=console.log){
 }
 
 if(require.main===module) (async()=>{
- const {positionals,values}=parseArgs({allowPositionals:true,options:{apply:{type:'boolean'}}});
- if(positionals.length!==1)throw new Error('Usage: node tools/delete-asset.js /Forest/Bridge [--apply]');
+ const {positionals,values}=parseArgs({allowPositionals:true,options:{apply:{type:'boolean'},unregister:{type:'boolean'}}});
+ if(positionals.length!==1)throw new Error('Usage: node tools/delete-asset.js /Forest/Bridge [--apply] [--unregister]');
  await deleteAsset(path.resolve(__dirname,'..'),positionals[0],values);
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
-module.exports={deleteAsset};
+module.exports={deleteAsset,unregisterAsset};

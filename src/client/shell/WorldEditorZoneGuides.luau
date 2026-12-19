@@ -10,7 +10,7 @@ local teamSetup=
  "A Team spawn group can replace single starts. Set its team and Spawn capacity to the number of positions it replaces. Use 16 studs of spacing on a wide, clear pad and leave room on either side of the center. Move apart any overlapping positions. A Specific Tank Start can supply a position with an authored tank. Assign its team and choose a tank compatible with the game's equipment rules."
 Guides.test={
  "Save, reload and launch",
- "Use File → Save, then reopen the world with File → Open World and select the named game. Click its Setup checklist to review missing bindings or starts. For each enabled format, open Test → Test this game, choose the format, assign participants to the available slots and choose Start Arena Test. For teams fill each side to its configured size. For No Teams, choose a roster between the format minimum and maximum. Use normal participant slots when testing deployment. The server checks the course geometry, starts and equipment at launch.",
+ "Use File → Save, then reopen the world with File → Open World and select the named game. Click its Setup checklist to review missing bindings or starts. For each enabled format, open Test → Test this game and choose the format to save and launch. For manual participant selection, use Save & Play This Game. The server checks the course geometry, starts and equipment at launch.",
 }
 local combatOptions={
  {"RaceCheckpoint","Optional"},{"ScoringZone","Optional"},{"OccupancyZone","Optional"},
@@ -31,12 +31,13 @@ Guides.sections={
   },
  },
  {
-  id="bridges",name="Falling Bridges",zones=teamZones,
+  id="bridges",name="Falling Bridges",zones=table.clone(teamZones),
   guide={
    {"How it works","Teams can destroy opposing tanks directly or destroy the ground supporting them. Environmental kills can also score."},
    {"1. Deploy both teams",teamSetup},
    {"2. Build destructible crossings","Use the Assets tool to place solid, destructible bridge sections between safe platforms. Give separate sections distinct names. Below the bridge, place a solid floor. In its Contact Effects, set damage to Destroy so a falling tank is destroyed on contact. Keep starts out of the collapsing area. The scoring rules need no bridge bindings. In Combat allow weapons and damage to destructible assets and tanks. Turn off bridge regeneration for a crossing that stays broken. Set Environmental damage to tanks to Allow."},
    {"3. Configure scoring and test","In Game Rules → Scoring enable Score environmental destruction and set Points for environmental destruction to 1. To match the shipped example, set match duration to 3 minutes, score limit to 8 and disable sudden-death overtime. Save and reopen, check readiness for each format, then deploy. Shoot a section out from under a tank and confirm that the resulting environmental destruction scores. If the bridge stays in place, check solidity, destructibility and projectile asset targeting. If tanks survive the drop, check the terrain and environmental damage rules."},
+   {"Optional: Back-and-forth team scoring","Place one Checkpoint at each end of the map, inside the scoring area you want tanks to reach. Name them West and East, use the same Checkpoint sequence ID, and set Checkpoint number to 1 and 2. Make each volume wide and deep enough to catch all valid approaches, including three tanks side by side. Fit its height to the driving surface.\n\nSelect West and choose Object actions → Gameplay rules → Add Reach checkpoints in order. In Game Rules → Objectives, open the objective and its Target groups. Select both checkpoints in the same group in West, East order and Apply targets. Set Applies to = Each participant, Traversal direction = Both, Sequence repetition = Alternating, Points per completed sequence = 1, Award points to = Team, Complete goal on traversal = Off and Can finish the match = Off. In Advanced objective settings keep intermediate points at 0 and destruction and respawn policies at Reset.\n\nEach tank must visit one end before the opposite end awards a point to its team. The scored endpoint automatically starts the return leg. Returning to the same endpoint cannot score again. Three teammates can earn three team points independently, even if their crossings are out of sync. The checkpoint volumes themselves detect the scoring arrivals. If you already have Zone entry scoring objectives for the two endpoints, remove those objectives to avoid extra points. Ordinary objective prerequisites unlock completed goals and do not enforce repeated alternating visits.\n\nFor crossing-only scoring, set Points for destroying an opponent and Friendly destruction penalty to 0 and turn off Score environmental destruction. Choose a score limit or match duration. Test by driving into the first endpoint, then the opposite endpoint, then returning. Try reentering the same endpoint and crossing with multiple teammates at different times."},
   },
  },
  {
@@ -74,6 +75,8 @@ Guides.sections={
  {id="general",name="General-purpose",zones={{"LegacyStart"},{"IndividualSpawn"},{"SpecificTankStart"},{"ObjectiveZone"},{"GroundLabel"},{"ConfigurationZone"}}},
 }
 
+table.insert(Guides.sections[2].zones,{"RaceCheckpoint","Optional"})
+table.insert(Guides.sections[2].zones,{"ScoringZone","Optional"})
 table.insert(Guides.sections[3].zones,{"OccupancyZone","Required"})
 for _,zone in combatOptions do table.insert(Guides.sections[4].zones,zone) end
 table.insert(Guides.sections[5].zones,{"RaceCheckpoint","Required"})

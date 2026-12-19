@@ -5,6 +5,7 @@ local Geometry=require(game.ReplicatedStorage.Shared.WorldObjectGeometry)
 local Visual=require(game.ReplicatedStorage.Shared.AssetGeometry)
 local Fit=require(script.Parent.MeshCollisionFit)
 local Footprint=require(game.ReplicatedStorage.Shared.FootprintSupport)
+local CollisionIndex=require(script.Parent.WorldCollisionIndex)
 local Materials=require(game.ReplicatedStorage.Shared.TerrainMaterials)
 local Motion=require(game.ReplicatedStorage.Shared.WorldMotion)
 local VehicleMotion=require(game.ReplicatedStorage.Shared.VehicleMotion)
@@ -17,6 +18,11 @@ local SoundBlocks=require(script.Parent.WorldSoundBlocks)
 local ContactRuntime=require(script.Parent.AssetContactRuntime)
 local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
 local MaxKinematicCorrection=1.25
+local function setCollisionIdentity(body,spec,index,model)
+ body.assetPath=spec.asset or spec.template or model.Name or spec.id
+ body.placementId=spec.id
+ body.primitiveId=index
+end
 -- A scripted mover can translate at up to 60 studs/sec, with bounded
 -- rotational travel. Limit solver amplification above the safety envelope.
 local KinematicReleaseSpeed=90
@@ -24,10 +30,26 @@ local function motionEnergyPerMass(state,linear,angular)
  return linear:Dot(linear)+angular.Y^2*state.yawInertia/state.motionMass
 end
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+local function liveSolid(record)
+ return record.solid and not record.destroyed and not not record.proxy.Parent
+  and (not (record.motion or record.wasParented) or not not record.model.Parent)
+end
+function Objects:buildSpatialIndex()
+ if not self.spatial then
+  self.spatial=CollisionIndex.new()
+  self.spatial:build(self.records,liveSolid)
+  self.spatialOrderDirty=true
+ end
+ return self.spatial
+end
+function Objects:updateSpatial(record,moved)
+ if self.spatial then self.spatial:update(record,liveSolid(record),moved) end
+end
 function Objects.new(assets,builtins)
  return setmetatable({records={},placements={},regenerating={},moving={},activeMotion={},savedMotion=setmetatable({},{__mode="k"}),byPart={},seen=setmetatable({},{__mode="k"}),effects=setmetatable({},{__mode="k"}),assets=assets,builtins=builtins},Objects)
 end
 function Objects:sync(record)
+ self:updateSpatial(record)
  local live=not record.destroyed
  for _,proxy in record.proxies do
   proxy.CanQuery=live and (record.solid or record.destructible)
@@ -59,7 +81,10 @@ function Objects:add(model,spec)
   self.placements[spec.id]={model=model}
  end
  if model.Destroying then model.Destroying:Connect(function()
+  local placement=self.placements[spec.id]
+  if not placement or placement.model~=model then return end
   self.placements[spec.id]=nil
+  if placement.record then self:removeCollision(placement.record) end
   if self.sounds then self.sounds.subjects[spec.id]=nil end
  end) end
  local v=spec.interaction
@@ -105,7 +130,7 @@ function Objects:add(model,spec)
    if spec.shape and geometry.wall then continue end -- the cap prisms already contain the volume
    local e=geometry.extents
    local body=Contacts.polygon("world:"..spec.id..":"..index,geometry.points,geometry.position.Y-e.Y,geometry.position.Y+e.Y,geometry.wall)
-   if body then body.surface=geometry;table.insert(bodies,body)end
+   if body then body.surface=geometry;setCollisionIdentity(body,spec,index,model);table.insert(bodies,body)end
   end
   -- Native mesh queries provide projectile/scanner hits, rather than an
   -- oversized invisible query box. Movement uses the trusted face prisms.
@@ -129,6 +154,7 @@ function Objects:add(model,spec)
   local planar=Geometry.planar(geometry,math.rad(spec.rotation.Y))
   local body=Contacts.box("world:"..spec.id..(if #cells>1 then ":"..index else ""),proxy.CFrame.Position,planar.hx,planar.hz,planar.bottom-proxy.CFrame.Position.Y,planar.top-proxy.CFrame.Position.Y,planar.yaw)
   body.surface=geometry
+  setCollisionIdentity(body,spec,index,model)
   table.insert(proxies,proxy);table.insert(bodies,body);table.insert(geometries,geometry)
  end
  end
@@ -152,6 +178,7 @@ function Objects:add(model,spec)
  end
  for _,proxy in proxies do self.byPart[proxy]=record end
  self.records[record.id]=record;self.placements[record.id].record=record
+ self.spatialOrderDirty=true
  self:addMotion(model,spec,record)
  if durability.sources and table.find(durability.sources,"Collision") then
   self.hasImpactAssets=true
@@ -162,7 +189,27 @@ function Objects:add(model,spec)
   self.contactRuntime:add(spec.id,model,bounds,size,spec.contactEffects,record)
   for _,body in bodies do body.contactAsset=spec.id end
  end
+ record.wasParented=model.Parent~=nil
+ local function changedParent()
+  if self.records[record.id]~=record then return end
+  if model.Parent then record.wasParented=true end
+  self:updateSpatial(record)
+ end
+ if model.GetPropertyChangedSignal then record.modelParentConnection=model:GetPropertyChangedSignal("Parent"):Connect(changedParent) end
+ if record.proxy.GetPropertyChangedSignal and record.proxy~=model then
+  record.proxyParentConnection=record.proxy:GetPropertyChangedSignal("Parent"):Connect(changedParent)
+ end
  self:sync(record); return record
+end
+function Objects:removeCollision(record)
+ if self.records[record.id]~=record then return end
+ if self.spatial then self.spatial:remove(record) end
+ if record.modelParentConnection then record.modelParentConnection:Disconnect() end
+ if record.proxyParentConnection then record.proxyParentConnection:Disconnect() end
+ for _,proxy in record.proxies do self.byPart[proxy]=nil end
+ self.regenerating[record]=nil
+ self.records[record.id]=nil
+ self.spatialOrderDirty=true
 end
 function Objects:addMotion(model,spec,record)
  local path=spec.motion and spec.motion.enabled and Motion.compile(spec.motion)
@@ -198,7 +245,8 @@ function Objects:addMotion(model,spec,record)
 end
 -- Keep the same collision cells and faces. During the contact solve only their
 -- numeric poses change. Replicate the accepted native pose once per fixed step.
-local function pose(entry,offset,angle,spinAngle)
+local function pose(self,entry,offset,angle,spinAngle,stats,deferSpatial)
+ if stats then stats.movingPoseUpdates+=1 end
  local record=entry.record
  local rotation=Motion.orientation(angle,entry.spin,spinAngle)
  local frame=Motion.frame(entry.origin,offset,angle,entry.spin,spinAngle,entry.spinCenter)
@@ -245,6 +293,7 @@ local function pose(entry,offset,angle,spinAngle)
    body.halfX,body.halfZ,body.state.yaw=planar.hx,planar.hz,planar.yaw
   end
  end
+ if not deferSpatial then self:updateSpatial(record,true) end
 end
 local function deltaAt(entry,point)
  local delta=entry.change
@@ -280,7 +329,7 @@ local function setKinematic(entry,dt)
   end
  end
 end
-function Objects:prepareMotion(dt)
+function Objects:prepareMotion(dt,stats)
  table.clear(self.activeMotion)
  self.motionElapsed=0
  self.motionDt=dt
@@ -289,10 +338,7 @@ function Objects:prepareMotion(dt)
   local entry=self.moving[i]
   local record=entry.record
   if not entry.model.Parent then
-   if record then
-    for _,proxy in record.proxies do self.byPart[proxy]=nil end
-    self.records[record.id]=nil
-   end
+   if record then self:removeCollision(record) end
    table.remove(self.moving,i)
    continue
   end
@@ -301,7 +347,7 @@ function Objects:prepareMotion(dt)
    local offset,yaw=Vector3.zero,nil
    if entry.path then offset,yaw=Motion.sample(entry.path,entry.clock) end
    entry.offset,entry.angle=offset,if yaw then yaw-entry.yaw else 0
-   pose(entry,entry.offset,entry.angle,entry.spinAngle)
+   pose(self,entry,entry.offset,entry.angle,entry.spinAngle,stats)
    if not entry.attached then entry.model:PivotTo(entry.frame*entry.pivot) end
    if dt==0 then continue end
   end
@@ -333,31 +379,32 @@ function Objects:prepareMotion(dt)
     entry.effectEnd=Motion.frame(entry.origin,offset,entry.angle+entry.turn,entry.spin,entry.spinAngle+entry.spinTurn,entry.spinCenter)
    end
    setKinematic(entry,dt)
+   self:updateSpatial(record,true)
   end
  end
  return solid
 end
-function Objects:advanceMotion(dt)
+function Objects:advanceMotion(dt,stats,deferSpatial)
  self.motionElapsed+=dt
  local fraction=math.min(1,self.motionElapsed/self.motionDt)
  for _,entry in self.activeMotion do
   if entry.record and entry.record.solid then
-   pose(entry,entry.offset+entry.change*fraction,entry.angle+entry.turn*fraction,entry.spinAngle+entry.spinTurn*fraction)
+   pose(self,entry,entry.offset+entry.change*fraction,entry.angle+entry.turn*fraction,entry.spinAngle+entry.spinTurn*fraction,stats,deferSpatial)
   end
  end
 end
-function Objects:finishMotion(accepted)
+function Objects:finishMotion(accepted,stats)
  for _,entry in self.activeMotion do
   local solid=entry.record and entry.record.solid
   if accepted or not solid then
    entry.offset+=entry.change
    entry.angle=(entry.angle+entry.turn+math.pi)%(2*math.pi)-math.pi
    entry.spinAngle=(entry.spinAngle+entry.spinTurn)%(2*math.pi)
-   if not solid then pose(entry,entry.offset,entry.angle,entry.spinAngle) end
+   if not solid then pose(self,entry,entry.offset,entry.angle,entry.spinAngle,stats) end
    if not entry.attached then entry.model:PivotTo(entry.frame*entry.pivot) end
   else
    entry.clock=entry.previousClock;entry.spinClock=entry.previousSpinClock
-   pose(entry,entry.offset,entry.angle,entry.spinAngle)
+   pose(self,entry,entry.offset,entry.angle,entry.spinAngle,stats)
   end
   if solid then
    for _,body in entry.record.bodies do
@@ -366,6 +413,7 @@ function Objects:finishMotion(accepted)
     body.state.linearVelocity=Vector3.zero
     body.state.angularVelocity=Vector3.zero
    end
+   self:updateSpatial(entry.record,true)
   end
   entry.change=nil
  end
@@ -383,13 +431,20 @@ end
 local savedFields={"position","yaw","linearVelocity","angularVelocity","motionForwardTravel","motionYawTravel",
  "motionCorrection","motionDebugContact","motionDebugLimitedBy","motionDebugLostTime"}
 local function advanceWorld(self,dt)
- self:advanceMotion(dt)
+ self:advanceMotion(dt,self.contactStats,true)
 end
-function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
- local solid=self:prepareMotion(dt)
+function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter,stats,indexed)
+ local source=if indexed then self else nil
+ self.contactStats=stats
+ if stats then
+  stats.movingPoseUpdates=stats.movingPoseUpdates or 0
+  stats.terrainSampleQueries=stats.terrainSampleQueries or 0
+ end
+ local solid=self:prepareMotion(dt,stats)
  if not solid then
-  Contacts.solve(bodies,obstacles,dt)
-  if #self.activeMotion>0 then self:advanceMotion(dt);self:finishMotion(true) end
+  Contacts.solve(bodies,obstacles,dt,stats,nil,nil,source)
+  if #self.activeMotion>0 then self:advanceMotion(dt,stats);self:finishMotion(true,stats) end
+  self.contactStats=nil
   return true
  end
  for _,body in bodies do
@@ -410,20 +465,25 @@ function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
    VehicleMotion.setYawVelocity(state,state.angularVelocity.Y+body.carryYaw)
   end
  end
- local accepted=Contacts.solve(bodies,obstacles,dt,nil,advanceWorld,self)
+ local accepted=Contacts.solve(bodies,obstacles,dt,stats,advanceWorld,self,source)
  if accepted then
+  -- Each mover kept its fixed contact sweep throughout CCD. Refresh the
+  -- pose-dependent support bounds before the terrain acceptance check.
+  for _,entry in self.activeMotion do
+   if entry.record and entry.record.solid then self:updateSpatial(entry.record,true) end
+  end
   for _,body in bodies do
    local state=body.state
    if body.kinematicAffected then
     local saved=self.savedMotion[state]
     local split=(state.motionCorrection or Vector3.zero)-(saved.motionCorrection or Vector3.zero)
-    if split.Magnitude>MaxKinematicCorrection or (terrainBlocked and terrainBlocked(state,body)) then accepted=false;break end
+    if split.Magnitude>MaxKinematicCorrection or (terrainBlocked and terrainBlocked(state,body,stats)) then accepted=false;break end
    end
   end
  end
  -- Penetration correction is positional, so a contradictory squeeze may
  -- converge poorly. Reject the kinematic tick before replicating anything.
- self:finishMotion(accepted)
+ self:finishMotion(accepted,stats)
  if not accepted then
   for _,body in bodies do
    local state=body.state
@@ -433,7 +493,8 @@ function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
    body.platformLift=nil;body.carryVelocity=nil;body.carryYaw=nil;body.kinematicLimit=nil
    VehicleMotion.sync(state)
   end
-  Contacts.solve(bodies,obstacles,dt)
+  Contacts.solve(bodies,obstacles,dt,stats,nil,nil,source)
+  self.contactStats=nil
   return false
  end
  for _,body in bodies do
@@ -441,7 +502,7 @@ function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
   if carry then
    local state=body.state
    local v=VehicleMotion.ensure(state)
-   if supportAfter(body)==body.platform then
+   if supportAfter(body,stats)==body.platform then
     VehicleMotion.setVelocity(state,v-Vector3.new(carry.X,0,carry.Z))
     VehicleMotion.setYawVelocity(state,state.angularVelocity.Y-body.carryYaw)
    else
@@ -450,54 +511,93 @@ function Objects:solveContacts(bodies,obstacles,dt,terrainBlocked,supportAfter)
   end
   if body.kinematicAffected then Contacts.limitKinematicVelocity(body) end
  end
+ self.contactStats=nil
  return true
 end
-local function liveSolid(record)
- return record.solid and not record.destroyed and record.proxy.Parent and (not record.motion or record.model.Parent)
+local function supportOrder(a,b)
+ if a.record.spatialOrder~=b.record.spatialOrder then return a.record.spatialOrder<b.record.spatialOrder end
+ return a.order<b.order
 end
-local function liveBoxes(objects,center,radius)
- local boxes={}
- for _,record in objects.records do
-  if not liveSolid(record) then continue end
-  for _,box in record.geometries do
-   if not center or not box.extents or (math.abs(box.position.X-center.X)<=radius+box.extents.X
-    and math.abs(box.position.Z-center.Z)<=radius+box.extents.Z) then
-    table.insert(boxes,box)
-   end
+function Objects:queryGeometry(minX,maxX,minZ,maxZ,out,stats)
+ local index=self:buildSpatialIndex()
+ if self.spatialOrderDirty then
+  local order=0
+  for _,record in self.records do order+=1;record.spatialOrder=order end
+  self.spatialOrderDirty=false
+ end
+ local candidates=index:query(minX,maxX,minZ,maxZ,stats)
+ table.sort(candidates,supportOrder)
+ table.clear(out)
+ for _,candidate in candidates do
+  local geometry=candidate.geometry
+  if not liveSolid(candidate.record) then continue end
+  local p,e=geometry.position,geometry.extents
+  if not e or (p.X+e.X>=minX and p.X-e.X<=maxX and p.Z+e.Z>=minZ and p.Z-e.Z<=maxZ) then
+   table.insert(out,geometry)
   end
  end
- return boxes
+ if stats then stats.indexCandidatesReturned=(stats.indexCandidatesReturned or 0)+#out end
+ return out
+end
+function Objects:queryContacts(minX,maxX,minZ,maxZ,out,stats)
+ local index=self:buildSpatialIndex()
+ local start=#out
+ local candidates=index:query(minX,maxX,minZ,maxZ,stats)
+ for _,candidate in candidates do
+  local body=candidate.body
+  if not body or not liveSolid(candidate.record) then continue end
+  local p,r=body.state.position,body.halfX+body.halfZ
+  local overlaps=if body.kinematic then body.kinematicMaxX>=minX and body.kinematicMinX<=maxX
+   and body.kinematicMaxZ>=minZ and body.kinematicMinZ<=maxZ
+   else p.X+r>=minX and p.X-r<=maxX and p.Z+r>=minZ and p.Z-r<=maxZ
+  if overlaps then table.insert(out,body) end
+ end
+ if stats then stats.indexCandidatesReturned=(stats.indexCandidatesReturned or 0)+#out-start end
+end
+function Objects:spatialBodyCount()
+ return self:buildSpatialIndex().count
+end
+function Objects:drainSpatialStats(stats)
+ if self.spatial then self.spatial:drain(stats) end
 end
 
-local function floorAt(boxes,x,z,maxHeight)
+local function floorAt(boxes,x,z,maxHeight,stats)
  local height,surface
  for _,geometry in boxes do
+  if stats then stats.worldObjectGeometryChecks=(stats.worldObjectGeometryChecks or 0)+1 end
   local y=Geometry.support(geometry,x,z,maxHeight)
-  if y and (not height or y>height) then height,surface=y,geometry end
+  if y then
+   if stats then stats.worldObjectGeometryCandidates=(stats.worldObjectGeometryCandidates or 0)+1 end
+   if not height or y>height then height,surface=y,geometry end
+  end
  end
  return height,surface
 end
 
-function Objects:footprintSupport(position,yaw,shape)
- local boxes=liveBoxes(self)
+function Objects:footprintSupport(position,yaw,shape,stats)
+ local c,s=math.abs(math.cos(yaw)),math.abs(math.sin(yaw))
+ local rx=(c*shape.ContactWidth+s*shape.ContactLength)/2+.001
+ local rz=(s*shape.ContactWidth+c*shape.ContactLength)/2+.001
+ local boxes=self.supportScratch or {};self.supportScratch=boxes
+ self:queryGeometry(position.X-rx,position.X+rx,position.Z-rz,position.Z+rz,boxes,stats)
+ if stats then
+  stats.worldObjectSupportQueries=(stats.worldObjectSupportQueries or 0)+1
+  stats.worldObjectGeometryChecks=(stats.worldObjectGeometryChecks or 0)+#boxes
+  stats.worldObjectGeometryCandidates=(stats.worldObjectGeometryCandidates or 0)+#boxes
+ end
  if #boxes>0 then return Footprint.solve(boxes,position,yaw,shape) end
 end
 
-function Objects:support(x,z,maxHeight)
- local height,surface
- for _,record in self.records do
-  if liveSolid(record) then
-   local y,geometry=floorAt(record.geometries,x,z,maxHeight)
-   if y and (not height or y>height) then height,surface=y,geometry end
-  end
- end
- return height,surface
+function Objects:support(x,z,maxHeight,stats)
+ local boxes=self.supportScratch or {};self.supportScratch=boxes
+ self:queryGeometry(x-.001,x+.001,z-.001,z+.001,boxes,stats)
+ if stats then stats.worldObjectSupportQueries=(stats.worldObjectSupportQueries or 0)+1 end
+ return floorAt(boxes,x,z,maxHeight,stats)
 end
 
--- A scan completes synchronously. Reuse the local set of currently solid
--- supports for each terrain rating instead of walking the entire world again.
+-- A scan completes synchronously. Retain its own local support snapshot.
 function Objects:groundRegion(center,radius)
- local boxes=liveBoxes(self,center,radius)
+ local boxes=self:queryGeometry(center.X-radius,center.X+radius,center.Z-radius,center.Z+radius,{})
  return {
   footprintSupport=function(_,position,yaw,shape)
    if #boxes>0 then return Footprint.solve(boxes,position,yaw,shape) end
@@ -513,7 +613,7 @@ end
 function Objects:sandboxHazards(bodies)
  for _,asset in self.contactRuntime and self.contactRuntime.assets or {} do
   local effect=asset.config
-  if effect.damage=="None" or (effect.damage~="Destroy" and effect.amount<=0)
+  if asset.volume or effect.damage=="None" or (effect.damage~="Destroy" and effect.amount<=0)
    or (asset.record and asset.record.destroyed) then continue end
   local box=Geometry.planar(Geometry.fromBox(asset.model:GetPivot()*asset.relative,asset.half*2))
   table.insert(bodies,{state={position=Vector3.new(box.x,box.y,box.z),yaw=box.yaw},

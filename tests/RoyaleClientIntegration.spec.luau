@@ -414,6 +414,15 @@ state.controlEpoch=30;state.controlMode="Manual";state.bwRunning=false
 remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
 remotes.RoyaleControl.OnClientEvent:Fire({revision=119,mode="Tank",selected="public:1",epoch=30,controlMode="Manual",personality="Marauder"})
 check(client.modeSwitch.Visible and client.modeSwitch.Text:find("MANUAL",1,true),"large bottom switch reflects automatic Manual entry")
+state.arenaTeam="alpha";state.arenaTeamName="Ice"
+remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+check(client.modeSwitch.Text:find("Ice",1,true),"bottom HUD identifies the runtime team")
+state.arenaTeam="bravo";state.arenaTeamName="Fire"
+remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+check(client.modeSwitch.Text:find("Fire",1,true) and not client.modeSwitch.Text:find("Ice",1,true),"team assignment updates on the current lease")
+state.arenaTeam=nil;state.arenaTeamName=nil
+remotes.Snapshot.OnClientEvent:Fire({["public:1"]=state},{})
+check(not client.modeSwitch.Text:find("Fire",1,true),"non-team snapshot clears team identification")
 local appearanceTab=named("ConfigureAppearance")
 check(not appearanceTab.Active and editorToggle.Text=="Configure Tank","the permanent Configure Tank entry replaces the gear")
 state.configurationZone="config:west"

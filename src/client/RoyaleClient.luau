@@ -1,3 +1,4 @@
+local Teams=require(game.ReplicatedStorage.Shared.ArenaTeams)
 local MenuStyle=require(script.Parent.UI.InteractionStyle)
 local Palette=require(script.Parent.UI.Theme).palettes.Engineering
 -- One simulator client, with the existing shell for leaving/rejoining the arena.
@@ -181,12 +182,19 @@ end
  local currentMode="Manual"
  local inConfigurationZone=false
  local modePending=false
- local function showMode(mode,zone)
+ local function showMode(mode,zone,team,teamName)
   currentMode=mode or "Manual"
   inConfigurationZone=zone~=nil
-  modeSwitch.Visible=reading~=nil and reading.mode=="Tank" and (reading.canSwitchMode==true or reading.personality~=nil)
+  local canSwitch=reading~=nil and (reading.canSwitchMode==true or reading.personality~=nil)
+  modeSwitch.Active=canSwitch;modeSwitch.Selectable=canSwitch
+  modeSwitch.Visible=reading~=nil and reading.mode=="Tank" and (reading.canSwitchMode==true or reading.personality~=nil or team~=nil)
   modeSwitch.Text=(if currentMode=="Auto"then "AUTO  ●  |  Manual"else "Auto  |  ●  MANUAL").."\n"..(reading and (reading.personality or reading.tankName) or "")
   if inConfigurationZone then modeSwitch.Text="MANUAL\nDrive clear for Auto" end
+  if team then
+   if not (reading.canSwitchMode or reading.personality) then modeSwitch.Text=string.upper(currentMode) end
+   modeSwitch.Text="TEAM · "..Teams.name({[team]=teamName},team).."\n"..modeSwitch.Text
+  end
+  modeSwitch.TextColor3=if team then Teams.color(team) else Palette.OnSelection
   modeSwitch.BackgroundColor3=if currentMode=="Auto"then Color3.fromRGB(37,96,64)else Color3.fromRGB(35,67,93)
  end
  modeSwitch.Activated:Connect(function()
@@ -230,7 +238,7 @@ end
  network:WaitForChild("Snapshot").OnClientEvent:Connect(function(states,battles,revision,tankScores)
   showScores(battles,revision,tankScores)
   local own=reading and reading.selected and states[reading.selected]
-  if own and own.controlEpoch==reading.epoch then showMode(own.controlMode,own.configurationZone)end
+  if own and own.controlEpoch==reading.epoch then showMode(own.controlMode,own.configurationZone,own.arenaTeam,own.arenaTeamName)end
   if coursePanel then
    local progress=own and own.controlEpoch==reading.epoch and own.course
    coursePanel.Visible=progress~=nil and progress~=false
@@ -276,7 +284,7 @@ end
   if coursePanel then coursePanel.Visible=false end
   if reading.mode~="OnFoot"then stopSprint()end
   modePending=false
-  showMode(reading.controlMode)
+  showMode(reading.controlMode,nil,reading.arenaTeam,reading.arenaTeamName)
   if not session:receive(requestId,nextReading.mode~="Menu",nextReading.message)then return end
   if nextReading.mode=="Menu"then privateActive=false;gameplay:setActive(false)else gameplay:setActive(true)end
   gui.Enabled=nextReading.mode=="OnFoot";navigation.Enabled=nextReading.mode~="Menu"

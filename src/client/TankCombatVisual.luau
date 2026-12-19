@@ -4,9 +4,10 @@ local Tween=game:GetService("TweenService")
 local DamageConfig=require(game.ReplicatedStorage.Shared.DamageEffectsConfig)
 local TankConfig=require(game.ReplicatedStorage.Shared.TankConfig)
 local Smoke=require(script.Parent.SmokeVisual)
+local Teams=require(game.ReplicatedStorage.Shared.ArenaTeams)
 local Visual={}
 local waterRows=36
-local function updateDeepWater(renderer,remaining)
+local function updateDeepWater(renderer,remaining,team)
  local panel=renderer.deepWaterPanel
  if remaining and not panel then
   panel=Instance.new("Frame");panel.Name="DeepWaterCountdown"
@@ -23,15 +24,15 @@ local function updateDeepWater(renderer,remaining)
  end
  if panel then
   local visible=remaining~=nil
-  if panel.Visible~=visible then
-   panel.Visible=visible
-   local y=if visible then waterRows else 0
-   renderer.combatBillboard.Size=UDim2.fromOffset(if visible then 200 else 190,44+y)
-   renderer.healthLabel.Position=UDim2.fromOffset(0,y)
-   renderer.healthBar.Parent.Position=UDim2.fromOffset(0,y+28)
-  end
+  panel.Visible=visible
   if remaining then renderer.deepWaterBar.Size=UDim2.fromScale(math.clamp(remaining/TankConfig.DeepWaterSeconds,0,1),1) end
  end
+ local y=if remaining then waterRows else 0
+ local extra=if team then 16 else 0
+ renderer.combatBillboard.Size=UDim2.fromOffset(if remaining then 200 else 190,44+y+extra)
+ renderer.healthLabel.Size=UDim2.new(1,0,0,26+extra)
+ renderer.healthLabel.Position=UDim2.fromOffset(0,y)
+ renderer.healthBar.Parent.Position=UDim2.fromOffset(0,y+28+extra)
 end
 function Visual.attach(renderer)
 	local gui=Instance.new("BillboardGui"); gui.Name="TankHealth"
@@ -152,8 +153,12 @@ end
 function Visual.update(renderer,state,part,anchors,dt)
 	local maximum=state.maxHealth or 100
 	local hp=math.clamp(state.health,0,maximum)
-	updateDeepWater(renderer,if hp>0 then state.deepWaterRemaining else nil)
+	updateDeepWater(renderer,if hp>0 then state.deepWaterRemaining else nil,state.arenaTeam)
 	renderer.healthLabel.Text=string.format("%s  %d/%d%s",state.tankName or renderer.tankType,hp,maximum,if hp==0 then " • KO" else "")
+	local team=state.arenaTeam
+	if team then renderer.healthLabel.Text=Teams.name({[team]=state.arenaTeamName},team).."\n"..renderer.healthLabel.Text end
+	renderer.healthLabel.TextColor3=if team then Teams.color(team) else Color3.fromRGB(255,249,222)
+	renderer.healthLabel.TextWrapped=team~=nil
 	renderer.healthBar.Size=UDim2.fromScale(hp/maximum,1)
 	renderer.healthBar.BackgroundColor3=if hp/maximum>0.3 then Color3.fromRGB(99,218,77) else Color3.fromRGB(244,69,37)
 	if hp==0 then

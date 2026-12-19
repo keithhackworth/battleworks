@@ -33,7 +33,7 @@ do
   check(control.Parent==materialSection and control:FindFirstChild("MaterialSwatch"):FindFirstChild("TerrainTexture").Image==atlas.image,
    name.." has a distinct material atlas region")
  end
- for _,spec in {{"Raise","raise"},{"Lower","lower"},{"Smooth","smooth"},{"Flatten","flatten"},{"Carve Ravine","ravine"},{"Tunnel","tunnel"}} do
+ for _,spec in {{"No Change","terrain"},{"Raise","raise"},{"Lower","lower"},{"Smooth","smooth"},{"Flatten","flatten"},{"Carve Ravine","ravine"},{"Tunnel","tunnel"}} do
   local control=view.terrainTools[spec[1]] or view.surfaceTools[spec[1]]
   check(control.Parent==operationSection and control:FindFirstChild("Icon_"..spec[2])~=nil,spec[1].." has an operation graphic")
  end
@@ -41,13 +41,13 @@ do
   and view.surfaceTools.None.Position.X.Offset<view.surfaceTools.Clear.Position.X.Offset
   and view.surfaceTools.Clear.Position.X.Offset<view.surfaceTools.Grass.Position.X.Offset,
   "full-width terrain strip starts with None and Clear")
- for _,section in {operationSection} do
-  local layout
-  for _, child in section:GetChildren() do if child:IsA("UIGridLayout") then layout=child;break end end
-  check(section.Visible and layout.CellSize.X.Offset*3+layout.CellPadding.X.Offset*2<=section.Size.X.Offset-15
-   and layout.CellSize.Y.Offset*2+layout.CellPadding.Y.Offset+4<=section.Size.Y.Offset,
-   "desktop terrain has room for two full rows and three columns")
+ local operationGrid
+ for _, child in operationSection:GetChildren() do
+  if child:IsA("UIGridLayout") then operationGrid=child;break end
  end
+ check(operationSection.Visible and operationGrid.CellSize.X.Offset*3+operationGrid.CellPadding.X.Offset*2<=operationSection.Size.X.Offset-15
+  and operationGrid.CellSize.Y.Offset*3+operationGrid.CellPadding.Y.Offset*2+4<=operationSection.Size.Y.Offset,
+  "desktop terrain has room for three full rows and three columns")
  local brushFields=view.brushFields
  local brushScroll=brushFields.radius.Parent.Parent
  check(brushFields.strength.Parent.Parent==brushScroll and brushFields.falloff.Parent.Parent==brushScroll
@@ -56,6 +56,14 @@ do
   and view.brushLabels.falloff.Text=="Steepness (0–1)","terrain brush labels follow the specification")
  check(view.inspector:FindFirstChild("ToolSettingsRecess").Visible and view.inspector:FindFirstChild("SelectionPropertiesRecess").Visible,
   "Tool Settings and Selection Properties have separate recessed surfaces")
+ view.frame.AbsoluteSize=Vector2.new(390,320)
+ view:layout()
+ check(operationGrid.CellSize.X.Offset*2+operationGrid.CellPadding.X.Offset<=operationSection.Size.X.Offset-15
+  and operationSection.ScrollingEnabled and view.terrainTools["No Change"].LayoutOrder==1,
+  "compact terrain places No Change first and keeps the rest of the operations scrollable")
+ view.terrainTools["No Change"].Activated:Fire()
+ check(controller.brush.operation=="None" and view.statusMessage:find("Choose a terrain material",1,true),
+  "No Change prompts for a material when none has been selected")
  view.frame.AbsoluteSize=oldSize
  view:layout()
  local defaults={Grass=75,Mud=20,Snow=31.25,Ice=.25}
@@ -175,6 +183,20 @@ do
  view.brushFields.elevation.Text="4";view.brushFields.elevation.FocusLost:Fire()
  stroke("Flatten",0,0,0)
  check(math.abs(height(0,0)-4)<.6,"Flatten approaches the selected elevation")
+ local previousHeights=table.concat(controller.state.document.settings.terrain.heights,",")
+ view.terrainTools["No Change"].Activated:Fire()
+ check(controller.brush.operation=="Ice","No Change resumes the last paint material after sculpting")
+ view.surfaceTools.Pavement.Activated:Fire()
+ point=Vector3.new(0,height(0,0),0)
+ controller:begin(mouse1,false)
+ UIS.InputEnded:Fire(mouse1)
+ local painted=controller.state.document.settings.terrain
+ check(table.concat(painted.heights,",")==previousHeights and H.surface(painted,96,96,0,0)=="Pavement",
+  "No Change paints the hill while preserving every elevation sample")
+ controller:history(false)
+ check(H.surface(controller.state.document.settings.terrain,96,96,0,0)~="Pavement","undo restores the previous material")
+ controller:history(true)
+ check(H.surface(controller.state.document.settings.terrain,96,96,0,0)=="Pavement","redo restores the replacement material")
  local saved=require("WorldEditorDocument").export(controller.state.document,controller.catalog)
  controller:replaceDocument(saved)
  check(table.concat(controller.state.document.settings.terrain.heights,",")==table.concat(saved.settings.terrain.heights,","),"reopening the terrain draft reproduces all samples")

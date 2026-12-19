@@ -6,6 +6,12 @@ Current contract: shared world linear/yaw velocity, grounded traction, static/ki
 
 Automated motion, contact, BW completion, reset, and switching tests cover the current contract. Native Studio acceptance remains a release gate for manual/touch/BW behavior, ice braking/skidding/spinning, recoil landings, tight contacts, reset/switch, renderer, and camera.
 
+## Studio movement-rejection diagnostics
+
+For flume or obstacle investigations, the server can report rejected movement without changing physics. In Studio, enable it from the Command Bar with `workspace:SetAttribute("BattleWorksMovementDiagnostics", true)`; set the attribute to `false` or `nil` to disable it. The option is off by default and ignored outside Studio.
+
+When resolved horizontal travel is more than 0.02 studs shorter than requested, the report includes the requested vector and starting velocity; current/proposed support heights, world normals, and slope angles; the powered rise guard; the 1.5-stud step-clearance result; obstacle contacts and their asset/placement/primitive IDs; and movement direction relative to the supported surface. Identical cause and primitive reports for a tank are throttled to once per second. Automated tests cover report formatting, throttling, contact/step attribution, and unchanged contact-solver results; Studio verification is still required on the actual flume.
+
 ## Approved compatibility contract
 World linear velocity and yaw angular velocity own motion; speed and legacy recoil velocity fields are derived compatibility views. Pitch/roll remain existing suspension/recoil behavior. The generic impulse API projects torque onto yaw for now, using a Vector3 angular representation reserved for later 3D support. Mass units are normalized gameplay units. Controls generate traction-limited requests. No contact traction in air. Speed ratings and bus allocations constrain propulsion, never erase externally acquired velocity. Recoil launch/gravity/ceiling/seeding remain existing policy, with one shared velocity authority. Surface fields compose independently from visual terrain; region priorities and boundary blending are deterministic. Authored terrain speed percentages and per-cell overrides set the grounded propulsion target relative to normal drivetrain speed at the current bus allocation. They preserve traction, slope limits, airborne momentum and external forces.
 

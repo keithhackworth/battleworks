@@ -61,6 +61,7 @@ local storage=Instance.new("Folder");source.Parent=storage
 local a={id="asset.oak",name="Oak",model="Trees/Oak",defaultScale=1,solid=true,destructible=true,hp=150,collider={widthFraction=.3,depthFraction=.3,heightFraction=.5}}
 local missing=State.copy(a);missing.id="asset.absent";missing.model="Trees/Missing"
 local published,lastExport,importedDocument
+local guidSequence=0
 local http={JSONDecode=function(_,raw)
  if raw=="source-index" then return {version=1,paths={["Trees/Oak"]="assets/Trees/Oak"}} end
  if raw=="hidden_assets" then return {"Trees/Missing"} end
@@ -78,7 +79,7 @@ local http={JSONDecode=function(_,raw)
 end,JSONEncode=function(_,value)
  if value.schemaVersion then lastExport=State.copy(value);return "{\"schemaVersion\":2}" end
  published=State.copy(value);return "catalog"
-end,GenerateGUID=function()return "11111111-1111-1111-1111-111111111111" end}
+end,GenerateGUID=function()guidSequence+=1;return string.format("11111111-1111-1111-1111-%012d",guidSequence) end}
 local replicated=Instance.new("Folder")
 local indexService=game.GetService
 game.GetService=function(self,name)if name=="HttpService" then return http end;return indexService(self,name)end
@@ -103,8 +104,12 @@ do
  local visual=node("Part","Deck",remote);visual.ClassName="Part";visual.Anchored=false
  local scriptChild=node("Script","Removed",remote);scriptChild.ClassName="Script"
  local calls=0
+ local pinned=remote:Clone()
  game.GetService=function(self,name)
-  if name=="InsertService" then return {LoadAsset=function(_,id)check(id==12345,"load uses the trusted catalog ID");calls+=1;return remote end} end
+  if name=="InsertService" then return {
+   LoadAsset=function(_,id)check(id==12345,"load uses the trusted catalog ID");calls+=1;return remote end,
+   LoadAssetVersion=function(_,id)check(id==54321,"verified cloud model load pins its audited asset version");return pinned end,
+  } end
   return service(self,name)
  end
  local cloudItem={model="Forest/CloudBridge",cloudModel={assetId="12345",creatorId="99",creatorType="User"}}
@@ -113,7 +118,21 @@ do
  local loaded=catalog.loadCloudModel(source,cloudItem)
  check(loaded.Name=="CloudBridge" and loaded.Parent.Name=="Forest" and loaded.Parent.Parent==source,"cloud model mounts at the same canonical path as native models")
  check(visual.Anchored and not visual.CanCollide and not visual.CanQuery and scriptChild.destroyed,"cloud geometry is inert and scripts are stripped before mounting")
+ local scratch=Instance.new("Folder")
+ check(catalog.loadCloudModel(scratch,cloudItem,"54321")==pinned and calls==1,"pin avoids latest-version loading")
+ scratch:Destroy()
  game.GetService=service;game.CreatorId=oldCreator;game.CreatorType=oldType
+end
+do
+ local catalog=require("EditorAssetCatalog").open(storage,metadata,http)
+ local item=catalog.byPath["Trees/Oak"]
+ check(catalog.prepared[item.model]==nil and catalog.probes==0,"opening metadata does no model preparation")
+ item.collider={fit="faces",sourceSize=published[1].size,faces={}}
+ item.checkNativeProfile=true
+ item.nativeCollision={version=require("NativeCollisionAlignment").version,status="corrected",axes={-1,2,-3}}
+ check(catalog:prepare(item)==oak and catalog:prepare(item)==oak and catalog.probes==0,
+  "prepared collision is read directly and reused for the same native model")
+ check(catalog.prepared["Trees/Missing"]==nil,"preparing an active asset leaves unused catalog entries untouched")
 end
 local oldService=game.GetService
 local stepping=signal()
@@ -211,7 +230,7 @@ do
  local id=draft:add(explicit,{point.X,0,point.Z})
  check(draft:find(id).solid,"placing an explicit collision asset makes it solid")
  explicit.collider.explicitCollision=nil
- check(not controller:candidate(point).solid,"ordinary non-solid assets keep their configured default")
+ check(controller:candidate(point).solid,"ordinary catalog assets with colliders also preview as solid")
 end
 controller:choose(item);controller:place(Vector3.new(10.25,0,-30.75))
 controller:choose(item);controller:place(Vector3.new(25.5,0,-30.25))
@@ -465,7 +484,7 @@ check(controller.state:find(first.id).rotation[3]==-10 and controller.scene.mode
 controller.view.rotationAxes.Roll.Activated:Fire()
 check(controller.scene.anchors.RotateRoll1~=nil and controller.view.tools.Stretch==nil,"Tilt Z has its own ring while removed stretch tool remains absent")
 controller.view.worldId.Text="bad id";controller:export()
-check(controller.state.document.id=="ingame_world" and controller.view.json.Text:find("blocked",1,true),"invalid export metadata cannot poison future editing")
+check(controller.state.document.id:match("^world_") and controller.view.json.Text:find("blocked",1,true),"invalid export metadata cannot poison future editing")
 controller.view.worldId.Text="oak_test";controller:export()
 check(lastExport.schemaVersion==2 and lastExport.objects[1].asset=="Trees/Oak" and lastExport.objects[1].hp==225,"export UI emits existing authoring schema and original hierarchical asset/influences")
 importedDocument=State.copy(controller.state.document);importedDocument.id="backup_world";importedDocument.name="Backup world";importedDocument.settings.width=260;importedDocument.objects[1].position[2]=12
@@ -512,10 +531,35 @@ end
 controller.view.openWorld.Activated:Fire()
 check(controller.library.picker.Visible and controller.library.pickerStatus.Text:find("STUDIO",1,true),"world picker identifies temporary Studio saves")
 controller.library:hide()
-controller.library:open(controller.state.document,"copy")
-controller.library.id.Text="my_oaks";controller.library.name.Text="My oaks"
-controller.library.save.Activated:Fire()
-check(savedEntry and savedEntry.document.objects[1].asset=="Trees/Oak" and controller.state.document.id=="my_oaks","save UI sends actual document with hierarchical paths and updates metadata only after success")
+do
+ local originalId=controller.state.document.id
+ local send=controller.library.request
+ local pending
+ controller.library.request=function(action,payload)
+  if action=="Save" and not pending then
+   pending=State.copy(payload)
+   error("Save acknowledgement lost",0)
+  end
+  if action=="Save" then
+   check(payload.document.id==pending.document.id and payload.requestId==pending.requestId,
+    "reopening Save As retains the copy ID and receipt on retry")
+  end
+  return send(action,payload)
+ end
+ controller.library:open(controller.state.document,"copy")
+ controller.library.name.Text=""
+ controller.library.save.Activated:Fire()
+ check(controller.state.document.id==originalId,"an unacknowledged copy keeps the original draft identity")
+ controller.library:hide()
+ controller.library:open(controller.state.document,"copy")
+ controller.library.name.Text=""
+ controller.library.save.Activated:Fire()
+ controller.library.request=send
+ check(savedEntry and savedEntry.document.objects[1].asset=="Trees/Oak"
+  and savedEntry.document.id:match("^world_") and savedEntry.document.id~=originalId
+  and controller.state.document.id==savedEntry.document.id and savedEntry.document.name=="Backup world",
+  "Save As creates a separate ID with no filename or name entry and commits it after success")
+end
 local originalRequest=controller.library.request
 local attemptedList=0
 controller.library.request=function(action,payload)
@@ -534,14 +578,14 @@ local picker=controller.library
 check(attemptedList==2 and #picker.worlds==1,"Open World automatically retries a busy service and shows saved worlds")
 picker.search.Text="no match";picker.search:GetPropertyChangedSignal("Text"):Fire()
 check(picker.pickerStatus.Text:find("No worlds match",1,true),"search filters the picker and disables Open with no match")
-picker.search.Text="oaks";picker.search:GetPropertyChangedSignal("Text"):Fire()
+picker.search.Text="backup";picker.search:GetPropertyChangedSignal("Text"):Fire()
 local row
 for _,node in picker.pickerList:GetChildren() do if node.Name=="SavedWorldRow" then row=node end end
 controller.state.document.objects={}
 local open
 for _,node in row:GetChildren() do if node:IsA("TextButton") and node.Text=="Open" then open=node end end
 open.Activated:Fire()
-check(#controller.state.document.objects==countBefore and picker.document==controller.state.document and not picker.frame.Visible,
+check(#controller.state.document.objects==countBefore and controller.state.document.id==savedEntry.document.id and not picker.frame.Visible,
  "Open restores the saved world and closes the picker")
 check(#controller.state.document.spawns==0,"sandbox fixture has no authored starts")
 local beforeSandbox=#calls
@@ -571,6 +615,33 @@ controller.library:open(controller.state.document)
 local playCalls=#calls
 controller.library.play.Activated:Fire()
 check(joinCount==2 and #calls==playCalls+1 and calls[#calls].action=="SandboxPlay" and calls[#calls].payload.revision==savedEntry.revision,"unchanged Save & Play launches the existing revision without saving")
+do
+ local id,revision=savedEntry.document.id,savedEntry.revision
+ local existingGames={{id="existing_game",name="Existing game"}}
+ controller.gameContexts.games=existingGames
+ controller.library.authoringSaved[id]={revision=1,document={games=State.copy(existingGames)}}
+ local current=controller.state.document
+ local view=controller.view
+ local dialog=view.frame:FindFirstChild("LeaveEditorModal"):FindFirstChild("LeaveEditor")
+ view:setJsonOpen(true)
+ view.json.Text="backup_json"
+ view.import.Activated:Fire()
+ check(dialog:FindFirstChild("Leave").Text=="Import into World","saved-world import asks before replacing the open draft")
+ dialog:FindFirstChild("Stay").Activated:Fire()
+ check(controller.state.document==current and view.overlay.Visible,"cancel keeps the draft and pasted JSON open")
+ view.import.Activated:Fire()
+ local beforeImport=#calls
+ dialog:FindFirstChild("Leave").Activated:Fire()
+ check(#calls==beforeImport and controller.state.document.id==id and controller.library.revisions[id]==revision
+  and controller.state.document.name=="Backup world","import stages JSON under the opened world ID and revision without saving")
+ check(State.equal(controller.gameContexts.games,existingGames),"a Global-only import keeps the open world's named games")
+ view.saveWorld.Activated:Fire()
+ check(calls[#calls].action=="Save" and calls[#calls].payload.revision==revision
+  and savedEntry.document.id==id and savedEntry.revision==revision+1,"Save updates the imported world in place")
+ controller.gameContexts.games={}
+ controller.library.authoringSaved[id]=nil
+ controller.library:hide()
+end
 controller.library:open(controller.state.document)
 controller.library:hide()
 controller.view:setArenaDeveloper(true)
@@ -585,7 +656,7 @@ controller.view:setArenaDeveloper(false)
 local detachedWorldId=controller.state.document.id
 task.spawn=function(fn)table.insert(tasks,fn)end
 controller.library:open(controller.state.document);table.remove(tasks,1)()
-controller.library.id.Text="cancelled_world"
+controller.library.name.Text="Cancelled name"
 controller.library.play.Activated:Fire();controller:exit();local beforeCalls=#calls
 table.remove(tasks,1)()
 check(joinCount==2 and #calls==beforeCalls and controller.state.document.id==detachedWorldId,"leaving while a save waits never launches a battle or applies a stale UI result")
@@ -601,6 +672,29 @@ local cameraAction=cameraBindings.BattleWorksEditorCamera
 check(cameraAction and cameraAction.priority==3000,"editor installs a scoped camera action above default camera priority")
 local savedPointer=controller.pointer
 controller.pointer=function()return nil,Vector3.new(0,2,0),Vector3.new(0,.1,-1).Unit,mouse end
+do
+ local isKeyDown=UIS.IsKeyDown
+ local start=controller.focus
+ local forward=Vector3.new(-math.sin(controller.yaw),0,-math.cos(controller.yaw))
+ local right=Vector3.new(math.cos(controller.yaw),0,-math.sin(controller.yaw))
+ for key,direction in {[Enum.KeyCode.W]=forward,[Enum.KeyCode.S]=forward*-1,[Enum.KeyCode.D]=right,[Enum.KeyCode.A]=right*-1} do
+  controller.focus=start
+  UIS.IsKeyDown=function(_,code)return code==key end
+  UIS.InputBegan:Fire({UserInputType=Enum.UserInputType.Keyboard,KeyCode=key},true)
+  controller:step(1/60)
+  check((controller.focus-start):Dot(direction)>0,"a native-processed movement key pans in its expected direction")
+ end
+ controller.focus=start
+ local text=Instance.new("TextBox")
+ text:CaptureFocus()
+ controller:step(1/60)
+ check((controller.focus-start).Magnitude<1e-6,"held movement keys respect text focus")
+ text:ReleaseFocus()
+ text:Destroy()
+ UIS.IsKeyDown=isKeyDown
+ controller:step(1/60)
+ check((controller.focus-start).Magnitude<1e-6,"releasing a movement key stops panning")
+end
 local rightClick={UserInputType=Enum.UserInputType.MouseButton2,KeyCode=Enum.KeyCode.Unknown}
 check(not gameplayActive,"entering the editor explicitly suspends gameplay")
 UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;UIS.MouseIconEnabled=false
@@ -631,9 +725,13 @@ UIS.IsKeyDown=function()return false end
 local beforeHeight=controller.focus.Y
 controller.placing=controller.catalog.byPath["Trees/Oak"]
 local armedItem=controller.placing
-controller:key({KeyCode=Enum.KeyCode.E},false);controller:step(1/60);controller.keys[Enum.KeyCode.E]=nil
+UIS.IsKeyDown=function(_,key)return key==Enum.KeyCode.E end
+controller:step(1/60)
+UIS.IsKeyDown=function()return false end
 check(controller.focus.Y>beforeHeight,"E raises viewpoint while camera is captured")
-controller:key({KeyCode=Enum.KeyCode.Q},false);controller:step(1/60);controller.keys[Enum.KeyCode.Q]=nil
+UIS.IsKeyDown=function(_,key)return key==Enum.KeyCode.Q end
+controller:step(1/60)
+UIS.IsKeyDown=function()return false end
 check(controller.cameraDrag~=nil and controller.focus.Y<=beforeHeight+.01,"Q lowers viewpoint while dragging instead of canceling camera")
 check(controller.placing==armedItem,"camera navigation preserves an armed asset without placing it")
 controller.placing=nil
@@ -753,6 +851,22 @@ check(controller.scene.snapEnds.A.CanQuery and controller.scene.snapEnds.B.CanQu
 check(controller.mode=="Scale" and controller.scene.snapEnds.C.CanQuery and controller.scene.snapEnds.D.CanQuery,"Scale exposes four snap handles without leaving the tool")
 controller:setMode("Move")
 check(not controller.scene.snapEnds.A.CanQuery and not controller.scene.snapEnds.C.CanQuery,"side handles cannot steal Move drags")
+do
+ local view=controller.view
+ local originalSize=view.frame.AbsoluteSize
+ local moveSnap=view.fitButtons.Move
+ local undoCount=#controller.state.past
+ for _,size in {Vector2.new(1440,820),Vector2.new(390,670)} do
+  view.frame.AbsoluteSize=size;view:layout()
+  check(moveSnap.Visible and moveSnap.Interactable,"Move to Snap is available on desktop and compact layouts")
+  moveSnap.Activated:Fire()
+  check(controller.edgeSnap and controller.scene.snapEnds.A.CanQuery,"Move to Snap enables edge fitting")
+  moveSnap.Activated:Fire()
+  check(not controller.edgeSnap and not controller.scene.snapEnds.A.CanQuery,"clicking Move to Snap again restores free movement")
+ end
+ check(#controller.state.past==undoCount and controller:selected().id==selected.id,"toggling Move to Snap preserves history and selection")
+ view.frame.AbsoluteSize=originalSize;view:layout()
+end
 controller:setMode("Resize");controller.view.fitButtons.Stretch.Activated:Fire()
 check(controller.fitMode=="Stretch" and controller.mode=="Resize","Resize enables its own snap fit")
 local grid, snap, clipboard = controller.state.grid, controller.state.snap, controller.copiedScale
@@ -988,7 +1102,7 @@ do
  controller:history(false)
  check(#controller.state.document.spawns==5,"New World is undoable")
  view.saveAs.Activated:Fire()
- check(controller.library.frame.Visible and controller.library.copyMode and controller.library.id.Text=="","Save As opens the existing library in copy mode")
+ check(controller.library.frame.Visible and controller.library.copyMode and controller.library.id==nil,"Save As opens the existing library in copy mode")
  controller.library:hide()
  check(not view.palette.Visible,"the catalog starts hidden outside Assets")
  view.assets.Activated:Fire()
@@ -1040,6 +1154,12 @@ do
  check(controller:candidate(Vector3.new(68,0,0)).scale==1.5,"new placement inherits the last edited scale of the asset")
  controller:place(Vector3.new(68,0,0))
  check(controller.placing~=nil and controller:selected().scale==1.5,"repeat placement remains armed and uses the preview scale")
+ local placementFocus=controller.focus
+ local isKeyDown=UIS.IsKeyDown
+ UIS.IsKeyDown=function(_,key)return key==Enum.KeyCode.W end
+ controller:step(1/60)
+ UIS.IsKeyDown=isKeyDown
+ check((controller.focus-placementFocus).Magnitude>0 and controller.placing~=nil,"WASD pans without disarming Repeat or requiring mouse capture")
  controller:cancel()
  controller:focusSelected()
  check(controller.focus.X==68,"F focus targets the selected asset")
@@ -1081,6 +1201,7 @@ do
  controller:perform(function()
   original.rotation={0,25,0}
   original.tint={45,70,95}
+  original.solid=false
  end,"Configured the anchor.")
  local saved=State.copy(original)
  local unrelatedSearch=controller.placementTarget
@@ -1103,6 +1224,7 @@ do
  local chained=controller:selected()
  check(#controller.state.document.objects==count+1 and controller.placementSource==chained.id and chained.id~=original.id,
   "committing advances the anchor to the new independent asset")
+ check(chained.solid and not controller.state:find(original.id).solid,"new auto-snap placements default to solid and preserve the anchor collision setting")
  check(State.equal(controller.state:find(original.id),saved) and chained.scale==saved.scale and State.equal(chained.tint,saved.tint),
   "the existing rotated anchor stays fixed and supplies the copied scale and appearance")
  controller.placementTarget=unrelatedSearch
@@ -1578,6 +1700,49 @@ do
     end
    end
   end
+  controller.state:select(zoneId)
+  controller:setMode("Select");controller:refresh()
+  local modeField=view.markerFields.verticalMode.field
+  check(modeField.Visible and modeField.Text=="Absolute","legacy zones default to Absolute")
+  modeField.Activated:Fire()
+  check(Markers.terrainRelative(controller:selected()) and modeField.Text=="Terrain Relative"
+   and view.markerFields.bottomOffset.field.Visible and not view.markerFields.elevation.field.Visible,"terrain-relative positioning exposes the terrain offset")
+  local zoneRecord=scene.spawnModels[zoneId]
+  check(zoneRecord.model:FindFirstChild("TerrainZoneBoundary")~=nil and not zoneRecord.model:FindFirstChild("ArenaZoneVolume"),
+   "relative zone draws warped boundary geometry instead of a rectangular volume")
+  check(view.contactToggle.Visible and view.contactToggle.Parent==modeField.Parent,"scoring-zone Contact Effects use the normal inspector controls")
+  view.contactToggle.Activated:Fire()
+  local originalSize=view.frame.AbsoluteSize
+  for _,size in {Vector2.new(1440,820),Vector2.new(844,390),Vector2.new(390,670)} do
+   view.frame.AbsoluteSize=size;view:layout()
+   check(modeField.Visible and view.contactButtons.damage.control.Visible and modeField.Parent.ScrollingEnabled~=false
+    and modeField.Parent.Size.Y.Offset>0,"relative zone settings and Contact Effects remain in the scrollable inspector")
+  end
+  view.frame.AbsoluteSize=originalSize;view:layout()
+  for _=1,4 do view.contactButtons.damage.control.Activated:Fire() end
+  check(controller:selected().contactEffects.damage=="Destroy","scoring zone configures the existing Destroy contact effect")
+  controller:history(false)
+  check(controller:selected().contactEffects.damage=="Continuous","contact effects undo through the same history")
+  controller:history(true)
+  check(controller:selected().contactEffects.damage=="Destroy","contact effects redo")
+  local settings=controller.state.document.settings
+  local H=require("WorldHeightfield")
+  local terrain=settings.terrain or H.new(settings.width,settings.depth)
+  local oldTerrain=settings.terrain
+  settings.terrain=terrain
+  local oldModel=scene.spawnModels[zoneId].model
+  local oldSignature=scene.spawnModels[zoneId].terrainSignature
+  local x,z=H.cell(terrain,settings.width,settings.depth,controller:selected().position[1],controller:selected().position[3])
+  local index=H.index(terrain,x,z);local old=terrain.heights[index]
+  terrain.heights[index]=old+16
+  scene:syncTerrain(settings,{[1]={math.floor(x/H.Chunk),math.floor(z/H.Chunk)}})
+  check(scene.spawnModels[zoneId].model==oldModel and scene.spawnModels[zoneId].terrainSignature~=oldSignature,
+   "scoring zone preview refreshes in place when its terrain changes")
+  terrain.heights[index]=old;settings.terrain=oldTerrain
+  controller:refresh()
+  view.contactToggle.Activated:Fire()
+  modeField.Activated:Fire()
+  check(not Markers.terrainRelative(controller:selected()) and controller:selected().contactEffects==nil,"absolute mode and optional effects can be restored")
   controller:setMode("StartZones")
  end
  local scene=controller.scene
@@ -1596,6 +1761,23 @@ do
  local absent,blocked=scene.markerSupport(sceneData,Vector3.new(0,40,0),Vector3.new(0,-1,0),
   Vector3.zero,function()return 20 end)
  check(not absent and blocked,"a click without support at the snapped point blocks terrain fallback")
+ do
+  local Geometry=require("WorldObjectGeometry")
+  record.entry.rotation={0,0,2}
+  local box=Geometry.from(record.entry.position,record.entry.rotation,record.entry.bounds,1)
+  local group=require("GameplayMarkers").new("TeamSpawnGroup","slope_preview",0,0)
+  group.properties.elevation=Geometry.support(box,0,0,math.huge)
+  local height,normal=scene.groupSupport(sceneData,group,group.properties.elevation)
+  check(math.abs(height-group.properties.elevation)<.001 and (normal-box.up).Magnitude<.001,"group placement follows the fitted surface normal")
+  local originalGroupSupport=scene.groupSupport
+  scene.groupSupport=function() return height,normal end
+  scene:startPreview(group,true)
+  local area=scene.startGhost:FindFirstChild("MarkerArea")
+  check(area and (area.CFrame.UpVector-normal).Magnitude<.001,"group overlay tilts onto the selected deck")
+  scene:startPreview(nil)
+  scene.groupSupport=originalGroupSupport
+  record.entry.rotation={0,0,0}
+ end
  view.markerTypes.RaceStart.Activated:Fire()
  view.startPlacement.Activated:Fire()
  controller.placementElevation=fitted.Y
@@ -2371,7 +2553,9 @@ do
    if action~="ArenaAutonomousLibrary" then return request(action,payload) end
    if payload.program then return {ok=true,program={name="Course driver",source="forward(2)"}} end
    if payload.packages then check(payload.packages[1]=="race_package","program eligibility uses the picked package") end
-   return {ok=true,packages={{id="race_package",name="Race package",class="Raptor"}},
+   if payload.stockRules then check(payload.packages==nil,"stock program eligibility uses game rules without packages") end
+   return {ok=true,packages={{id="race_package",name="Race package",class="Raptor"},
+    {id="collection",name="Owned tanks",collection=true,classes={"Raptor","Rhino"}}},
     programs={{id="course_program",name="Course driver",compatible=true}}}
   end
   dialog:hide()
@@ -2382,9 +2566,20 @@ do
   end
   check(enable,"Controls exposes the Autonomous Opponents switch")
   enable.Activated:Fire()
-  dialogButton("Choose a class  ▾").Activated:Fire()
+  dialogButton("Choose BW programs · 0 selected").Activated:Fire()
+  dialogButton("Add · Course driver").Activated:Fire()
+  drain()
+  check(savedGames.games[2].autonomous.policy=="Stock" and #savedGames.games[2].autonomous.packages==0
+   and savedGames.games[2].autonomous.programs[1]=="course_program","new configurations select BW programs without choosing any packages")
+  for _,button in dialog.ruleDetailActions:GetChildren() do
+   if button:IsA("TextButton") then button.Activated:Fire();break end
+  end
+  dialogButton("Random tanks  ▾").Activated:Fire()
+  dialogButton("Fixed Class").Activated:Fire()
+  dialogButton("Bunny  ▾").Activated:Fire()
   dialogButton("Raptor").Activated:Fire()
   dialogButton("Choose tank packages · 0 selected").Activated:Fire()
+  check(dialogButton("Add · Owned tanks · Package · Raptor, Rhino")~=nil,"collections containing eligible owned tanks appear in the picker")
   dialogButton("Add · Race package · Raptor").Activated:Fire()
   local function back()
    for _,button in dialog.ruleDetailActions:GetChildren() do
@@ -2393,11 +2588,11 @@ do
    error("Missing picker back action")
   end
   back()
-  dialogButton("Choose BW programs · 0 selected").Activated:Fire()
+  dialogButton("Choose BW programs · 1 selected").Activated:Fire()
   dialogButton("Inspect Course driver").Activated:Fire()
   check(dialog.title.Text=="Course driver","program inspection stays in the Game Rules dialog")
   back()
-  dialogButton("Add · Course driver").Activated:Fire()
+  check(dialogButton("Remove · Course driver")~=nil,"selected program remains selected when the tank policy changes")
   drain()
   local config=savedGames.games[2].autonomous
   check(config.enabled and config.class=="Raptor" and config.packages[1]=="race_package"
@@ -2410,6 +2605,22 @@ do
   check(preview and #preview.authoring.games==1 and State.equal(preview.authoring.games[1].autonomous,config)
    and State.equal(preview.authoring.global,library.saved[document.id]),
    "Save & Play sends the acknowledged game and Global revisions into the Arena preview")
+  dialog:hide()
+  gameplay:open("Controls")
+  dialogButton("Fixed Class  ▾").Activated:Fire()
+  dialogButton("Random tanks").Activated:Fire()
+  drain()
+  check(savedGames.games[2].autonomous.policy=="Stock","random tanks policy autosaves")
+  local hasPackagePicker=false
+  for _,node in dialog.list:GetDescendants() do
+   if node:IsA("TextButton") and node.Text:find("Choose tank packages",1,true) then hasPackagePicker=true;break end
+  end
+  check(not hasPackagePicker,"random tanks hides package selection")
+  dialogButton("Choose BW programs · 1 selected").Activated:Fire()
+  back()
+  dialogButton("Random tanks  ▾").Activated:Fire()
+  dialogButton("Fixed Class").Activated:Fire()
+  drain()
   dialog:hide()
   dialog.request=request
  end
@@ -2662,9 +2873,39 @@ do
  data.Value=require("CatalogData").Prefix.."1"
  stepping:Fire(.25)
  check(not delayed.scene,"the editor waits for the complete replicated catalog")
+ local draft=delayed.state.document
+ local openRequests=0
+ delayed.library.request=function(action)
+  if action=="List" then return {ok=true,worlds={{id=importedDocument.id,name=importedDocument.name,revision=1}}} end
+  if action=="Load" then
+   openRequests+=1
+   return {ok=true,document=State.copy(importedDocument),revision=1}
+  end
+  return {ok=false}
+ end
+ local function startOpen()
+  delayed.view.openWorld.Activated:Fire()
+  delayed.library:selectWorld(delayed.library.worlds[1])
+  local thread=coroutine.create(function() delayed.library:openSelected() end)
+  assert(coroutine.resume(thread))
+  return thread
+ end
+ local wait=task.wait
+ task.wait=function() coroutine.yield() end
+ local canceled=startOpen()
+ check(delayed.library.busy and delayed.library.pickerStatus.Text:find("Waiting for the asset library",1,true)
+  and delayed.state.document==draft,"early Open waits without replacing the draft")
+ delayed.library:hide()
+ assert(coroutine.resume(canceled))
+ check(delayed.state.document==draft,"canceling during catalog loading discards the pending open")
+ local pending=startOpen()
  local chunk=node("StringValue","Chunk0001",data);chunk.Value=raw
  stepping:Fire(.25)
  check(delayed.scene and delayed.catalog.byPath["Trees/Oak"].available,"the open editor builds its scene and palette when the catalog arrives")
+ assert(coroutine.resume(pending))
+ task.wait=wait
+ check(openRequests==2 and not delayed.library.frame.Visible and delayed.state.document.id==importedDocument.id
+  and delayed.scene.models[importedDocument.objects[1].id]~=nil,"the queued open resumes once with native scenery after replication")
  delayed:destroy()
  chunk:Destroy();data.Value=raw
 end

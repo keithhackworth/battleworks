@@ -1,6 +1,7 @@
 local arena=workspace:FindFirstChild("Arena")
 local worlds=network:FindFirstChild("PlayerWorlds")
 check(worlds and worlds.OnServerInvoke,"production server exposes saved-world service")
+check(not game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets"),"normal startup leaves editor-only templates unpublished")
 local doc=require("WorldEditorDocument").fresh();doc.id="players_forest"
 local H=require("WorldHeightfield")
 doc.settings.terrain=H.new(230,230)
@@ -45,6 +46,13 @@ do
 end
 local result=worlds.OnServerInvoke(first,"Save",{document=doc,revision=0})
 check(result.ok and result.temporary and result.document.objects[1].bounds[1]==8,"actual server saves a canonical world in Studio session: "..tostring(result.message))
+check(not game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets"),"world validation prepares its assets without publishing the editor library")
+check(worlds.OnServerInvoke(first,"EditorAssets").ok,"opening the editor can request the template library")
+do
+ local library=game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets")
+ check(library and library:GetAttribute("Ready") and worlds.OnServerInvoke(first,"EditorAssets").ok
+  and game.ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets")==library,"subsequent editor requests reuse the library")
+end
 check(arena:GetAttribute("WorldId")=="builder_demo","saving never mutates a running battle")
 check(not worlds.OnServerInvoke(second,"Load",doc.id).ok,"production remote scopes saved layouts by player")
 check(not worlds.OnServerInvoke(first,"Play",{id=doc.id,revision=1}).ok and arena:GetAttribute("WorldId")=="builder_demo","active battle cannot be replaced")

@@ -177,7 +177,13 @@ function Editor:request(player,action,payload)
     Data.array(packageIds,64)
     for _,id in packageIds do assert(Data.reference(id),"Choose saved tank packages.") end
    end
-   return Opponents.library(profile,packageIds)
+   local stockRules=payload and payload.stockRules
+   if stockRules or (packageIds and #packageIds==0) then
+    stockRules=Rules.resolve(self.service().registry:get("team_deathmatch",1).rules,stockRules or {})
+   end
+   local classes=payload and payload.classes
+   if classes then Data.ids(classes,5) end
+   return Opponents.library(profile,packageIds,stockRules,classes)
   end
   if action:sub(1,13)=="ArenaGameType" then
    local result=self.service():manageGameTypes(actor,action:sub(14),payload or {})

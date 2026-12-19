@@ -3,8 +3,18 @@
 local Environment=require(script.Parent.Environment)
 local Motion=require(script.Parent.VehicleMotion)
 local WorldGeometry=require(script.Parent.WorldObjectGeometry)
+local MovementDiagnostics=require(script.Parent.MovementDiagnostics)
 local C={Skin=0.0001,Iterations=10,MaxEvents=12,MaxSubsteps=16,Friction=0.15}
 local CorrectionReserve=2
+local statsFields={"candidateChecks","pairVisits","vehiclePairVisits","narrowTests","boxSatTests","contacts","correctionPasses","rebuilds",
+ "correctionRebuilds","spatialQueries","candidateCandidates","faceEvaluations","obstacleCacheBuilds","obstacleCacheInvalidations",
+ "movingPoseUpdates","terrainSampleQueries"}
+local function prepareStats(stats)
+ if not stats then return end
+ for _,name in statsFields do
+  if not stats.accumulate or stats[name]==nil then stats[name]=0 end
+ end
+end
 local function dot(x,z,a,b) return x*a+z*b end
 local function axes(r) local c,s=math.cos(r.state.yaw),math.sin(r.state.yaw); return c,-s,s,c end
 local function boxExtent(r,x,z,ax,az,bx,bz)
@@ -33,7 +43,15 @@ local function interval(r,x,z)
  return low,high
 end
 local function vertical(a,b)
- if b.surface and WorldGeometry.canTraverse(b.surface,a.state.position,a.halfX+a.halfZ,a.state) then return false end
+ if b.surface then
+  local diagnostic=a.state.movementDiagnostic
+  local trace=if diagnostic then {} else nil
+  local traversable=WorldGeometry.canTraverse(b.surface,a.state.position,a.halfX+a.halfZ,a.state,trace)
+  if trace then
+   diagnostic.stepClearanceChecks[b.id]=if trace.stepClearanceFailed then trace else nil
+  end
+  if traversable then return false end
+ end
  local ay=a.state.position.Y; local by=b.state.position.Y
  local tunnel=b.tunnelWall
  if tunnel then
@@ -59,6 +77,7 @@ local function separating(a,b,margin,stats)
  if b.polygon then
   local best,nx,nz=math.huge,0,0
   for _,axis in polygonAxes(a,b)do
+   if stats then stats.faceEvaluations+=1 end
    local x,z=axis[1],axis[2];local al,ah=interval(a,x,z);local bl,bh=interval(b,x,z)
    local plus,minus=bh-al,ah-bl
    if math.min(plus,minus)< -(C.Skin+(margin or 0)) then return nil end
@@ -72,6 +91,7 @@ local function separating(a,b,margin,stats)
  local px,pz=a.state.position.X-b.state.position.X,a.state.position.Z-b.state.position.Z
  local best,nx,nz=math.huge,0,0
  for i=1,4 do
+  if stats then stats.faceEvaluations+=1 end
   local x=if i==1 then ax elseif i==2 then bx elseif i==3 then cx else dx
   local z=if i==1 then az elseif i==2 then bz elseif i==3 then cz else dz
   local distance=dot(px,pz,x,z)
@@ -210,7 +230,8 @@ end
 local function contains(list,minX,maxX,minZ,maxZ)
  return minX>=list.minX and maxX<=list.maxX and minZ>=list.minZ and maxZ<=list.maxZ
 end
-local function candidates(a,list,statics,dt,sweep,stats)
+local function byId(a,b) return a.id<b.id end
+local function candidates(a,list,statics,dt,sweep,stats,index)
  local p=a.state.position
  local dx,dz=0,0
  if sweep then
@@ -226,9 +247,9 @@ local function candidates(a,list,statics,dt,sweep,stats)
  minX,maxX=minX-CorrectionReserve,maxX+CorrectionReserve
  minZ,maxZ=minZ-CorrectionReserve,maxZ+CorrectionReserve
  list.minX,list.maxX,list.minZ,list.maxZ=minX,maxX,minZ,maxZ
- table.clear(list.indices)
- if stats then stats.candidateChecks+=#statics;stats.rebuilds+=1 end
- for i,b in statics do
+ table.clear(list.candidates)
+ if stats then stats.candidateChecks+=#statics;stats.rebuilds+=1;stats.spatialQueries+=1 end
+ for _,b in statics do
   if b.configurationOnly and a.ignoreConfigurationZones then continue end
   local inside
   if not b.fixed then
@@ -247,35 +268,48 @@ local function candidates(a,list,statics,dt,sweep,stats)
     inside=pos.X+radius>=minX and pos.X-radius<=maxX and pos.Z+radius>=minZ and pos.Z-radius<=maxZ
    end
   end
-  if inside then table.insert(list.indices,i) end
+  if inside then
+   table.insert(list.candidates,b)
+   if stats then stats.candidateCandidates+=1 end
+  end
+ end
+ if index then
+  local before=stats and stats.primitiveBoundsTested or 0
+  local count=#list.candidates
+  index:queryContacts(minX,maxX,minZ,maxZ,list.candidates,stats)
+  if stats then
+   stats.candidateChecks+=stats.primitiveBoundsTested-before
+   stats.candidateCandidates+=#list.candidates-count
+  end
+  table.sort(list.candidates,byId)
  end
 end
 local function eachPair(bodies,statics,lists,dt,sweep,correction,visit,stats)
  for i,a in bodies do
   for j=i+1,#bodies do
    if a.ignoreVehicles or bodies[j].ignoreVehicles then continue end
-   if stats then stats.pairVisits+=1 end
+   if stats then stats.pairVisits+=1;stats.vehiclePairVisits+=1 end
    visit(a,bodies[j])
   end
-  if #statics==0 then continue end
+  if #statics==0 and not lists.index then continue end
   local list=lists[i]
-  candidates(a,list,statics,dt,sweep,stats)
+  candidates(a,list,statics,dt,sweep,stats,lists.index)
   local cursor=1
-  while cursor<=#list.indices do
-   local index=list.indices[cursor]
+  while cursor<=#list.candidates do
+   local obstacle=list.candidates[cursor]
    if stats then stats.pairVisits+=1 end
-   local corrected=visit(a,statics[index])
+   local corrected=visit(a,obstacle)
    cursor+=1
    if correction and corrected then
     local p=a.state.position
     local reach=a.halfX+a.halfZ+C.Skin
     if not contains(list,p.X-reach,p.X+reach,p.Z-reach,p.Z+reach) then
      if stats then stats.correctionRebuilds+=1 end
-     candidates(a,list,statics,0,false,stats)
+     candidates(a,list,statics,0,false,stats,lists.index)
      -- Continue in the original pair order. Earlier constraints are revisited
      -- on the next correction pass, just as in the exhaustive solver.
      cursor=1
-     while list.indices[cursor] and list.indices[cursor]<=index do cursor+=1 end
+     while list.candidates[cursor] and list.candidates[cursor].id<=obstacle.id do cursor+=1 end
     end
    end
   end
@@ -315,6 +349,14 @@ local function resolve(bodies,statics,lists,dt,stats)
   if #group==2 then solveBlock(group[1],group[2]) else solveNormal(group[1]) end
   for _,c in group do solveFriction(c) end
  end end
+ for _,group in contacts do
+  for _,contact in group do
+   if contact.a.state.movementDiagnostic and contact.b.fixed then
+    MovementDiagnostics.recordObstacle(contact.a.state,contact.b,contact.nx,contact.nz,
+     contact.normalImpulse,contact.a.state.movementDiagnostic.stepClearanceChecks[contact.b.id])
+   end
+  end
+ end
  if lists.trackContacts then
   for _,group in contacts do
    local first,second=group[1],group[2]
@@ -423,6 +465,7 @@ local function impactTime(a,b,dt,stats)
  local enter,exit=0,1
  if b.polygon then
   for _,axis in polygonAxes(a,b)do
+   if stats then stats.faceEvaluations+=1 end
    local x,z=axis[1],axis[2];local al,ah=interval(a,x,z);local bl,bh=interval(b,x,z);local v=dot(vx,vz,x,z)
    if math.abs(v)<1e-10 then if ah+expansion<bl or al-expansion>bh then return nil end
    else
@@ -435,6 +478,7 @@ local function impactTime(a,b,dt,stats)
  end
  if stats then stats.boxSatTests+=1 end
  for i=1,4 do
+  if stats then stats.faceEvaluations+=1 end
   local x=if i==1 then ax elseif i==2 then bx elseif i==3 then cx else dx
   local z=if i==1 then az elseif i==2 then bz elseif i==3 then cz else dz
   local p,v=dot(px,pz,x,z),dot(vx,vz,x,z)
@@ -487,9 +531,14 @@ function C.polygon(id,points,bottom,top,wall)
  body.polygon={};for _,p in hull do table.insert(body.polygon,{x=p.x-center.X,z=p.z-center.Z})end
  return body
 end
-function C.obstacles(environment,mapSize,radius)
+function C.obstacles(environment,mapSize,radius,stats)
+ prepareStats(stats)
  local cached=environment and environment.motionObstacles
  if cached and cached.width==(mapSize and mapSize.X) and cached.depth==(mapSize and mapSize.Y) then return cached.records end
+ if stats then
+  if cached then stats.obstacleCacheInvalidations+=1 end
+  stats.obstacleCacheBuilds+=1
+ end
  local out={}
  if mapSize then
   local x,z=mapSize.X/2,mapSize.Y/2; local thick=100
@@ -544,13 +593,10 @@ function C.limitKinematicVelocity(body)
   Motion.setYawVelocity(s,yaw*scale)
  end
 end
-function C.solve(bodies,statics,dt,stats,advanceKinematics,kinematicWorld)
- table.sort(bodies,function(a,b) return a.id<b.id end); table.sort(statics,function(a,b) return a.id<b.id end)
- if stats then
-  stats.candidateChecks=0;stats.pairVisits=0;stats.narrowTests=0;stats.boxSatTests=0;stats.contacts=0
-  stats.correctionPasses=0;stats.rebuilds=0;stats.correctionRebuilds=0
- end
- local substeps,lists=1,{kinematic=advanceKinematics~=nil}
+function C.solve(bodies,statics,dt,stats,advanceKinematics,kinematicWorld,index)
+ table.sort(bodies,byId); table.sort(statics,byId)
+ prepareStats(stats)
+ local substeps,lists=1,{kinematic=advanceKinematics~=nil,index=index}
  for i,r in bodies do
   local s=r.state
   if r.trackContacts then
@@ -560,7 +606,7 @@ function C.solve(bodies,statics,dt,stats,advanceKinematics,kinematicWorld)
   Motion.ensure(s)
   r.sweepRadius=math.sqrt(r.halfX^2+r.halfZ^2)
   r.inverseMass,r.inverseInertia=1/s.motionMass,1/s.yawInertia
-  lists[i]={indices={},minX=math.huge,maxX=-math.huge,minZ=math.huge,maxZ=-math.huge}
+  lists[i]={candidates={},minX=math.huge,maxX=-math.huge,minZ=math.huge,maxZ=-math.huge}
   substeps=math.max(substeps,math.ceil(math.abs(s.angularVelocity.Y)*dt/0.08))
   local previous=s.motionStepStart
   if previous then

@@ -59,8 +59,24 @@ assert(not clear and reason:find("barrier",1,true))
 invalid.objects[1].bounds={60,4,24}
 invalid.gameplay.markers[1].properties.elevation=6
 assert(Validation.teamSpawns(invalid,invalid.gameplay.markers),"an elevated mark can use a fitted support deck")
+invalid.objects[1].bounds[3]=6
+assert(Validation.teamSpawns(invalid,invalid.gameplay.markers),"a level bridge wide enough for aligned hulls supports the group")
+invalid.gameplay.markers[1].heading=45
+assert(not Validation.teamSpawns(invalid,invalid.gameplay.markers),"rotating a group off the bridge still fails support checks")
+invalid.gameplay.markers[1].heading=0
 invalid.objects[1].bounds[3]=4
 assert(not Validation.teamSpawns(invalid,invalid.gameplay.markers),"a deck must support the sampled footprint")
+local Geometry=require("WorldObjectGeometry")
+invalid.objects[1].bounds={60,4,12}
+for _,angle in {.5,2,12} do
+ invalid.objects[1].rotation={0,0,angle}
+ local deck=Geometry.from(invalid.objects[1].position,invalid.objects[1].rotation,invalid.objects[1].bounds,1)
+ invalid.gameplay.markers[1].properties.elevation=Geometry.support(deck,-30,0,math.huge)
+ assert(Validation.teamSpawns(invalid,invalid.gameplay.markers),"group validation follows the slope at each start and within each hull")
+end
+invalid.objects[1].bounds[1]=20
+assert(not Validation.teamSpawns(invalid,invalid.gameplay.markers),"a slope cannot extend support beyond the actual deck")
+
 do
  local Contacts=require("VehicleContacts")
  local Settings=require("WorldSettings")

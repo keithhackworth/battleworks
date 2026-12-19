@@ -57,7 +57,8 @@ local bh,bp,br,bm=Footprint.solve({board},Vector3.new(0,Geometry.planeHeight(boa
 assert(bh and math.abs(p-bp)<.02 and math.abs(r-br)<.02 and material==bm,"equivalent sculpted and constructed grass surfaces provide equivalent contact inputs")
 local steep=Geometry.from({0,0,0},{50,0,0},{20,.1,40},1)
 assert(Footprint.solve({steep},Vector3.new(0,Geometry.planeHeight(steep,0,0),0),0,shape)~=nil,"steep ramp retains support so a vehicle may slide or descend")
-assert(Geometry.support(Geometry.from({0,0,0},{70,0,0},{20,.1,40},1),0,0,100)==nil,"wall-like faces are never suspension support")
+assert(Geometry.support(Geometry.from({0,0,0},{55,0,0},{20,.1,40},1),0,0,100)~=nil,"55-degree faces remain eligible for suspension support")
+assert(Geometry.support(Geometry.from({0,0,0},{56,0,0},{20,.1,40},1),0,0,100)==nil,"faces steeper than 55 degrees are not suspension support")
 for z=0,field.rows do for x=0,field.columns do
  field.heights[Heightfield.index(field,x,z)]=math.clamp(-z*12+96,-96,96)*Heightfield.Unit
 end end

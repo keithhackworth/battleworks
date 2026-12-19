@@ -88,6 +88,19 @@ end}
 function Instance.new(class)
 	local object = { ClassName = class, AbsoluteSize = Vector2.new(640, 320), AbsolutePosition = Vector2.zero,
 		InputBegan = signal(), InputEnded = signal(), Activated = signal(), Destroying = signal(), ChildAdded = signal(), children = {}, properties = {}, Enabled = true }
+ if class=="BindableEvent" then
+  object.Event=signal()
+  function object.Event:Wait()
+   local waiting=coroutine.running()
+   local connection
+   connection=self:Connect(function(...)
+    connection:Disconnect()
+    assert(coroutine.resume(waiting,...))
+   end)
+   return coroutine.yield()
+  end
+  function object:Fire(...) self.Event:Fire(...) end
+ end
  if class=="TextBox" then
   object.FocusLost=signal();object.Focused=signal();object.SelectionGained=signal();object.SelectionLost=signal()
   function object:IsFocused() return self.capturedFocus and not self.releasedFocus end
@@ -118,6 +131,11 @@ function Instance.new(class)
   return false
  end
 	function object:GetChildren() return self.children end
+ function object:FindFirstChild(name)
+  for _,child in self.children do
+   if not child.destroyed and child.Name==name then return child end
+  end
+ end
 	function object:GetFullName() return self.Name or self.ClassName end
 	function object:GetDescendants()
 		local result={}
@@ -171,7 +189,13 @@ local TextService={GetTextSize=function(_,source,size,font,bounds)
  end
  return Vector2.new(widest,lines*size*1.2)
 end}
+local mockGuidSequence = 0
+local MockHttpService = {}
+function MockHttpService:GenerateGUID()
+ mockGuidSequence += 1
+ return string.format("00000000-0000-0000-0000-%012d", mockGuidSequence)
+end
 local game = { ReplicatedStorage = { Shared = Shared } }
-function game:GetService(name) return ({ TextService=TextService, ContextActionService=MockActions, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end, RenderStepped=signal() } })[name] end
+function game:GetService(name) return ({ HttpService=MockHttpService, TextService=TextService, ContextActionService=MockActions, UserInputService = UIS, GuiService = GuiService, Players = Players, RunService = { IsStudio = function() return true end, RenderStepped=signal() } })[name] end
 local task = { spawn = function(callback) callback() end, defer = function(callback) callback() end, delay = function(_,callback) callback() end }
 local function warn(...) print(...) end

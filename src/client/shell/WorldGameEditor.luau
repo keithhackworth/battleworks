@@ -1178,7 +1178,7 @@ function Editor:settings(page)
 end
 
 local function opponentDraft(game)
- game.autonomous=game.autonomous or {enabled=false,fill=true,minHumans=1,policy="Fixed",classes={},packages={},programs={}}
+ game.autonomous=game.autonomous or {enabled=false,fill=true,minHumans=1,policy="Stock",classes={},packages={},programs={}}
  return game.autonomous
 end
 
@@ -1197,11 +1197,11 @@ function Editor:autonomous(redraw)
  row("Fill unoccupied seats","Fill available team seats or reach the selected No Teams format's maximum.",boolean,"fill")
  row("Minimum human players","Require this many human players before starting the match.",{kind="integer",min=1,max=12},"minHumans")
  if not current.fill then return end
- row("Tank class policy","Fixed uses one class. Minimum and Maximum match the lowest or highest human tank class. Random draws from eligible classes.",{kind="enum",values=Opponents.policies},"policy",{caption=function(value) return Opponents.labels[value] end})
+ row("Tank class policy","Fixed uses one class. Minimum and Maximum match the lowest or highest human tank class. Random draws from eligible classes. Random tanks uses stock Boomer and Rattler tanks. Other class policies use stock builds when no packages are selected.",{kind="enum",values=Opponents.policies},"policy",{caption=function(value) return Opponents.labels[value] end})
  local classOptions={kind="enum",values={"",table.unpack(Classes.Order)}}
  local caption={caption=function(value) return if value=="" then "Choose a class" else value end}
  local function classRow(label,help,key)
-  self:valueRow(label,help,classOptions,current[key] or "",function(value) write(key,if value=="" then nil else value) end,caption)
+  self:valueRow(label,help,classOptions,current[key] or (if key=="class" and Opponents.usesStock(current) then "Bunny" else ""),function(value) write(key,if value=="" then nil else value) end,caption)
  end
  if current.policy=="Fixed" then
   classRow("Fixed class","Use this class for every autonomous opponent.","class")
@@ -1213,11 +1213,12 @@ function Editor:autonomous(redraw)
     write("classes",selected)
    end)
   end
- else
+ elseif current.policy~="Stock" then
   classRow("Fallback class","Use this class when none of the human tanks has a recognized class.","fallback")
  end
  for _,choice in {{"packages","tank packages"},{"programs","BW programs"}} do
-  self:setting(choice[2],"Saved package hardware and compatible BW programs are frozen when you publish.",function()
+  if choice[1]=="packages" and current.policy=="Stock" then continue end
+  self:setting(choice[2],if choice[1]=="packages" then "Optional. With no packages selected, stock tanks are used for the chosen classes." else "Choose the BW programs that drive the tanks. Configurations and programs are frozen when you publish.",function()
    compactAction(self.dialog,"Choose "..choice[2].." · "..#current[choice[1]].." selected",function() self:opponentPicker(choice[1]) end)
   end)
  end
@@ -1230,7 +1231,9 @@ function Editor:opponentPicker(key)
  local function back() self:page("Controls") end
  self:detail(title,back,"Game Rules")
  local draft=self:active().autonomous
- dialog:send("ArenaAutonomousLibrary",{packages=if packages then nil else draft.packages},function(library)
+ local usesStock=Opponents.usesStock(draft)
+ dialog:send("ArenaAutonomousLibrary",{packages=if packages or usesStock then nil else draft.packages,
+  stockRules=if not packages and usesStock then self:mode().rules else nil,classes=Opponents.classes(draft)},function(library)
   local function render(scroll)
    self:detail(title,back,"Game Rules")
    local current=self:active().autonomous
@@ -1241,17 +1244,28 @@ function Editor:opponentPicker(key)
      local selections=game.autonomous[key]
      local index=table.find(selections,id)
      if index then table.remove(selections,index)
-     elseif #selections<64 then table.insert(selections,id) end
+     elseif #selections<64 then
+      if packages and game.autonomous.policy=="Fixed" and not game.autonomous.class then game.autonomous.class="Bunny" end
+      table.insert(selections,id)
+     end
     end)
     render(dialog.list.CanvasPosition)
    end
-   dialog:label(if packages then "Choose packages for every class the policy can select." else "Choose programs compatible with your selected packages. Each opponent draws independently.")
+   dialog:label(if packages then "Choose saved builds or packages containing owned tanks for every eligible class."
+    elseif Opponents.usesStock(current) then "Choose programs compatible with the stock tanks. No tank package is required. Each opponent draws independently."
+    else "Choose programs compatible with your selected packages. Each opponent draws independently.")
+   if packages and #library[key]==0 then dialog:label("No packages saved. In Motor Pool, save a deployable build or create a package containing tanks.") end
    for _,item in library[key] do
     local selected=table.find(current[key],item.id)~=nil
     present[item.id]=true
-    if packages and not selected and not table.find(allowed,item.class) then continue end
-    local label=item.name..(if item.class then " · "..item.class else "")
-    if not packages and item.compatible==false and not selected then
+    local matching=false
+    for _,class in item.classes or (if item.class then {item.class} else {}) do
+     if table.find(allowed,class) then matching=true;break end
+    end
+    local label=item.name..(if item.collection then " · Package"..(if #(item.classes or {})>0 then " · "..table.concat(item.classes,", ") else "") elseif item.class then " · "..item.class else "")
+    if packages and not selected and not matching then
+     dialog:label(label..(if item.collection and #(item.classes or {})==0 then " · No available tanks in this package" else " · Choose a matching tank class in Controls"))
+    elseif not packages and item.compatible==false and not selected then
      dialog:label(label.." · "..item.reason)
     else
      dialog:add(Controls.selectionRow(dialog.list,(if selected then "Remove · " else "Add · ")..label,selected,function()

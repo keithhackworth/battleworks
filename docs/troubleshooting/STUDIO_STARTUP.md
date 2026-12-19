@@ -65,15 +65,15 @@ Studio-only log lines now include:
 
 ```text
 [BattleWorks startup/server] server started
-[BattleWorks startup/server] publishing editor asset library
-[BattleWorks startup/server] editor asset library ready
+[BattleWorks startup/server] editor catalog metadata ready
+[BattleWorks startup/server] active world assets ready
 [BattleWorks startup/server] arena and battle services ready
 [BattleWorks startup/client] client started
 [BattleWorks startup/client] initializing main menu
 [BattleWorks startup/client] main menu ready
 ```
 
-Server and client logs can interleave. `initializing battle client` and
+Server markers include elapsed time. For catalog phase timings and a controlled eager/deferred comparison, see [native collision preparation](../assets/NATIVE_COLLISION_VERIFICATION.md). Server and client logs can interleave. `initializing battle client` and
 `battle client ready` should appear only after Enter Battle, never on initial
 Main Menu entry. The last recorded marker narrows the next investigation; it
 does not by itself prove the cause of a native crash.

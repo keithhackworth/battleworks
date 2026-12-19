@@ -1,6 +1,7 @@
 -- The runner supplies the established numeric CFrame fixture. Real contacts,
 -- projectiles, runtime and object state execute; mesh alignment remains Studio-only.
 local Objects=require("WorldObjects")
+local CollisionDiagnostics=require("WorldCollisionDiagnostics")
 local Contacts=require(Shared.VehicleContacts)
 local Sim=require(Shared.TankSimulation)
 local Components=require(Shared.VehicleComponents)
@@ -18,14 +19,20 @@ local function model()
  function m:SetAttribute(k,v) self.attributes[k]=v end
  return m
 end
-local function setup(options,traction)
+local function setup(options,traction,assetPath)
  local registry=Objects.new(); local m=model()
  local interaction={solid=true,destructible=true,hp=150,fractions=Vector3.new(.18,.45,.18)}
  for k,v in options or {} do interaction[k]=v end
- local spec={id="tree-large",position=Vector3.zero,rotation=Vector3.zero,interaction=interaction,traction=traction}
+ local spec={id="tree-large",asset=assetPath,position=Vector3.zero,rotation=Vector3.zero,interaction=interaction,traction=traction}
  local r=registry:add(m,spec); return registry,r,m
 end
 local registry,r,m=setup()
+do
+ local _,identified=setup(nil,nil,"Coaster/Flume/straight-hill-end-fixed")
+ local body=identified.bodies[1]
+ check(body.assetPath=="Coaster/Flume/straight-hill-end-fixed" and body.placementId=="tree-large"
+  and body.primitiveId==1,"world collision bodies retain asset, placement, and primitive identifiers")
+end
 do
  local slick=setup(nil,20)
  local _,support=slick:support(0,0,50)
@@ -235,7 +242,7 @@ do
   objects:reset()
   check(bridge.health==50 and bridge.motion.clock==0,"rematch restores initial HP and path phase")
  end
- local function simulate(objects,env,states,frames,commands,obstacle)
+ local function simulate(objects,env,states,frames,commands,obstacle,indexed)
   local rejected=0
   for _=1,frames do
    local bodies={}
@@ -245,17 +252,62 @@ do
     body.platform=platform
     table.insert(bodies,body)
    end
-   local obstacles=objects:obstacles()
+   local obstacles=if indexed then {} else objects:obstacles()
    if obstacle then table.insert(obstacles,obstacle) end
    local ok=objects:solveContacts(bodies,obstacles,dt,function(state,body) return Sim.platformTerrainBlocked(state,body,env) end,function(body)
     local state=body.state
     local height,_,_,_,_,_,platform=Env.pose(env,state.position,state.yaw,Components.get(state).Chassis)
     return if math.abs(state.position.Y-height)<.05 then platform else nil
-   end)
+   end,nil,indexed)
    if not ok then rejected+=1 end
    for _,body in bodies do Sim.reconcileGround(body.state,env,body.carryVelocity~=nil) end
   end
   return rejected
+ end
+ do
+  local function scene()
+   local objects,env=world()
+   local mover,deck=asset(objects,"bridge",Vector3.new(0,4,0),Vector3.new(10,2,20),{{0,0,0},{24,0,0}},10)
+   asset(objects,"repeat_bridge",Vector3.new(50,4,0),Vector3.new(10,2,20))
+   local rider=fixtureTank(Vector3.new(0,6,0),"Boomer")
+   return objects,env,mover,deck,rider
+  end
+  local old,oldEnv,oldMover,_,oldRider=scene()
+  local indexed,env,mover,deck,rider=scene()
+  indexed:buildSpatialIndex()
+  local wall=Contacts.box("stop",Vector3.new(13,0,0),.4,24,0,18)
+  local expected=simulate(old,oldEnv,{oldRider},100,nil,wall)
+  local rejects=simulate(indexed,env,{rider},100,nil,wall,true)
+  check(expected>0 and rejects==expected and (rider.position-oldRider.position).Magnitude<1e-7
+   and (mover:GetPivot().Position-oldMover:GetPivot().Position).Magnitude<1e-7,
+   "indexed transporter preserves carried motion and rejected sweeps")
+  local position=deck.geometry.position
+  local queried={}
+  indexed:queryContacts(position.X-1,position.X+1,position.Z-1,position.Z+1,queried)
+  check(#queried==1 and queried[1]==deck.body,"rejected movement retains the previous valid index member")
+  local _,added=asset(indexed,"added_bridge",Vector3.new(80,4,0),Vector3.new(10,2,20),nil,nil,nil,
+   {solid=true,destructible=true,hp=10,regenerates=true,regenerationDelay=0,fractions=Vector3.one})
+  check(indexed:spatialBodyCount()==3 and indexed:support(80,0,20)==6,"a placement added after staging is indexed")
+  indexed:impact({Instance=added.proxy},10,{})
+  check(indexed:spatialBodyCount()==2 and indexed:support(80,0,20)==nil,"destruction withdraws contact and support immediately")
+  indexed:stepRegeneration(dt)
+  check(indexed:spatialBodyCount()==3 and indexed:support(80,0,20)==6,"regeneration restores the same indexed primitives")
+  indexed:removeCollision(added)
+  check(indexed:spatialBodyCount()==2 and indexed:support(80,0,20)==nil,"removal clears the dynamic membership")
+  local repeated=indexed.records.repeat_bridge
+  local parent=repeated.model.Parent
+  repeated.model.Parent=nil
+  indexed:sync(repeated)
+  check(indexed:spatialBodyCount()==1 and indexed:support(50,0,20)==nil,"detached scenery cannot retain live static geometry")
+  repeated.model.Parent=parent
+  indexed:sync(repeated)
+  check(indexed:spatialBodyCount()==2 and indexed:support(50,0,20)==6,"reattached scenery recovers its existing static membership")
+  indexed:removeCollision(repeated)
+  check(indexed:spatialBodyCount()==1 and indexed:support(50,0,20)==nil,"removal refits the static tree without rebuilding it")
+  local metrics={}
+  indexed:drainSpatialStats(metrics)
+  check(metrics.staticIndexBuilds==1 and metrics.staticIndexInvalidations==3 and metrics.dynamicIndexUpdates>0,
+   "motion and membership maintenance remain incremental")
  end
  do
   local bridge,valley=world()
@@ -536,17 +588,19 @@ do
   local state={position=Vector3.zero,yaw=0,health=100,maxHealth=100}
   local chassis={Radius=1,HitboxHeight=.5,Hitbox=Vector3.new(2,1,2)}
   local maximum,entries=0,0
+  local motionStats={accumulate=true,movingPoseUpdates=0,terrainSampleQueries=0}
   for i=1,32 do
    objects.contactRuntime:begin()
    local body=collider.body("stationary",state,chassis)
    body.observeContact=runtime.observe
-   objects:solveContacts({body},objects:obstacles(),1/60,nil,function()end)
+   objects:solveContacts({body},objects:obstacles(),1/60,nil,function()end,motionStats)
    objects.contactRuntime:step(body,"alpha",i/60,1/60,function(_,hit,began,damage)
     maximum=math.max(maximum,hit.speed)
     if began and damage>0 then entries+=1 end
    end)
   end
   check(maximum>20 and entries==1,"authored moving collision reports relative speed once despite solver iterations")
+  check(motionStats.movingPoseUpdates>0,"optional diagnostics count moving world-object pose updates")
   local swinging=Objects.new()
   local blade=model()
   local bladePivot=CFrame.new(Vector3.zero)
@@ -744,6 +798,71 @@ do
  check(not Audio.terrainOverlap(flat,flat,half,height,false),"a trigger above the terrain stays off")
  local corner=CFrame.new(0,math.sqrt(2),0)*CFrame.Angles(0,0,math.pi/4)
  check(Audio.terrainOverlap(corner,corner,Vector3.one,height,false),"a rotated block triggers on corner-to-ground contact")
+ do
+  local globalBodies={{id="world:global:1"},{id="world:shared"}}
+  local addedBodies={{id="world:shared"},{id="world:added:1"}}
+  local visualBodies={{id="world:visual"}}
+  local diagnostics=CollisionDiagnostics.collect({
+   worldId="snowy_mountain",worldName="Snowy Mountain",worldRevision=7,
+   gameId="koth",gameName="King of the Mountain",gameRevision=4,globalObjectCount=3,
+   gameObjectAdditionIds={added=true},gameObjectOverrideIds={global=true},gameObjectExclusionIds={"removed"},
+   resolvedObjectCount=4,markerCount=6,objectiveCount=2,
+  },{
+   {id="global",objectType="Building",assetId="asset.house",assetPath="Winter/house",assetSource="Winter"},
+   {id="added",objectType="Platform",assetId="asset.platform",assetPath="Arena/platform",assetSource="Arena"},
+   {id="visual",objectType="Prop",assetId="asset.visual",assetPath="Arena/visual",assetSource="Arena"},
+   {id="terrain_shape",objectType="DrawnShape",shape={},terrainSettings={}},
+  },{
+   records={
+    global={solid=true,destroyed=false,bodies=globalBodies},
+    added={solid=true,destroyed=false,motion={},destructible=true,bodies=addedBodies},
+    visual={solid=false,destroyed=false,bodies=visualBodies},
+   },
+   obstacles=function()
+    return {globalBodies[1],globalBodies[2],addedBodies[1],addedBodies[2]}
+   end,
+  })
+  check(diagnostics.liveCollisionBodies==4 and diagnostics.generatedBodies==5,
+   "world collision report separates live solver bodies from non-solid generated geometry")
+  check(diagnostics.uniqueBodyIds==4 and diagnostics.duplicateBodyIds==1
+   and diagnostics.liveUniqueBodyIds==3 and diagnostics.liveDuplicateBodyIds==1,
+   "world collision report identifies duplicate body IDs in generated and live records")
+  check(diagnostics.solidBodies==4 and diagnostics.nonSolidBodies==1 and diagnostics.staticBodies==3
+   and diagnostics.movingBodies==2 and diagnostics.destructibleBodies==2,
+   "world collision report aggregates solid, motion, and destructibility body counts")
+  check(diagnostics.terrainFollowingShapes==1 and diagnostics.terrainFollowingShapeBodies==0
+   and diagnostics.generatedTerrainBodies==0 and diagnostics.paintGeometryBodies==0
+   and diagnostics.objectiveVisualizationBodies==0 and diagnostics.gameplayMarkerBodies==0,
+   "world collision report distinguishes terrain-following visuals from registered collision bodies")
+  check(#diagnostics.topGroups>0 and diagnostics.topGroups[1].scope=="Global/game-override"
+   and #diagnostics.topObjects==2 and diagnostics.topObjects[1].id=="added",
+   "world collision report groups by source and ranks per-object body contributors")
+  local lines=table.concat(CollisionDiagnostics.lines(diagnostics),"\n")
+  check(string.find(lines,"world id=snowy_mountain",1,true)
+   and string.find(lines,"game-additions=1",1,true)
+   and string.find(lines,"gameplay-marker=0",1,true),
+   "world collision report includes identity, composition, and visual-source counts")
+  local manySpecs,manyRecords,manyBodies={},{},{}
+  for index=1,14 do
+   local id="fixture"..index
+   local body={id="fixture-body"..index}
+   table.insert(manySpecs,{id=id,objectType="Fixture"..index,assetId="fixture."..index,assetSource="Fixture"})
+   manyRecords[id]={solid=true,bodies={body}}
+   table.insert(manyBodies,body)
+  end
+  local printed={}
+  local savedPrint=print
+  print=function(line) table.insert(printed,line) end
+  CollisionDiagnostics.report({},manySpecs,{records=manyRecords,obstacles=function() return manyBodies end})
+  print=savedPrint
+  local groupLines=0
+  for _,line in printed do
+   if string.find(line,"] group source=",1,true) then groupLines+=1 end
+  end
+  local reportLines=table.concat(printed,"\n")
+  check(groupLines==12 and string.find(reportLines,"aggregate groups=14 showing=12 omitted=2",1,true),
+   "world collision report bounds aggregate output and reports omitted groups")
+ end
  mt.__index=oldIndex
 end
 CFrame.new=saveNew; CFrame.Angles=saveAngles; CFrame.lookAt=saveLookAt

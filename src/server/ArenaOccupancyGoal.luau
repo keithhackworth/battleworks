@@ -62,10 +62,11 @@ function Goal.minimum(params,zones)
  return if params.condition=="Any" then 1 elseif params.condition=="DistinctZones" then math.max(#zones,params.minimum) else params.minimum
 end
 
-function Goal.event(ctx,goal,state,event,subject)
+function Goal.event(ctx,goal,state,event,subject,metrics)
  if event.kind~="OccupancySample" then return end
  local sample=event.details
  if not sample or type(sample.serial)~="number" or sample.serial<=(state.lastSample or 0) then return end
+ if metrics then metrics.objectiveGoalStateWrites+=10 end
  state.lastSample=sample.serial
  local params=goal.parameters
  local eligible=state.eligible

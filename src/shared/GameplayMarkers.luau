@@ -1,6 +1,8 @@
+local Teams=require(script.Parent.ArenaTeams)
 local Data=require(script.Parent.ArenaData)
 local Catalog=require(script.Parent.ComponentCatalog)
 local Starts=require(script.Parent.SpecificTankStart)
+local ContactEffects=require(script.Parent.AssetContactEffects)
 local Markers={}
 Markers.raceRecoveryDistance=25
 local team={label="Team ID",kind="id",default="alpha"}
@@ -11,9 +13,9 @@ local function number(label,default,min,max,integer)
  return {label=label,kind="number",default=default,min=min,max=max,integer=integer}
 end
 
-local zoneWidth=number("Zone width",24,1,1000)
+local zoneWidth=number("Zone width",24,1,2000)
 local zoneHeight=number("Zone height",12,1,500)
-local zoneDepth=number("Zone depth",24,1,1000)
+local zoneDepth=number("Zone depth",24,1,2000)
 local tiltX={label="Tilt X",kind="number",min=-360,max=360,optional=true}
 local tiltZ={label="Tilt Z",kind="number",min=-360,max=360,optional=true}
 local elevation={label="Support elevation (blank for terrain)",kind="number",min=-2000,max=2000,optional=true}
@@ -41,10 +43,16 @@ Markers.types={
   modeId=mode,width=zoneWidth,depth=zoneDepth,height=zoneHeight,pitch=tiltX,roll=tiltZ,
   bottomOffset=number("Bottom offset from support",0,-1000,1000)}},
  ObjectiveZone={label="Objective zone",placement="terrain",shape="zone",color={202,139,242},fields={group=group,modeId=mode,team={label="Team ID",kind="id",optional=true},radius=number("Legacy radius",12,1,100),pitch=tiltX,roll=tiltZ,
-  width={label="Zone width",kind="number",min=1,max=1000,optional=true},
+  width={label="Zone width",kind="number",min=1,max=2000,optional=true},
   height={label="Zone height",kind="number",min=1,max=500,optional=true},
-  depth={label="Zone depth",kind="number",min=1,max=1000,optional=true}}},
+  depth={label="Zone depth",kind="number",min=1,max=2000,optional=true}}},
 }
+
+for _,kind in {"ScoringZone","OccupancyZone","ObjectiveZone"} do
+ local fields=Markers.types[kind].fields
+ fields.verticalMode={label="Vertical positioning",kind="enum",values={"Absolute","TerrainRelative"},optional=true,default="Absolute"}
+ if not fields.bottomOffset then fields.bottomOffset={label="Bottom offset from support",kind="number",min=-1000,max=1000,optional=true} end
+end
 
 for _,kind in Markers.order do
  local fields=Markers.types[kind].fields
@@ -52,9 +60,7 @@ for _,kind in Markers.order do
 end
 
 function Markers.teamColor(team)
- local hue=0
- for index=1,#team do hue=(hue*31+team:byte(index))%360 end
- return Color3.fromHSV(hue/360,.67,.95)
+ return Teams.color(team)
 end
 
 function Markers.spawnXZ(marker,index)
@@ -166,6 +172,10 @@ function Markers.isArenaZone(marker)
  return marker and (marker.kind=="ScoringZone" or marker.kind=="OccupancyZone" or marker.kind=="ObjectiveZone")
 end
 
+function Markers.terrainRelative(marker)
+ return Markers.isArenaZone(marker) and marker.properties.verticalMode=="TerrainRelative"
+end
+
 function Markers.scoringZoneSize(marker)
  local p=marker.properties
  local diameter=(p.radius or 12)*2
@@ -215,6 +225,7 @@ function Markers.set(marker,key,value)
   value=assert(tonumber(value),"Invalid "..field.label)
  end
  assert((value==nil and field.optional) or (field.kind=="id" and Data.id(value))
+  or (field.kind=="enum" and table.find(field.values,value)~=nil)
   or (field.kind=="text" and type(value)=="string" and #value<=120 and not value:find("%c"))
   or (field.kind=="number" and Data.finite(value) and value>=field.min and value<=field.max and (not field.integer or value%1==0)),
   "Invalid "..field.label)
@@ -228,10 +239,14 @@ function Markers.validate(document,ids)
  assert(gameplay.nextInstance==nil or (Data.finite(gameplay.nextInstance) and gameplay.nextInstance>=1 and gameplay.nextInstance<=1000000000 and gameplay.nextInstance%1==0),"Invalid instance sequence")
  Data.array(Markers.list(document),512)
  for _,marker in Markers.list(document) do
-  Data.keys(marker,{kind=true,id=true,name=true,heading=true,position=true,properties=true,team=true,group=true,modeId=true,capacity=true})
+  Data.keys(marker,{kind=true,id=true,name=true,heading=true,position=true,properties=true,team=true,group=true,modeId=true,capacity=true,contactEffects=true})
   assert(Data.id(marker.id) and not ids[marker.id],"Invalid or duplicate marker ID")
   if marker.name~=nil then Data.text(marker.name,100,true) end
   ids[marker.id]=true
+  if marker.contactEffects~=nil then
+   assert(marker.kind=="ScoringZone","Contact Effects require a scoring zone")
+   ContactEffects.validate(marker.contactEffects)
+  end
   local fields=assert(Markers.types[marker.kind] and Markers.types[marker.kind].fields,"Unknown gameplay marker type")
   Data.array(marker.position,3)
   assert(#marker.position==3 and Data.finite(marker.position[1]) and (Markers.types[marker.kind].placement=="terrain" and marker.position[2]==0) and Data.finite(marker.position[3]),"Marker must be anchored to terrain")

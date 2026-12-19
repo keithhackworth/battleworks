@@ -2,6 +2,10 @@
 
 ## Save worker and recovery acceptance
 
+To import into a saved world, open it in Global, choose **File → Import JSON**, paste the document, and confirm **Import into World**. The import stages the replacement in the editor. Save uses the opened world’s ID, source identity, and acknowledged revision. Global-only JSON keeps existing named games and defaults. An authoring envelope supplies replacements for those configurations. The confirmation identifies the scope, and a failed flush or stale revision protects the saved world from overwrite.
+
+Save and Save & Play use the current world's internal ID. New drafts receive one automatically. Save As allocates a separate ID and retains it on retry. The optional World name field edits the display name. A blank field keeps the current name.
+
 The server-only atomic authoring adapter stores an isolated owner record with per-world revisions, ID tombstones and the latest-write receipt. Its limits are 99 worlds and 3 MB per owner record. Legacy worlds load as authoring revision zero while retaining the legacy source revision. Each committed adapter write uses one atomic update and the first write also reads the checked baseline.
 
 Run one save worker over detached snapshots. New World drafts and reopened saves debounce committed changes by 500 ms. Initial scratch drafts and imports begin autosaving after explicit Save. Undo and redo schedule saves through the same worker. Explicit Save remains available.

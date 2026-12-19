@@ -60,6 +60,16 @@ do
  assert(match:restart() and match.scores.alpha==0 and stat(match,"enemy").deaths==0)
 end
 do
+ local mode=Data.copy(builtin.mode)
+ mode.rules.enemyScore=0
+ mode=registry:normalize(mode)
+ assert(mode.rules.enemyScore==0,"Zero destruction points survive rule normalization")
+ local match=start(mode.rules)
+ assert(destroy(match,"enemy","pilot","Weapon"))
+ assert(match.scores.alpha==0 and match.individualScores.pilot==0 and stat(match,"pilot").kills==1,
+  "Zero destruction points preserve kill statistics without increasing scores")
+end
+do
  local match=start({friendlyFire=true,friendlyPenalty=2,spawnProtection=0})
  assert(match:hook("canDamage","pilot","ally"))
  assert(destroy(match,"ally","pilot","Weapon") and match.scores.alpha==-2)
@@ -113,6 +123,39 @@ do
  assert(Safety.clear(slot,grid,settings,nil,{occupied}),"race grid accepts side-by-side rectangular clearance")
  occupied.state.position=Vector3.new(3,0,0)
  assert(not Safety.clear(slot,grid,settings,nil,{occupied}),"race grid still rejects hull overlap")
+end
+do
+ local slot={tank={assembly=require("VehicleAssemblies").Boomer}}
+ local Geometry=require("WorldObjectGeometry")
+ local Deployment=require("SpecificTankDeployment")
+ local deck={id="bridge",heading=0,box=Geometry.from({0,10,0},{0,0,0},{60,2,6},1)}
+ local objects=Deployment.geometry({deck})
+ local settings={width=200,depth=200}
+ for _,x in {-16,0,16} do
+  local pose={x=x,y=11.99,z=0,yaw=0,elevated=true}
+  assert(Safety.clear(slot,pose,settings,objects,{}),"runtime accepts each aligned group start on a fitted deck, including rounding")
+  pose.yaw=math.rad(45)
+  assert(not Safety.clear(slot,pose,settings,objects,{}),"a rotated hull extending past the deck is unsafe")
+ end
+ for _,angle in {.5,2,12} do
+  local box=Geometry.from({0,10,0},{0,0,angle},{60,2,12},1)
+  local sloped=Deployment.geometry({{id="sloped_bridge",heading=0,box=box}})
+  local y=Geometry.support(box,0,0,math.huge)
+  for _,x in {-16,0,16} do
+   local pose=table.freeze({x=x,y=y,z=0,yaw=0,elevated=true,supportAnchor={x=0,y=y,z=0}})
+   local clear,resolved=Safety.clear(slot,pose,settings,sloped,{})
+   assert(clear and math.abs(resolved.y-Geometry.support(box,x,0,math.huge))<.001,
+    "each tank follows the surface even when the group's common anchor height differs")
+   assert(pose.y==y,"resolving a spawn must not modify the pinned marker pose")
+  end
+ end
+ local tilted=Geometry.from({0,10,0},{0,0,5},{60,2,12},1)
+ local top=Geometry.support(tilted,0,0,math.huge)
+ local barrier=Geometry.from({16,Geometry.support(tilted,16,0,math.huge),0},{0,0,0},{2,5,2},1)
+ local obstructed=Deployment.geometry({{id="deck",heading=0,box=tilted},{id="barrier",heading=0,box=barrier}})
+ local pose={x=16,y=top,z=0,yaw=0,elevated=true,supportAnchor={x=0,y=top,z=0}}
+ assert(not Safety.clear(slot,pose,settings,obstructed,{}),"a separate obstacle on the sloped deck still blocks deployment")
+
 end
 do
  local match=start({environmentKills=true,environmentPoints=3,environmentLastAttacker=true,environmentCreditWindow=1,spawnProtection=0},
@@ -362,6 +405,87 @@ do
  match:emit({matchId=match.config.id,run=match.run,round=match.round,kind="TankRespawned",participant="pilot"})
  enter("pilot","a");enter("pilot","a")
  assert(match.scores.alpha==3,"After respawn, the first valid endpoint establishes a new start")
+
+ -- A tank deployed inside an endpoint starts its first leg immediately.
+ match=race(alternating,nil,{north={"a","b"}})
+ sessions=Sessions.new({})
+ sessions.matches[match.config.id]=match
+ match.checkpointVolumes={
+  {id="a",center=Vector3.new(0,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+  {id="b",center=Vector3.new(20,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+ }
+ tank={arenaMatchId=match.config.id,arenaParticipant="pilot",arenaLife=1,state={health=100}}
+ local start,finish=Vector3.new(0,1.5,0),Vector3.new(20,1.5,0)
+ sessions:checkpoints(tank,start,start)
+ sessions:flushEvents()
+ assert(match.scores.alpha==0,"Starting inside a checkpoint establishes progress without scoring")
+ sessions:checkpoints(tank,start,finish)
+ sessions:flushEvents()
+ assert(match.scores.alpha==1,"The first trip from a spawn inside A to B scores")
+ sessions:checkpoints(tank,finish,start)
+ sessions:flushEvents()
+ assert(match.scores.alpha==2,"The return leg scores independently")
+ local otherTank={arenaMatchId=match.config.id,arenaParticipant="other",arenaLife=1,state={health=100}}
+ sessions:checkpoints(otherTank,finish,start)
+ sessions:flushEvents()
+ assert(match.scores.bravo==1,"Starting at the reverse endpoint and crossing in the first step also scores")
+
+ -- An ordinary crossing immediately after deployment must count as well.
+ match=race(alternating,nil,{north={"a","b"}})
+ sessions.matches[match.config.id]=match
+ local trace={}
+ match.host.checkpointTrace=function(kind,detail) table.insert(trace,{kind=kind,detail=detail}) end
+ match.checkpointVolumes={
+  {id="a",center=Vector3.new(0,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+  {id="b",center=Vector3.new(20,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+ }
+ tank={arenaMatchId=match.config.id,arenaParticipant="pilot",arenaLife=1,state={health=100}}
+ sessions:checkpoints(tank,Vector3.new(-3,1.5,0),start)
+ sessions:flushEvents()
+ assert(match.scores.alpha==0)
+ sessions:checkpoints(tank,start,finish)
+ sessions:flushEvents()
+ assert(match.scores.alpha==1,"Entering the first checkpoint immediately when active counts toward the first traversal")
+ local traced={}
+ for _,entry in trace do traced[entry.kind]=true end
+ assert(traced.CheckpointFirstSample and traced.CheckpointCrossed and traced.CheckpointAccepted and traced.CheckpointSequenceCompleted and traced.ScoreChanged,
+  "Studio trace includes the actual first-stage detection, progression, and scoring")
+ local elevatedTank={arenaMatchId=match.config.id,arenaParticipant="other",arenaLife=1,state={health=100}}
+ sessions:checkpoints(elevatedTank,Vector3.new(-3,8,0),Vector3.new(0,8,0))
+ assert(trace[#trace].kind=="CheckpointHeightMiss" and trace[#trace].detail.checkpoint=="a",
+  "A horizontal crossing outside the checkpoint height is diagnosed without granting progress")
+
+ -- Ice Bridges has separate team routes whose endpoint volumes overlap.
+ local overlapping=Data.copy(alternating)
+ overlapping.goals[1].scope="TeamA"
+ overlapping.goals[1].objectives={"north"}
+ overlapping.goals[1].parameters.completeGoal=true
+ local otherGoal=Data.copy(overlapping.goals[1])
+ otherGoal.id="other_bridges";otherGoal.scope="TeamB";otherGoal.objectives={"south"}
+ table.insert(overlapping.goals,otherGoal)
+ match=race(registry:normalize(overlapping),nil,{north={"a","b"},south={"e","d"}})
+ sessions.matches[match.config.id]=match
+ match.checkpointVolumes={
+  {id="a",center=Vector3.new(0,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+  {id="d",center=Vector3.new(-1,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+  {id="b",center=Vector3.new(20,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+  {id="e",center=Vector3.new(21,2,0),half=Vector3.new(2,2,2),cosine=1,sine=0},
+ }
+ local function moveThrough(participant,positions)
+  local driver={arenaMatchId=match.config.id,arenaParticipant=participant,arenaLife=1,state={health=100}}
+  for i=2,#positions do
+   sessions:checkpoints(driver,Vector3.new(positions[i-1],1.5,0),Vector3.new(positions[i],1.5,0))
+   sessions:flushEvents()
+  end
+ end
+ moveThrough("pilot",{-5,-2.5,-1.5,0,5,16,17.5,18.5,20,25})
+ assert(match.scores.alpha==1 and match.scores.bravo==0,
+  "An unrelated overlapping Alpha marker cannot hide the assigned checkpoint on the first crossing")
+ moveThrough("other",{25,21.5,20.5,19,15,3,1.5,.5,-1,-5})
+ assert(match.scores.alpha==1 and match.scores.bravo==1,
+  "Both teams score on their first trip with separate overlapping routes")
+ moveThrough("pilot",{25,21,20,15,3,1,0,-5})
+ assert(match.scores.alpha==2,"The scored endpoint starts the return leg even when other routes overlap")
 
  local circular=Data.copy(mode)
  circular.goals[1].parameters.repetition="Circular"

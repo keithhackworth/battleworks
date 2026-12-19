@@ -25,12 +25,12 @@ function State:snapshot()
   scoped=self.historyCodec and self.historyCodec.encode(self.document)}
 end
 function State:restore(snapshot) self.document=copy(snapshot.document); self.selection=copy(snapshot.selection);self.pins=copy(snapshot.pins or {}) end
-function State:record(before)
+function State:record(before, deferNotify)
  local current=self.historyCodec and self.historyCodec.encode(self.document)
  if if current then equal(before.scoped,current) else equal(before.document,self.document) then return false end
  table.insert(self.past,{document=if self.historyCodec then nil else copy(before.document),scoped=copy(before.scoped),pins=copy(before.pins or {})}); if #self.past>self.limit then table.remove(self.past,1) end
  self.historyVersion=(self.historyVersion or 0)+1
- table.clear(self.future); if self.onChange then self.onChange() end; return true
+ table.clear(self.future); if self.onChange and not deferNotify then self.onChange() end; return true
 end
 function State:change(fn)
  local before=self:snapshot(); local ok,err=pcall(fn)
@@ -91,7 +91,7 @@ function State:sealInstanceSequence()
  self.document.gameplay.nextInstance=self.nextInstance
 end
 function State.defaultSolid(item)
- return item.solid==true or (item.collider~=nil and item.collider.explicitCollision==true)
+ return not item.zone and not Audio.isAsset(item.model) and type(item.collider)=="table"
 end
 function State:add(item,position,bounds,scale,deferHistory,placement)
  assert(#self.document.objects<512,"Object limit: 512")

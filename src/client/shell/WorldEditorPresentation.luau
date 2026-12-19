@@ -163,7 +163,8 @@ function Presentation.install(view, context, ui)
 	put(groups.Physics, {view.fieldLabels.hp, view.fields.hp, view.regenerates, view.regenerationLabel,
 		view.regenerationDelay, view.assetTractionLabel, view.assetTraction, view.influences})
  view.contactToggle.Parent=groups.Physics
- for _,row in view.contactButtons do row.control.Parent=groups.Physics end
+ local contactControls={view.contactToggle}
+ for _,row in view.contactButtons do row.control.Parent=groups.Physics;table.insert(contactControls,row.control) end
  view.durabilityToggle.Parent=groups.Physics;view.durabilityPreview.Parent=groups.Physics
  view.destructionBehavior.Parent=groups.Physics;view.startingHealthToggle.Parent=groups.Physics
  for _,choice in view.behaviorChoices do choice.Parent=groups.Physics end
@@ -172,7 +173,12 @@ function Presentation.install(view, context, ui)
  view.damageSources.Parent=groups.Physics;view.damageSourceDefaults.Parent=groups.Physics
  for _,choice in view.damageSourceChoices do choice.Parent=groups.Physics end
  for _,row in view.durabilityFields do row.label.Parent=groups.Physics;row.field.Parent=groups.Physics end
- for _,row in view.contactFields do row.label.Parent=groups.Physics;row.field.Parent=groups.Physics end
+ for _,row in view.contactFields do
+  row.label.Parent=groups.Physics;row.field.Parent=groups.Physics
+  table.insert(contactControls,row.label);table.insert(contactControls,row.field)
+ end
+ local contactOrders={}
+ for _,control in contactControls do contactOrders[control]=control.LayoutOrder end
 	for _, row in pairs(view.soundFields) do row.label.Parent, row.field.Parent = groups.Sound, groups.Sound end
 	for _, row in pairs(view.spinFields) do row.label.Parent, row.field.Parent = groups.Motion, groups.Motion end
 	for _, row in pairs(view.waypointFields) do row.label.Parent, row.field.Parent = groups.Motion, groups.Motion end
@@ -341,8 +347,8 @@ function Presentation.install(view, context, ui)
 
 	local contextPanels, actionGrids, subPanels, subGrids = {}, {}, {}, {}
 	local sectionHeaders = {}
-	local terrainIcons = {"raise", "lower", "smooth", "flatten", "ravine", "tunnel"}
-	local terrainOperations = {view.terrainTools.Raise, view.terrainTools.Lower, view.terrainTools.Smooth,
+	local terrainIcons = {"terrain", "raise", "lower", "smooth", "flatten", "ravine", "tunnel"}
+	local terrainOperations = {view.terrainTools["No Change"], view.terrainTools.Raise, view.terrainTools.Lower, view.terrainTools.Smooth,
 		view.terrainTools.Flatten, view.surfaceTools["Carve Ravine"], view.surfaceTools.Tunnel}
 	local extraTerrain = {view.tunnelNew, view.tunnelNext, view.tunnelDelete}
 	quickGroups.Terrain = terrainOperations
@@ -350,7 +356,7 @@ function Presentation.install(view, context, ui)
 		Skin.button(view, control, if i > 2 then {swatch = i - 2, size = 11} else {size = 12})
 	end
 	for i, control in ipairs(terrainOperations) do
-		if i == 5 then control.Text = "Ravine" end
+		if control == view.surfaceTools["Carve Ravine"] then control.Text = "Ravine" end
 		Skin.button(view, control, {icon = terrainIcons[i], size = 10})
 	end
 	local function section(name, suffix, controls)
@@ -894,7 +900,7 @@ function Presentation.install(view, context, ui)
 		bindTooltip(control, record[4] or record[3])
 	end
 	for i, control in ipairs(terrainOperations) do
-		bindTooltip(control, ({"Raise", "Lower", "Smooth", "Flatten", "Carve Ravine", "Tunnel"})[i])
+		bindTooltip(control, ({"No Change · paint without changing elevation", "Raise", "Lower", "Smooth", "Flatten", "Carve Ravine", "Tunnel"})[i])
 	end
 	local commands = panel(view.left, "CommonCommands")
 	local deleteCommand = button(commands, "Delete", "Delete")
@@ -925,9 +931,16 @@ function Presentation.install(view, context, ui)
 	for i, key in keys do
 		local label = text(groups.Placement, key .. "MarkerLabel", properties[key].label, 21)
 		label.LayoutOrder = 100 + i * 2
-		local field = make("TextBox", groups.Placement, {Name=key.."MarkerField", Size=UDim2.new(1,-8,0,26),
-			Text="", ClearTextOnFocus=false, LayoutOrder=101+i*2, Font=Skin.font})
-		Skin.field(view,field)
+		local field
+		if key=="verticalMode" then
+			field=Controls.button(groups.Placement,"Absolute","Secondary")
+			field.Name=key.."MarkerField";field.AutomaticSize=Enum.AutomaticSize.None
+			field.Size=UDim2.new(1,0,0,Style.metrics.control);field.LayoutOrder=101+i*2
+		else
+			field=make("TextBox", groups.Placement, {Name=key.."MarkerField", Size=UDim2.new(1,-8,0,26),
+				Text="", ClearTextOnFocus=false, LayoutOrder=101+i*2, Font=Skin.font})
+			Skin.field(view,field)
+		end
 		view.markerFields[key]={label=label,field=field}
 	end
 
@@ -1084,6 +1097,11 @@ function Presentation.install(view, context, ui)
 		view.transformSpace.Parent=if toolMode=="Rotate" and not zone then groups.Rotation else groups.Placement
 		view.transformSpace.Visible=(primitive or zone) and (toolMode=="Move" or toolMode=="Rotate")
 		local start = current == "Start"
+		local markerContact=start and selection and selection.kind=="ScoringZone"
+		for _,control in contactControls do
+			control.Parent=if markerContact then groups.Placement else groups.Physics
+			control.LayoutOrder=contactOrders[control]+(if markerContact then 400 else 0)
+		end
 		local fitMode = if zone or raceMarkerResize then nil else ({Move="Move",Resize="Stretch",Scale="Scale"})[toolMode]
 		local clipboard = not zone and not raceMarkerResize and (toolMode == "Resize" or toolMode == "Scale")
 		for name, control in pairs(view.fitButtons) do control.Visible = name == fitMode end
@@ -1145,10 +1163,11 @@ function Presentation.install(view, context, ui)
     and (not raceMarkerResize or key=="width" or key=="depth" or key=="height")
     and (not zone or (toolMode~="Resize" and toolMode~="Scale"
      and (toolMode~="Rotate" or key=="pitch" or key=="roll")
-     and (toolMode~="Move" or key=="elevation")))
+     and (toolMode~="Move" or key=="elevation" or key=="bottomOffset" or key=="verticalMode")))
+    and not (key=="elevation" and Markers.terrainRelative(selection))
 			record.field.Visible = visible==true
 			record.label.Visible = visible==true
-			if visible then record.label.Text=definition.fields[key].label end
+			if visible then record.label.Text=if key=="bottomOffset" and Markers.terrainRelative(selection) then "Bottom offset from terrain" else definition.fields[key].label end
 		end
 		self.brushPanel.Visible = current == "Terrain"
 		self.configureSpecificTank.Visible=start and selection~=nil and selection.kind=="SpecificTankStart"
@@ -1239,10 +1258,11 @@ function Presentation.install(view, context, ui)
 		local contextualTop = stripTop + 31
 		local contextualHeight = math.max(0, available - contextualTop)
 		local subWidth = math.max(0, left - 15)
-		local terrainHeight = math.min(92, math.max(34, contextualHeight - materialHeight - 18))
-		local function terrainSection(grid)
-			grid.CellSize = UDim2.fromOffset(math.floor((subWidth - 8) / 3), math.max(14, math.floor((terrainHeight - 9) / 2)))
-		end
+		local terrainColumns = if compact then 2 else 3
+		local terrainRows = math.ceil(#terrainOperations / terrainColumns)
+		local terrainCellHeight = 40
+		local terrainContentHeight = terrainRows * (terrainCellHeight + 4)
+		local terrainHeight = math.min(terrainContentHeight, math.max(34, contextualHeight - materialHeight - 18))
 		for name, controls in pairs(subPanels) do
 			local hasOperations = contextPanels[name] ~= nil
 			local availableHeight = if hasOperations then math.floor(contextualHeight * 0.38)
@@ -1265,7 +1285,9 @@ function Presentation.install(view, context, ui)
 				local listTop = sectionTop + 24 + buttonHeight
 				area(controls, 0, listTop, left, available - listTop)
 			elseif name == "Terrain" then
-				terrainSection(actionGrids[name])
+				actionGrids[name].CellSize = UDim2.fromOffset(math.floor((subWidth - (terrainColumns - 1) * 4) / terrainColumns), terrainCellHeight)
+				controls.ScrollingDirection = Enum.ScrollingDirection.Y
+				controls.ScrollingEnabled = terrainContentHeight > terrainHeight
 				area(controls, 0, sectionTop + 18, left, terrainHeight)
 				local tailTop = sectionTop + 19 + terrainHeight
 				area(tunnelHeader, 3, tailTop, left - 6, 18)

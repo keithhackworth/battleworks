@@ -24,6 +24,31 @@ do
  local noHit=Alignment.choose(profile,size,function()return false end)
  check(not noHit,"a native mesh with no reliable ray hits does not receive a guessed correction")
 end
+do
+ local profile={fit="faces",sourceSize={1,1,4},faces={}}
+ for i=1,12 do
+  local z=(i-6)*.04
+  table.insert(profile.faces,{{-.1,z,z},{-.1,z+.01,z+.01},{.1,z,z}})
+ end
+ local axes=Alignment.choose(profile,Vector3.new(1,1,4),function(p,normal)
+  return p[1]<0 and normal.Z>0
+ end)
+ check(axes and axes[1]==1 and axes[3]==-3,"native slope distinguishes reversed ends when nearby hit positions alone tie")
+end
+do
+ local center={0,0,0}
+ local ring={{-0.5,0,-0.5},{-0.5,0,0.5},{0.5,0,0.5},{0.5,0,-0.5}}
+ local profile={fit="faces",sourceSize={4,1,4},faces={},bases={}}
+ for i,a in ring do
+  table.insert(profile.faces,{center,a,ring[i%#ring+1]})
+  table.insert(profile.bases,-.25)
+ end
+ local axes,_,status=Alignment.choose(profile,Vector3.new(4,1,4),function()return true end)
+ check(axes and status=="symmetric","equal native scores with equivalent primitives verify as symmetric")
+ profile.bases[1]=-.4
+ local distinct,_,reason=Alignment.choose(profile,Vector3.new(4,1,4),function()return true end)
+ check(not distinct and reason=="ambiguous","asymmetric underside prevents a false symmetric match")
+end
 -- Production codec exercises native-sized chunk bounds and missing replication.
 do
  local raw=string.rep("x",Codec.Limit-1).."界"..string.rep("x",Codec.Limit+17);local oldFactory=Instance.new
@@ -60,6 +85,10 @@ for _,item in bulkItems do
  local walls=0
  for _,body in record.bodies do if body.surface.wall then walls+=1 end end
  check(walls>0,"actual side faces remain obstacles, including thin fence walls")
+ if item.model=="Surburban/fence" then
+  check(#c.faces==18 and walls==52 and objects:spatialBodyCount()==70,
+   "the shared index keeps all 70 primitives of the Snowy Mountain fence profile")
+ end
  -- A raised deck's underside remains above ground; it must not acquire the
  -- former base-to-top collision column.
  local raised=0

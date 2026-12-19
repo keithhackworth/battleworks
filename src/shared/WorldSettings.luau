@@ -12,6 +12,7 @@ local Tunnel=require(script.Parent.WorldTunnel)
 local Heightfield=require(script.Parent.WorldHeightfield)
 local Traversal=require(script.Parent.TerrainTraversal)
 local Markers=require(script.Parent.GameplayMarkers)
+local ZoneGeometry=require(script.Parent.GameplayZoneGeometry)
 local defaultChassis=require(script.Parent.ComponentCatalog)["chassis.standard"].Properties
 function Settings.deepWater(v,p,chassis)
  if not v.terrain or not v.terrain.water then return false end
@@ -67,6 +68,29 @@ function Settings.blocked(position,body,radius)
  local dx,dz=position.X-p.X,position.Z-p.Z; local c,s=math.cos(yaw),math.sin(yaw)
  return math.abs(c*dx-s*dz)<body.halfX+radius and math.abs(s*dx+c*dz)<body.halfZ+radius
 end
+-- Follow a selected walkable plane when sampling another point on the deck.
+-- The local tolerance selects the intended floor without jumping to a higher
+-- overhang or dropping through a hole to a lower level.
+function Settings.spawnSurface(support,x,z,height,reference)
+ local expected=if reference then Geometry.planeHeight(reference,x,z) else height
+ if not expected then return nil end
+ local y,surface=support(x,z,expected+.5)
+ if y and math.abs(y-expected)<=.5 then return y,surface end
+end
+
+-- Check the oriented hull footprint on the authored support plane.
+function Settings.spawnSupportOffsets(chassis,yaw)
+ local halfWidth,halfLength=chassis.CollisionWidth/2,chassis.CollisionLength/2
+ local c,s=math.cos(yaw),math.sin(yaw)
+ local offsets={}
+ for _,x in {0,-halfWidth,halfWidth} do
+  for _,z in {0,-halfLength,halfLength} do
+   table.insert(offsets,Vector2.new(c*x+s*z,-s*x+c*z))
+  end
+ end
+ return offsets
+end
+
 function Settings.elevatedSupport(bodies,x,y,z)
  for _,offset in {{0,0},{-6,0},{6,0},{0,-6},{0,6}} do
   local supported=false
@@ -196,6 +220,9 @@ function Settings.sandboxSpawn(v,kind,index,bodies,anchor,chassis)
    end
   end
   local position=Vector3.new(x,y,z)
+  for _,volume in v.sandboxZoneHazards or {} do
+   if ZoneGeometry.contains(volume,position) then return end
+  end
   for _,body in bodies do if not body.plane and Settings.spawnBlocked(position,body,radius,elevation~=nil) then return end end
   return position,-math.rad(heading)
  end

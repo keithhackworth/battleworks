@@ -79,8 +79,7 @@ After source sync, credential setup and restart, open World Editor → Export JS
 paste the backup into the JSON box and click **Import JSON (replaces draft)**.
 Valid imports preserve hierarchical references, height/tilt and properties,
 rebuild the private scene and clear previous history. Invalid imports keep the
-current draft intact. Then use My Worlds → Save. Change World ID if making a
-separate copy. Keep the JSON as an independent backup.
+current draft intact. Then use My Worlds → Save, or use File → Save As to make a separate copy. Keep the JSON as an independent backup.
 
 ## Storage behavior
 
@@ -93,7 +92,7 @@ separate copy. Keep the JSON as an independent backup.
   JSON import can deliberately transfer your own draft for now.
 - 99 worlds/player/namespace, 512 objects and 260 KB/document, 3 MB/profile.
   Updating requires the known revision. Open a saved world before editing it;
-  change World ID for a separate slot.
+  use File → Save As for a separate slot.
 - Failed writes never show success. Retrying an identical save reuses its request
   ID to recover from a lost acknowledgment without creating duplicate revisions.
 - Last 20 revisions/world are retained on the host for operator recovery, in
@@ -123,7 +122,9 @@ Backend: `/home/studio/defyant-tech/groupboard/groupboard-public-api`, blueprint
 owner row lock, current document and history update in one transaction. This does
 not use GroupBoard memberships or expose worlds through its client endpoints.
 
-Contact Effects use an optional object record. The API normalizes Roblox's empty array encoding of a newly enabled Contact Effects record to an empty object. The hosted API was verified in the Studio namespace with a save and reload of a transparent, non-solid block set to `Damage: Destroy`. Roblox validates the target asset's actual geometry during save and load.
+Contact Effects use an optional object record. The API normalizes Roblox's empty array encoding of a newly enabled Contact Effects record to an empty object. The hosted API was verified in the Studio namespace with a save and reload of a transparent, non-solid block set to `Damage: Destroy`. Roblox validates the target asset's actual geometry during save and load. Scoring-zone markers accept the same optional Contact Effects record, including empty-record normalization. Scoring, occupancy and objective markers preserve the optional `properties.verticalMode` value (`Absolute` or `TerrainRelative`), signed bottom offset, height, and width/depth up to 2,000 studs. Omitted mode remains absolute. The HTTP validator rejects unknown modes and Contact Effects on other marker kinds; the authoring sidecar and publication snapshot preserve game overrides for these properties.
+
+Drawn shapes preserve optional `shape.transparency` (0–1) and `shape.followTerrain` (boolean) through Save and Open. The API validates these fields alongside the outline. Roblox validates polygon geometry and requires terrain-following markings to be non-colliding rectangles. The backend save/load suite covers both optional fields.
 
 Tests: HTTP adapter credential/rate-independent path/retry/response checks,
 durable Studio response handling, JSON import restoration and invalid-import

@@ -1,3 +1,4 @@
+local Teams=require(game.ReplicatedStorage.Shared.ArenaTeams)
 -- An editor test leases the local battlefield. The engine owns sequencing and
 -- results. The composition root supplies the existing world and tank services.
 local Shared=game.ReplicatedStorage.Shared
@@ -18,7 +19,8 @@ end
 
 local function spawnPose(settings,marker,x,z)
  local y=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
- return {x=x,y=y,z=z,yaw=-math.rad(marker.heading),elevated=marker.properties.elevation~=nil}
+ return {x=x,y=y,z=z,yaw=-math.rad(marker.heading),elevated=marker.properties.elevation~=nil,
+  supportAnchor=if marker.properties.elevation then {x=marker.position[1],y=marker.properties.elevation,z=marker.position[3]} else nil}
 end
 
 local function deployment(document,modeId)
@@ -159,9 +161,12 @@ function Host:create(config)
   local life=(run.lives[slot.id] or 0)+1
   local tank=adapter.spawn(ctx.config.id,current.run,if current.state=="Active" then current.round else current.round+1,slot,index,pose,life)
   if not tank then return nil end
+  tank.state.arenaTeam=slot.team
+  tank.state.arenaTeamName=Teams.name(ctx.config.teamNames,slot.team)
   Aim.applyArenaLimits(tank.state,DamagePolicy.turret(ctx.config,slot.team))
   tank.arenaTestPossessable=config.testPossession or nil
-  tank.arenaTestBunny=if config.testPossession then config.testBunny else tank.arenaAutoOnly
+  tank.arenaTestBunny=if config.testPossession and config.testBunny~=nil then config.testBunny
+   else tank.arenaAutoOnly or (config.testPossession and slot.kind=="Bunny")
   run.tanks[slot.id]=tank
   run.lives[slot.id]=life
   if slot.authoredStart then
@@ -182,7 +187,11 @@ function Host:create(config)
   local index=(run.assigned[group] or 0)+1
   if not slot.spawnPose then run.assigned[group]=index end
   local pose=slot.spawnPose or assert(points[group] and points[group][index],"Add a deployment position for "..(slot.team or "individual participants"))
-  if adapter.spawnClear then assert(adapter.spawnClear(slot,pose),"Deployment position is obstructed") end
+  if adapter.spawnClear then
+   local clear,resolved=adapter.spawnClear(slot,pose)
+   assert(clear,"Deployment position is obstructed")
+   pose=resolved or pose
+  end
   local tank=assert(spawn(ctx,slot,index,pose),"Could not create the test tank")
   if config.rules.raceEnabled then run.raceStarts[slot.id]={pose=pose,index=index} end
   if slot.kind=="Player" then run.awaiting[slot.userId]=tank end
@@ -192,10 +201,14 @@ function Host:create(config)
   for _,candidate in config.participants do if candidate.id==id then slot=candidate;break end end
   if not slot then return false,"Participant unavailable" end
   local group=slot.team or false
-  local best,chosen=-math.huge,nil
+  local best,chosen,chosenPose=-math.huge,nil,nil
   local eligible=if slot.spawnPose then {slot.spawnPose} else (points[group] or {})
   for index,pose in eligible do
-   if adapter.spawnClear and not adapter.spawnClear(slot,pose) then continue end
+   if adapter.spawnClear then
+    local clear,resolved=adapter.spawnClear(slot,pose)
+    if not clear then continue end
+    pose=resolved or pose
+   end
    local distance=math.huge
    for otherId,tank in run.tanks do
     if otherId~=slot.id and (if not slot.team then config.rules.weapons~=false else ctx.relationship(slot.team,tank.arenaTeam)=="Hostile") and tank.state.health>0 then
@@ -203,20 +216,20 @@ function Host:create(config)
      distance=math.min(distance,(p.X-pose.x)^2+(p.Z-pose.z)^2)
     end
    end
-   if not chosen or distance>best then best,chosen=distance,index end
+   if not chosen or distance>best then best,chosen,chosenPose=distance,index,pose end
   end
   if not chosen then return false,"All team spawns are occupied or invalid" end
   local previous=run.tanks[id]
   if previous and (previous.arenaDeathUntil or 0)>adapter.clock() then return false,"Death sequence in progress" end
   if previous then adapter.remove(previous);run.tanks[id]=nil end
-  local tank=spawn(ctx,slot,chosen,eligible[chosen])
+  local tank=spawn(ctx,slot,chosen,chosenPose)
   if not tank then return false,"Tank creation failed" end
   startAuthored()
   if not config.testPossession and slot.kind=="Player" then
    if run.players[slot.userId] then adapter.reseat(slot.userId,tank)
    elseif run.awaiting[slot.userId] or run.reconnecting[slot.userId] then run.awaiting[slot.userId]=tank end
   end
-  ctx.note("RespawnSpawnSelected",{participant=id,team=slot.team,position=eligible[chosen],index=chosen})
+  ctx.note("RespawnSpawnSelected",{participant=id,team=slot.team,position=chosenPose,index=chosen})
   return true
  end
  local function raceRespawn(ctx,id,checkpoint)
@@ -249,7 +262,11 @@ function Host:create(config)
   end
   local previous=run.tanks[id]
   if previous and (previous.arenaDeathUntil or 0)>adapter.clock() then return false end
-  if adapter.spawnClear and not adapter.spawnClear(slot,pose,previous) then return false end
+  if adapter.spawnClear then
+   local clear,resolved=adapter.spawnClear(slot,pose,previous)
+   if not clear then return false end
+   pose=resolved or pose
+  end
   local wasAuto=previous and previous.state.controlMode=="Auto"
   local tank=spawn(ctx,slot,start.index,pose)
   if not tank then return false end
@@ -281,7 +298,7 @@ function Host:create(config)
   end,
   load=function()
    run.loading=true
-   adapter.load(config.hostUserId,Data.copy(config.world.document))
+   adapter.load(config.hostUserId,Data.copy(config.world.document),nil,config.world.collisionDiagnostics)
   end,
   deploy=deploy,
   respawn=respawn,raceRespawn=raceRespawn,raceResetWorld=adapter.resetRaceWorld,
@@ -301,7 +318,7 @@ function Host:create(config)
    for user in run.players do adapter.unseat(user) end
    removeTanks()
    run.assigned={};run.lives={};run.startup={};run.current=nil;run.cursor=nil
-   adapter.load(config.hostUserId,Data.copy(config.world.document),true)
+   adapter.load(config.hostUserId,Data.copy(config.world.document),true,config.world.collisionDiagnostics)
    for _,slot in config.participants do deploy(ctx,slot) end
    for user in run.players do
     if config.testPossession then

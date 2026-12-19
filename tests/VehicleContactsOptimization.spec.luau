@@ -2,6 +2,7 @@ local Contacts=require("VehicleContacts")
 local Original=require("ContactsBaseline")
 local Reference=require("ContactsBaselineStats")
 local Motion=require("VehicleMotion")
+local Diagnostics=require("PlaygroundDiagnostics")
 local DT=1/60
 local EPSILON=1e-7
 local checks=0
@@ -185,5 +186,135 @@ for _=1,28 do
  Original.solve(a,x,DT);Contacts.solve(b,y,DT)
  compare(a,b,"seeded contact scene")
  check(near(penetration(a,x),penetration(b,y)),"seeded residual penetration")
+end
+do
+ local stats={}
+ local bodies={tank(1,0,0,0,0),tank(2,2,0,0,0)}
+ local statics={box("nearby",0,0,2,2)}
+ Contacts.solve(bodies,statics,DT,stats)
+ check(stats.spatialQueries==stats.rebuilds and stats.spatialQueries>0,"broadphase query rebuilds are counted")
+ check(stats.candidateCandidates>0 and stats.faceEvaluations>0,"returned candidates and SAT axes are counted")
+ check(stats.vehiclePairVisits>0,"vehicle-to-vehicle pair evaluations are counted")
+end
+do
+ local stats={accumulate=true}
+ local statics=Contacts.obstacles(nil,Vector2.new(100,100),nil,stats)
+ local bodies={tank(1,0,0,0,0),tank(2,2,0,0,0)}
+ Contacts.solve(bodies,statics,DT,stats)
+ local diagnostics=Diagnostics.new(5,0)
+ local details=diagnostics:newDetails()
+ diagnostics:addContactStats(details,stats)
+ check(stats.rebuilds>0,"contact instrumentation exercises candidate-list rebuilds")
+ check(details.candidateListRebuilds==stats.rebuilds,"candidate-list rebuilds merge into the initialized detail counter")
+ check(details.obstacleCacheBuilds==stats.obstacleCacheBuilds,"obstacle-cache metrics merge from the initialized contact counters")
+ diagnostics.enabled=false
+ local disabledDetails=diagnostics:newDetails()
+ diagnostics:addContactStats(disabledDetails,stats)
+ check(disabledDetails.candidateListRebuilds==stats.rebuilds,"contact metrics remain safe when Studio diagnostics are disabled")
+ diagnostics:addContactStats(nil,nil)
+end
+do
+ local Objects=require("WorldObjects")
+ local Geometry=require("WorldObjectGeometry")
+ local function register(record,body)
+  local p=body.state.position
+  local geometry=Geometry.from({p.X,p.Y-2,p.Z},{0,math.deg(body.state.yaw),0},{body.halfX*2,4,body.halfZ*2},1)
+  body.surface=geometry
+  table.insert(record.geometries,geometry)
+  table.insert(record.bodies,body)
+ end
+ local function fixture(statics)
+  local world=Objects.new()
+  local extras={}
+  for i,body in statics do
+   if body.plane then
+    table.insert(extras,body)
+   else
+    local record={solid=true,proxy={Parent=true},geometries={},bodies={}}
+    world.records[i]=record
+    register(record,body)
+   end
+  end
+  world:buildSpatialIndex()
+  return world,extras
+ end
+ for _,scenario in scenarios do
+  local name,make=scenario[1],scenario[2]
+  local a,x=make();local b,y=make()
+  fixture(x)
+  local world,extras=fixture(y)
+  local baseline,measured={},{}
+  Contacts.solve(a,x,DT,baseline)
+  Contacts.solve(b,extras,DT,measured,nil,nil,world)
+  compare(a,b,"indexed "..name)
+  check(baseline.contacts==measured.contacts,"indexed contact count "..name)
+  if name=="correction crosses bounds" then
+   check(measured.correctionRebuilds>0,"candidate refresh after correction also queries the authored index")
+  end
+ end
+
+ do
+  local dense={}
+  for i=1,160 do dense[i]=box(string.format("dense:%04d",i),i%16-8,math.floor(i/16)-5,.45,.45) end
+  local wide=box("wide",0,0,140,1)
+  table.insert(dense,wide)
+  local world=fixture(dense)
+  local localCandidates={}
+  world:queryContacts(-25,25,-25,25,localCandidates)
+  check(#localCandidates==#dense,"dense local queries retain every overlapping primitive exactly once")
+  for _,edge in {-140,140} do
+   local candidates={}
+   world:queryContacts(edge-1,edge+1,-2,2,candidates)
+   check(#candidates==1 and candidates[1]==wide,"a spanning collider is discoverable once at either end")
+  end
+ end
+ local previous
+ for _,total in {0,100,10000,50000} do
+  local world=Objects.new()
+  local statics={}
+  -- Local geometry stays fixed. Distant primitives belong to repeated
+  -- 100-piece assets with independent authored identities.
+  for i=1,total do
+   local group=math.floor((i-1)/100)
+   local record=world.records[group]
+   if not record then
+    record={solid=true,proxy={Parent=true},geometries={},bodies={}}
+    world.records[group]=record
+   end
+   local near=i<=8
+   local x=if near then i*2-8 else 200+group*32+(i%10)*2
+   local z=if near then 5 else -40+math.floor((i%100)/10)*2
+   local body=box(string.format("world:group_%04d:%05d",group,i),x,z,1,.6)
+   register(record,body)
+   table.insert(statics,body)
+  end
+  world:buildSpatialIndex()
+  local before,after={},{}
+  local a={tank(1,-6,0,700,90,.4,4)}
+  local b={tank(1,-6,0,700,90,.4,4)}
+  Contacts.solve(a,statics,DT,before)
+  Contacts.solve(b,{},DT,after,nil,nil,world)
+  compare(a,b,"spatial scaling "..total)
+  local supportStats={}
+  local ground=world:footprintSupport(Vector3.new(0,2,5),.41,{ContactWidth=4,ContactLength=6},supportStats)
+  if total>0 then
+   check(ground~=nil,"the fixed-density local support remains present")
+   if previous then
+    check(after.indexCandidatesReturned==previous.contact and supportStats.worldObjectGeometryChecks==previous.support,
+     "distant geometry adds no returned contacts or exact support checks")
+   else previous={contact=after.indexCandidatesReturned,support=supportStats.worldObjectGeometryChecks} end
+   check(after.primitiveBoundsTested<110 and supportStats.primitiveBoundsTested<110,"bounded local primitive work")
+   check(after.objectBoundsTested<8 and after.indexNodesVisited<80
+    and supportStats.objectBoundsTested<8 and supportStats.indexNodesVisited<80,"distant placements add only bounded tree traversal")
+  end
+  local maintenance={}
+  world:drainSpatialStats(maintenance)
+  check(maintenance.staticIndexBuilds==1,"one static build for the staged world")
+  world:drainSpatialStats(maintenance)
+  check(maintenance.staticIndexBuilds==1,"queries do not rebuild the static tree")
+  print(string.format("SPATIAL SCALING | bodies=%d broadphase scans=%d->%d nodes=%d objects=%d | support checks=%d->%d nodes=%d objects=%d",
+   total,before.candidateChecks,after.candidateChecks,after.indexNodesVisited,after.objectBoundsTested,
+   total,supportStats.worldObjectGeometryChecks,supportStats.indexNodesVisited,supportStats.objectBoundsTested))
+ end
 end
 print("Vehicle contact solver parity passed: "..checks.." assertions")

@@ -260,6 +260,25 @@ test('Arena marker and asset objective metadata survives v2 serialization',()=>{
  assert.throws(()=>validate(invalid,items),/missing objective asset/);
 });
 
+test('terrain-relative scoring zones and optional Contact Effects survive world JSON validation',()=>{
+ const world=fresh('terrain_zone');
+ const marker={id:'ravine',kind:'ScoringZone',position:[0,0,0],heading:25,
+  properties:{width:2000,depth:2000,height:4,bottomOffset:-2,verticalMode:'TerrainRelative'},
+  contactEffects:{damage:'Destroy',force:'None'}};
+ world.gameplay={markers:[marker]};
+ const saved=JSON.parse(serialize(world,items));
+ assert.deepEqual(saved.gameplay.markers,[marker]);
+ assert.deepEqual(compileDocument(saved,items).document.gameplay.markers,[marker]);
+ for(const invalid of [{verticalMode:'Unknown'},{height:0},{bottomOffset:1001},{width:2001}]){
+  const copy=structuredClone(world);Object.assign(copy.gameplay.markers[0].properties,invalid);
+  assert.throws(()=>validate(copy,items));
+ }
+ const invalid=structuredClone(world);invalid.gameplay.markers[0].kind='OccupancyZone';
+ assert.throws(()=>validate(invalid,items),/Contact Effects require a scoring zone/);
+ delete marker.contactEffects;delete marker.properties.verticalMode;
+ assert.deepEqual(compileDocument(world,items).document.gameplay.markers,[marker]);
+});
+
 test('transparent blocks preserve their color and independent collision and damage settings through export',()=>{
  const world=fresh('transparent_block');
  world.objects=[object({transparent:true,solid:false,contactEffects:{damage:'Destroy',force:'None'}})];

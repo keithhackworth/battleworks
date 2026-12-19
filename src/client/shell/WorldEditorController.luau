@@ -58,10 +58,15 @@ local tools={
  Physics={},
  StartZones={},
 }
+local function freshDraft()
+ local draft=Document.editorFresh()
+ draft.id="world_"..Http:GenerateGUID(false):gsub("-","")
+ return draft
+end
 function Controller.new(context)
  if not context.editorAssets and context.getEditorAssets then context.editorAssets=context.getEditorAssets() end
  local view=View.new(context)
- local self=setmetatable({context=context,view=view,frame=view.frame,buttons=view.buttons,state=State.new(Document.editorFresh()),catalog=Document.catalog({}),mode="Select",runtime={},keys={},yaw=.55,pitch=1,distance=210,focus=Vector3.zero},Controller)
+ local self=setmetatable({context=context,view=view,frame=view.frame,buttons=view.buttons,state=State.new(freshDraft()),catalog=Document.catalog({}),mode="Select",runtime={},yaw=.55,pitch=1,distance=210,focus=Vector3.zero},Controller)
  self.state.snap=false;self.assetScales={};self.cameraSensitivity=1;self.recentAssets={}
  self.placementSettings={mode="Single",alignment="Upright",spacing=0,tolerance=Snap.Radius}
  self.placementProperties={}
@@ -77,6 +82,7 @@ function Controller.new(context)
   if context.playWorld then context.playWorld(draft,self.library.revisions[draft.id],true) else context.join() end
  end end)
  self.library.gameContexts=self.gameContexts
+ self.library.catalogState=function() return self.scene~=nil,self.catalogError end
  self.gameContexts:watch(self.state)
  view.library=self.library
  view.arenaDialog=require(script.Parent.ArenaEditorDialog).new(view.frame,context.worldRequest)
@@ -168,7 +174,9 @@ function Controller.new(context)
    self.state.document.settings.ground.color={tonumber(red),tonumber(green),tonumber(blue)}
   end,"Ground color updated.")
  end)
- for _,control in view.fitButtons do action(control.Activated,function() self:setEdgeSnap(true) end) end
+ for mode,control in view.fitButtons do
+  action(control.Activated,function() self:setEdgeSnap(mode~="Move" or not self.edgeSnap) end)
+ end
  for mode,button in view.tools do action(button.Activated,function()
   self:setMode(mode)
  end) end
@@ -185,14 +193,17 @@ function Controller.new(context)
  end)
  for operation,control in view.terrainTools do
   action(control.Activated,function()
-   self:finishTerrain(false);self.brush.operation=operation;self.brush.sculpt=operation;self:setMode("Terrain")
+   self:finishTerrain(false)
+   self.brush.sculpt=operation
+   self.brush.operation=if operation=="No Change" then self.brush.material or "None" else operation
+   self:setMode("Terrain")
   end)
  end
  for operation,control in view.surfaceTools do
   action(control.Activated,function()
    self:finishTerrain(false);self.brush.operation=operation
    if operation=="Carve Ravine" then self.brush.sculpt=operation
-   elseif operation~="Tunnel" and operation~="None" and operation~="Clear" then self.brush.material=operation end
+   elseif table.find(Heightfield.Paint,operation) then self.brush.material=operation end
    self:setMode("Terrain")
    if operation=="None" or operation=="Clear" then return end
    if operation=="Tunnel" then self:refreshTunnel();view:message("Click or tap two portals to build a straight tunnel.")
@@ -356,15 +367,13 @@ function Controller.new(context)
  action(view.newWorld.Activated,function()
   local function create()
    if #self.gameContexts.games>0 then
-    local draft=Document.editorFresh()
-    draft.id="world_"..Http:GenerateGUID(false):gsub("-","")
+    local draft=freshDraft()
     self:replaceDocument(draft)
     self.library.autosaveWorlds[draft.id]=true
     return
    end
    if self:perform(function()
-    self.state.document=Document.editorFresh()
-    self.state.document.id="world_"..Http:GenerateGUID(false):gsub("-","")
+    self.state.document=freshDraft()
     self.state.selection={};self.state.pins={}
    end,"New world. Undo restores the previous draft.") then
     self.library.autosaveWorlds[self.state.document.id]=true
@@ -531,6 +540,16 @@ function Controller.new(context)
   end,function()self.closeSpecificTank=nil end)
  end)
  for key,record in view.markerFields do
+  if key=="verticalMode" then
+   action(record.field.Activated,function()
+    local entry=self:selected()
+    if not Markers.isArenaZone(entry) then return end
+    self:perform(function()
+     Markers.set(entry,key,if Markers.terrainRelative(entry) then "Absolute" else "TerrainRelative")
+    end,"Zone vertical positioning updated.")
+   end)
+   continue
+  end
   action(record.field.FocusLost,function()
    local entry=self:selected()
    local definition=entry and Markers.types[entry.kind]
@@ -902,7 +921,7 @@ function Controller.new(context)
  end)
  action(view.contactToggle.Activated,function()
   local entry=self:selected()
-  if entry and Document.canSetContactEffects(self.catalog.byPath[entry.asset]) then
+  if entry and (entry.kind=="ScoringZone" or Document.canSetContactEffects(self.catalog.byPath[entry.asset])) then
    self:perform(function()
     if entry.contactEffects then entry.contactEffects=nil else entry.contactEffects={} end
    end,"Contact Effects updated.")
@@ -986,24 +1005,35 @@ function Controller.new(context)
    local gameId=self.gameContexts.active
    local world=self.gameContexts:global()
    local explicit=not self.library:isAutosaved(world.id)
-   if self.library.flushAction then dialog.status.Text="A save is already in progress. Try again when it finishes.";return end
+   local function reportError(message)
+    if quickFormat then view:message(message,true) else dialog.status.Text=message end
+   end
+   if self.library.flushAction then reportError("A save is already in progress. Try again when it finishes.");return end
+   if quickFormat then
+    local gui=game:GetService("GuiService")
+    local selected=gui.SelectedObject
+    if selected and selected:IsDescendantOf(dialog.frame) then gui.SelectedObject=nil end
+    dialog.frame.Visible=false
+    view:message("Saving the game…")
+   end
    local epoch=dialog.epoch
    dialog.busy=true
    dialog.status.Text="Saving the game…"
    self.library:flush(function(ok,reason)
     if dialog.epoch~=epoch then return end
     dialog.busy=false
-    if not ok then dialog.status.Text=tostring(reason);return end
+    if not ok then reportError(tostring(reason));return end
     if self.gameContexts.active~=gameId or self.gameContexts:global().id~=world.id then return end
     local saved=self.library.authoringSaved[world.id]
-    if not saved then dialog.status.Text="Save the game configuration before playing.";return end
+    if not saved then reportError("Save the game configuration before playing.");return end
     local authored=State.copy(saved.document)
     authored.global=State.copy(self.library.saved[world.id])
     for index=#authored.games,1,-1 do
      if authored.games[index].id~=gameId then table.remove(authored.games,index) end
     end
-    if quickFormat then dialog:startQuickTest({authoring=authored,gameId=gameId},quickFormat)
-    else dialog:openAuthoredTest(authored.global,{authoring=authored,gameId=gameId}) end
+    local testInput={authoring=authored,gameId=gameId,worldRevision=self.library.revisions[world.id],gameRevision=saved.revision}
+    if quickFormat then dialog:startQuickTest(testInput,quickFormat,reportError)
+    else dialog:openAuthoredTest(authored.global,testInput) end
    end,explicit)
   end)
  end)
@@ -1262,7 +1292,7 @@ function Controller:deleteSavedWorld(resumeId)
  end)
 end
 
-function Controller:replaceDocument(document,authoring)
+function Controller:replaceDocument(document,authoring,importBaseline)
  self:cancel()
  local previous=self.state:snapshot()
  local preserveHistory=not self.gameContexts.active and #self.gameContexts.games==0 and not authoring
@@ -1280,41 +1310,76 @@ function Controller:replaceDocument(document,authoring)
  if self.scene then self.scene:destroy() end
  self.scene=candidate;self.state=State.new(document);self.state.snap=false
  self.gameContexts:reset(authoring)
- if preserveHistory then self.state:record(previous) end
+ if importBaseline then self.state.saved=State.copy(importBaseline) end
+ if preserveHistory then self.state:record(previous,importBaseline~=nil) end
  self.view.name.Text=document.name;self.view.worldId.Text=document.id
  self:frameWorld();self:refresh();self:updateGrid();self:setMode(self.mode)
 end
-function Controller:import(confirmed)
- if self.gameContexts.active then self.view:message("Switch to Global to import a world.",true);return end
- if #self.gameContexts.games>0 and not confirmed then
-  self.view:confirmExit(function()self:import(true)end,"Import replaces the world draft and its in-session game configurations.","Import World")
-  return
- end
- local ok,reason=pcall(function()
-  assert(#self.view.json.Text<=260000,"Import exceeds 260 KB")
-  local decoded=Http:JSONDecode(self.view.json.Text)
-  local authoring=if decoded.authoringVersion then Authoring.load(decoded) else nil
-  local document=if authoring then authoring.global else decoded
-  require(Shared.WorldSettings).validate({width=document.settings.width,depth=document.settings.depth,ground=document.settings.ground,boundary=document.settings.boundary,spawns=document.spawns,zones={}},true)
-  document=Document.export(document,self.catalog)
+function Controller:import()
+ local view=self.view
+ local games=self.gameContexts
+ if games.active then view:message("Switch to Global to import a world.",true);return end
+ local world=games:global()
+ local id=world.id
+ local intoSaved=self.library.revisions[id]~=nil
+ local json=view.json.Text
+ local ok,document,authoring=pcall(function()
+  assert(#json<=260000,"Import exceeds 260 KB")
+  local decoded=Http:JSONDecode(json)
+  local envelope=if decoded.authoringVersion then Authoring.load(decoded) else nil
+  local draft=Document.export(if envelope then envelope.global else decoded,self.catalog)
   local function checkAssets(objects)
    for _,entry in objects do
     local item=self.catalog.byPath[entry.asset]
     assert(item and item.available,"Imported asset unavailable: "..entry.asset)
    end
   end
-  checkAssets(document.objects)
-  if authoring then
-   for _,game in authoring.games do checkAssets(game.additions and game.additions.objects or {}) end
+  checkAssets(draft.objects)
+  if envelope then
+   for _,game in envelope.games do checkAssets(game.additions and game.additions.objects or {}) end
   end
-  self:replaceDocument(document,authoring)
-  self.library.revisions[document.id]=nil
-  self.library.saved[document.id]=nil
-  self.state.saved=nil
-  self.view:setJsonOpen(false)
+  return draft,envelope
  end)
- local message=tostring(reason):gsub("^.-:%d+:%s*","")
- self.view:message(if ok then "Imported backup. Use My Worlds / Save to make it durable; change World ID for a separate copy." else "Import blocked: "..message,not ok)
+ if not ok then view:message("Import blocked: "..tostring(document):gsub("^.-:%d+:%s*",""),true);return end
+
+ local function apply()
+  if not self.active or games.active or games:global()~=world or world.id~=id or view.json.Text~=json then return end
+  if intoSaved and not view.overlay.Visible then return end
+  local succeeded,reason=pcall(function()
+   if intoSaved then
+    local baseline=self.library.saved[id]
+    assert(baseline and self.library.revisions[id]~=nil,"Reopen the saved world before importing into it.")
+    assert(not authoring or not self.library.authoringUnavailable[id],"Reopen the world before replacing its game configurations.")
+    document.id=id
+    document.gameplay.sourceIdentity=baseline.gameplay.sourceIdentity
+    local sequence=math.max(world.gameplay.nextInstance or 0,document.gameplay.nextInstance or 0)
+    document.gameplay.nextInstance=if sequence>0 then sequence else nil
+    if not authoring and (#games.games>0 or games.defaults) then authoring=games:envelope() end
+    if authoring then authoring.global=document end
+    self:replaceDocument(document,authoring,baseline)
+    self.library.saveGeneration=(self.library.saveGeneration or 0)+1
+   else
+    self:replaceDocument(document,authoring)
+    self.library.revisions[document.id]=nil
+    self.library.saved[document.id]=nil
+    self.state.saved=nil
+   end
+   view:setJsonOpen(false)
+  end)
+  if not succeeded then view:message("Import blocked: "..tostring(reason):gsub("^.-:%d+:%s*",""),true);return end
+  view:message(if intoSaved then "Imported into "..world.name..". Use File → Save to update the saved world."
+   else "Imported backup. Use My Worlds / Save to make it durable; use Save As for a separate copy.")
+ end
+ if intoSaved then
+  local changes=if authoring then "world and game configurations" else "Global world data"
+  view:confirmExit(function() view.flushWorld(apply) end,
+   string.format("Replace %s in “%s”? Save to apply the import to this world.",changes,world.name),"Import into World")
+ elseif #games.games>0 then
+  view:confirmExit(function() view.flushWorld(apply) end,
+   "Import replaces the world draft and its in-session game configurations.","Import World")
+ else
+  view.flushWorld(apply)
+ end
 end
 function Controller:loadCatalog()
  local context=self.context
@@ -1645,7 +1710,8 @@ function Controller:refresh()
  for key,record in self.view.markerFields do
   local definition=selected and Markers.types[selected.kind]
   if UIS:GetFocusedTextBox()~=record.field then
-   record.field.Text=if definition and definition.fields[key] then tostring(Markers.get(selected,key) or "") else ""
+   record.field.Text=if key=="verticalMode" and Markers.isArenaZone(selected) then (if Markers.terrainRelative(selected) then "Terrain Relative" else "Absolute")
+    elseif definition and definition.fields[key] then tostring(Markers.get(selected,key) or "") else ""
   end
  end
  local objective
@@ -1913,7 +1979,11 @@ function Controller:setMode(mode)
  self:updateGrid()
  self:updateSnap()
  self:refreshSound(self:selected())
- self.view:message(if mode=="Terrain" and self.brush.operation=="None" then "Terrain editing is idle. Choose a material or terrain operation."
+ self.view:message(if mode=="Terrain" and self.brush.operation=="None" then
+   (if self.brush.sculpt=="No Change" then "Choose a terrain material to paint without changing elevation."
+    else "Terrain editing is idle. Choose a material or terrain operation.")
+  elseif mode=="Terrain" and self.brush.operation==self.brush.material then
+   "Drag to paint "..self.brush.material.." without changing elevation."
   elseif mode=="Terrain" and self.brush.operation=="WorldPaint" then "Drag to paint terrain, or click then Shift-click for a straight line."
   elseif mode=="Terrain" and self.brush.operation=="EraseWorldPaint" then "Drag to remove painted color. The ground and its material stay in place."
   elseif mode=="Terrain" and self.brush.operation=="Clear" then "Drag to clear material, water, and local traction under the brush."
@@ -2016,6 +2086,12 @@ function Controller:transformZone(entry,g,origin,direction)
  entry.position[1]=math.clamp(center[1],-settings.width/2,settings.width/2)
  entry.position[3]=math.clamp(center[3],-settings.depth/2,settings.depth/2)
  local height=Markers.scoringZoneSize(entry).Y
+ if Markers.terrainRelative(entry) then
+  -- Horizontal moves follow terrain; only vertical movement or vertical resizing changes offset.
+  local shift=center[2]-frame.position[2]-(height-frame.bounds[2])/2
+  entry.properties.bottomOffset=math.clamp((g.base.properties.bottomOffset or 0)+shift,-1000,1000)
+  return
+ end
  if height==frame.bounds[2] and entry.position[1]==g.base.position[1]
   and entry.position[3]==g.base.position[3] and center[2]==frame.position[2] then
   entry.properties.elevation=g.base.properties.elevation
@@ -2223,7 +2299,7 @@ function Controller:placementPlan(point)
   local source=self.state:find(self.placementSource)
   local entry={id="placement_preview",type=source.type,asset=source.asset,
    position=source.position,rotation=source.rotation,scale=source.scale,bounds=source.bounds,stretch=source.stretch,
-   tint=source.tint,transparent=source.transparent,solid=source.solid,destructible=source.destructible,hp=source.hp}
+   tint=source.tint,transparent=source.transparent,solid=State.defaultSolid(self.placing),destructible=source.destructible,hp=source.hp}
   return {AssetPlacement.pivot(entry,self.placementPivot,point,self.placementYawOffset)}
  end
  local entry=self:candidate(point,self.placementAnchor~=nil)
@@ -2843,12 +2919,10 @@ function Controller:key(input,processed)
  if self.paused or processed or UIS:GetFocusedTextBox() or self.view:isModal() then return end
  if self.gesture and input.KeyCode~=Enum.KeyCode.Escape then
   if self.gesture.kind=="PaintSoundTrail" then
-   if input.KeyCode==Enum.KeyCode.Return or input.KeyCode==Enum.KeyCode.KeypadEnter then self:finishGesture(false)
-   elseif not self.gesture.penDown then self.keys[input.KeyCode]=true end
+   if input.KeyCode==Enum.KeyCode.Return or input.KeyCode==Enum.KeyCode.KeypadEnter then self:finishGesture(false) end
   end
   return
  end
- self.keys[input.KeyCode]=true
  local control=UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) or UIS:IsKeyDown(Enum.KeyCode.LeftMeta) or UIS:IsKeyDown(Enum.KeyCode.RightMeta)
  local shift=UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
  if input.KeyCode==Enum.KeyCode.Escape then self:cancel();self:refresh()
@@ -2873,7 +2947,7 @@ function Controller:key(input,processed)
  elseif input.KeyCode==Enum.KeyCode.Home then self:frameWorld() end
 end
 function Controller:step(dt)
- if demoOwnsCursor() or self.view:isModal() then self:stopCamera();self.keys={};return end
+ if demoOwnsCursor() or self.view:isModal() then self:stopCamera();return end
  if self.cameraDrag and not UIS:IsMouseButtonPressed(self.cameraDrag.button) then self:stopCamera() end
  if not self.cameraDrag then releaseEditorCursor() end
  local scene=self.scene;if not scene then return end
@@ -2929,11 +3003,13 @@ function Controller:step(dt)
    self.focus=Vector3.new(self.focus.X,math.max(0,self.focus.Y),self.focus.Z)
   else self.yaw-=delta.X*.006;self.pitch+=delta.Y*.004 end
  end
- if not self.paused and not UIS:GetFocusedTextBox() and not self:gestureBlocksCamera() and not self.terrainStroke and (not self.placing or self.cameraDrag) and not self.view:isModal() then
-  local forward=(if self.keys[Enum.KeyCode.W] then 1 else 0)-(if self.keys[Enum.KeyCode.S] then 1 else 0)
-  local right=(if self.keys[Enum.KeyCode.D] then 1 else 0)-(if self.keys[Enum.KeyCode.A] then 1 else 0)
-  if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) then forward=0;right=0 end
-  local vertical=(if self.keys[Enum.KeyCode.E] then 1 else 0)-(if self.keys[Enum.KeyCode.Q] then 1 else 0)
+ if not self.paused and not self.windowUnfocused and not self.closeSpecificTank and not UIS:GetFocusedTextBox()
+  and not self:gestureBlocksCamera() and not self.terrainStroke then
+  -- Navigation uses held keys because Roblox can process the key-down event first.
+  local forward=(if UIS:IsKeyDown(Enum.KeyCode.W) then 1 else 0)-(if UIS:IsKeyDown(Enum.KeyCode.S) then 1 else 0)
+  local right=(if UIS:IsKeyDown(Enum.KeyCode.D) then 1 else 0)-(if UIS:IsKeyDown(Enum.KeyCode.A) then 1 else 0)
+  if UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.RightControl) or UIS:IsKeyDown(Enum.KeyCode.LeftMeta) or UIS:IsKeyDown(Enum.KeyCode.RightMeta) then forward=0;right=0 end
+  local vertical=(if UIS:IsKeyDown(Enum.KeyCode.E) then 1 else 0)-(if UIS:IsKeyDown(Enum.KeyCode.Q) then 1 else 0)
   local boost=if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then 2.5 else 1
   local travel=self.distance*math.min(dt,.1)*.6*boost
   self.focus+=(Vector3.new(-math.sin(self.yaw),0,-math.cos(self.yaw))*forward+Vector3.new(math.cos(self.yaw),0,-math.sin(self.yaw))*right+Vector3.new(0,vertical,0))*travel
@@ -3158,13 +3234,17 @@ function Controller:enter(playtest)
  end
  self.active=true;self.gameContexts:display();self.paused=false;self.windowUnfocused=false;self.frame.Visible=true;self.view:setJsonOpen(false)
  self.view:layout()
+ self.catalogError=nil
  self:refreshArenaPermissions()
  game:GetService("GuiService").SelectedObject=nil
  local function openScene()
   local loaded,reason=self:loadCatalog()
   if not loaded then
-   if reason then self.view:message("Catalog could not be read: "..reason) end
-   return false,reason
+   if reason then
+    self.catalogError="Catalog could not be read: "..reason
+    self.view:message(self.catalogError,true)
+   end
+   return false
   end
   self.scene=Scene.new(self.view.viewport,self.context.editorAssets,self.state.document)
   if not retainCamera then self:frameWorld() end
@@ -3174,7 +3254,19 @@ function Controller:enter(playtest)
   end
   return true
  end
- local readError
+ if not self.context.editorAssets and self.context.worldRequest then
+  local request={}
+  self.catalogRequest=request
+  task.spawn(function()
+   local ok,response=pcall(self.context.worldRequest,"EditorAssets")
+   if self.catalogRequest~=request or not self.active then return end
+   local result=if ok and type(response)=="table" then response else nil
+   if not (result and result.ok) then
+    self.catalogError=(result and result.message) or "Asset library unavailable. Reopen the editor to retry."
+    self.view:message(self.catalogError,true)
+   end
+  end)
+ end
  local function connect(event,fn) table.insert(self.runtime,event:Connect(fn)) end
  Actions:BindActionAtPriority("BattleWorksEditorCamera",function(...)return self:cameraAction(...)end,false,3000,Enum.UserInputType.MouseButton2,Enum.UserInputType.MouseButton3)
  -- Viewport-local delivery also works when UI marks the global event processed.
@@ -3219,7 +3311,6 @@ function Controller:enter(playtest)
    end
    return
   end
-  self.keys[input.KeyCode]=nil
   if self.cameraDrag and self.cameraDrag.button==input.UserInputType then self:stopCamera() end
   if input.UserInputType==Enum.UserInputType.MouseButton1 then
    self.catalogDrag=nil
@@ -3262,17 +3353,16 @@ function Controller:enter(playtest)
  connect(UIS.WindowFocusReleased,function()
   self.windowUnfocused=true;self:stopCamera()
   if not self:liftPaintPointer() then self:cancel();self:refresh() end
-  self.keys={}
  end)
  connect(UIS.WindowFocused,function() self.windowUnfocused=false end)
- connect(UIS.TextBoxFocused,function() self:stopCamera();self.keys={} end)
+ connect(UIS.TextBoxFocused,function() self:stopCamera() end)
  local gui=game:GetService("GuiService")
- connect(gui.MenuOpened,function() self.paused=true;self:cancel();self.keys={} end)
+ connect(gui.MenuOpened,function() self.paused=true;self:cancel() end)
  connect(gui.MenuClosed,function() self.paused=false end)
  local retryIn,loadingTime=0,0
  connect(Run.RenderStepped,function(dt)
   if self.scene then self:step(dt);return end
-  if readError then return end
+  if self.catalogError then return end
   if loadingTime<60 and loadingTime+dt>=60 then
    self.view:message("Still waiting for the asset library. Check the server output for catalog errors.")
   end
@@ -3280,15 +3370,11 @@ function Controller:enter(playtest)
   retryIn-=dt
   if retryIn>0 then return end
   retryIn=.25
-  local loaded,reason=openScene()
-  readError=reason
-  if loaded then self.view:message("Asset library ready.") end
+  if openScene() then self.view:message("Asset library ready.") end
  end)
  -- Bind viewport controls before restoring the scene so a preview refresh
  -- cannot leave a visible editor without its input handlers.
- local ready
- ready,readError=openScene()
- if not ready and not readError then self.view:message("Loading the asset library…") end
+ if not openScene() and not self.catalogError then self.view:message("Loading the asset library…") end
 end
 function Controller:confirmLeave(proceed)
  local dialog=self.view.arenaDialog
@@ -3322,11 +3408,12 @@ function Controller:exit()
  if ownsFocus(gui.SelectedObject) then gui.SelectedObject=nil end
  if self.closeSpecificTank then self.closeSpecificTank() end
  self.arenaPermissionCheck=nil
+ self.catalogRequest=nil
  if not self.view.arenaDialog.testing then self.view.arenaDialog:hide(true) end
  self.view:resetPresentation()
  self:closeSoundPicker()
  self.library:hide()
- self.view:closeZoneGuide(false);self:cancel();self.active=false;self.frame.Visible=false;self.keys={}
+ self.view:closeZoneGuide(false);self:cancel();self.active=false;self.frame.Visible=false
  Actions:UnbindAction("BattleWorksEditorCamera")
  for _,connection in self.runtime do connection:Disconnect() end;self.runtime={}
  if self.scene then self.scene:destroy();self.scene=nil end

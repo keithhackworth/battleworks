@@ -13,6 +13,7 @@ const {nativeExports, findExport} = require('./native-assets');
 const {buildEditorCatalog} = require('./build-editor-catalog');
 const {alignProfile} = require('./bulk-collision');
 const {generateCollision,glbFiles,reportText,autoOptions} = require('./generate-collision');
+const {embedExternalResources} = require('./embed-glb-resources');
 
 const cloud = 'https://apis.roblox.com';
 const maxBytes = 20 * 1024 * 1024;
@@ -128,18 +129,33 @@ async function readGLB(file) {
  return fs.readFile(file);
 }
 
-async function importGlb(root, asset, sourceFile, options, log = console.log, resolveReference = cloudReference) {
+async function prepareGLB(file) {
+ const bytes = await readGLB(file);
+ const prepared = await embedExternalResources(bytes, file);
+ if (prepared.length > maxBytes) throw new Error(`${file}: self-contained GLB exceeds the 20 MiB import limit`);
+ return prepared;
+}
+
+async function importGlb(root, asset, sourceFile, options, log = console.log, resolveReference = cloudReference, preparedSource) {
  validatePath(asset);
  if (!/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+$/i.test(asset) || asset.startsWith('Builtin/')) {
   throw new Error('Use a native asset path such as Forest/rope_bridge');
  }
- const original = await readGLB(sourceFile);
+ const original = preparedSource || await prepareGLB(sourceFile);
  if(options['auto-collision']&&options.collision)throw new Error('Choose --auto-collision or a separate --collision GLB');
- const automatic=options['auto-collision']&&generateCollision(original,options);
- const visualSource = automatic ? automatic.bytes : original;
- const collisionSource = options.collision && await readGLB(options.collision);
+ const collisionSource = options.collision && await prepareGLB(options.collision);
  const visual = visualGlb(original);
  if (collisionSource && visualGlb(original,{keepSnap:true}) !== original) throw new Error('Choose either named collision meshes or a separate collision GLB');
+ let automatic;
+ if (options['auto-collision']) {
+  try {
+   automatic = generateCollision(original, options);
+  } catch (error) {
+   if (visual !== original || !/expected 1[–-]512 upward faces/.test(error.message)) throw error;
+   log(`Automatic collision exceeds the face profile limit; using native sampling: ${error.message}`);
+  }
+ }
+ const visualSource = automatic ? automatic.bytes : original;
  let profile;
  try {
   profile = automatic ? automatic.profile : collisionSource ? extractPairedFaces(visualSource, collisionSource) : extractFaces(visualSource, {preserveClearance: true});
@@ -162,6 +178,7 @@ async function importGlb(root, asset, sourceFile, options, log = console.log, re
  const lockPath = path.join(nativeRoot, '.import-glb.lock');
  const lock = await fs.open(lockPath, 'wx');
  const created = [];
+ const replaced = [];
  let originalRegistry, changedRegistry = false;
  try {
   if (findExport(await nativeExports(nativeRoot), asset)) throw new Error(`Native model '${asset}' already exists. Choose a new asset path.`);
@@ -176,7 +193,12 @@ async function importGlb(root, asset, sourceFile, options, log = console.log, re
    await fs.mkdir(path.dirname(target), {recursive: true});
    try {await fs.writeFile(target, data, {flag: 'wx'});created.push(target);}
    catch (error) {
-    if (error.code !== 'EEXIST' || stage || !(await fs.readFile(target)).equals(data)) throw error;
+    if (error.code !== 'EEXIST' || stage) throw error;
+    const previous = await fs.readFile(target);
+    if (previous.equals(data)) return;
+    if (!options.replace) throw error;
+    await fs.writeFile(target, data);
+    replaced.push([target, previous]);
    }
   }
   await addFile(source, visualSource);
@@ -190,7 +212,7 @@ async function importGlb(root, asset, sourceFile, options, log = console.log, re
   if (bindings[key] && (bindings[key].path || bindings[key].model) !== asset) throw new Error('Asset binding ID conflict');
   const title = options.name || bindings[key]?.displayName || asset.split('/').at(-1).replaceAll('_', ' ');
   const cloudOptions = {...options, name: title};
-  if (!options.native && !options.download && bindings[key]?.cloudModel && !options['asset-id'] && !options.operation) {
+  if (!options.native && !options.download && bindings[key]?.cloudModel && !options['asset-id'] && !options.operation && !options.replace) {
    throw new Error(`Asset already registered as Roblox model ${bindings[key].cloudModel.assetId}. Use --asset-id to verify or replace that reference.`);
   }
   let ext, reference;
@@ -211,20 +233,25 @@ async function importGlb(root, asset, sourceFile, options, log = console.log, re
   await fs.writeFile(registry, JSON.stringify(bindings, null, 2) + '\n');
   changedRegistry = true;
   let item;
-  const nativeProfile=alignProfile(profile,config.nativeProfileAxes?.[asset]);
+  const configuredAxes=config.nativeProfileAxes?.[asset];
+  const nativeProfile=alignProfile(profile,configuredAxes);
+  const needsNativeAlignment=reference && profile && !profile.explicitCollision && !configuredAxes;
   await buildEditorCatalog(root, items => {
    item = items.find(item => item.model === asset);
+   const preparedProfile=alignProfile(nativeProfile,item?.nativeCollision?.axes);
    if ((!item?.packaged && (!reference || !isDeepStrictEqual(item?.cloudModel, reference))) || !item ||
      item.collider?.fit !== (profile ? 'faces' : 'mesh') ||
-     (nativeProfile && !Object.keys(nativeProfile).every(key => isDeepStrictEqual(item.collider[key], nativeProfile[key])))) {
+     (needsNativeAlignment && !item.checkNativeProfile) ||
+     (preparedProfile && !Object.keys(preparedProfile).every(key => isDeepStrictEqual(item.collider[key], preparedProfile[key])))) {
     throw new Error('Catalog could not match the native model to its verified collision profile');
    }
   });
   log(`Registered: ${asset} (${ext || 'Roblox model ' + reference.assetId}), ${profile ? profile.faces.length + ' collision faces' : 'native collision sampling'}. Sync Rojo and restart Play.`);
-  if(item.checkNativeProfile)log('BattleWorks will check collision orientation against the native model when it loads. See server Output for corrections or ambiguous matches.');
+  if(item.checkNativeProfile&&!item.nativeCollision?.axes)log('Native collision orientation is pending or unresolved. See docs/assets/NATIVE_COLLISION_VERIFICATION.md.');
   return item;
  } catch (error) {
   if (changedRegistry) await fs.writeFile(registry, originalRegistry);
+  for (const [file, contents] of replaced.reverse()) await fs.writeFile(file, contents);
   for (const file of created.reverse()) await fs.unlink(file);
   throw error;
  } finally {
@@ -243,14 +270,40 @@ async function importDirectory(root,input,options,log=console.log,importOne=impo
  validatePath(prefix);
  const paths=new Set();
  const batch=files.map(file=>{
-  const suffix=path.relative(input,file).replace(/\.glb$/i,'').split(path.sep).map(segment).join('/');
+  const relative=path.relative(input,file).replace(/\.glb$/i,'').split(path.sep);
+  const formatDirectory=relative.findIndex(part=>part.toLowerCase()==='glb format');
+  const suffix=(formatDirectory<0?relative:relative.slice(formatDirectory+1)).map(segment).join('/');
   const asset=prefix+'/'+suffix;
   if(paths.has(asset.toLowerCase()))throw new Error('Duplicate batch asset path: '+asset);
   paths.add(asset.toLowerCase());return {asset,file};
  });
+ let bindings = {};
+ try {
+  bindings = JSON.parse(await fs.readFile(path.join(root, 'worlds/roblox-assets.json'), 'utf8'));
+ } catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+ }
+ const registered = new Set(Object.values(bindings).map(binding => binding.path || binding.model).filter(Boolean));
+ const pending = batch.filter(({asset}) => {
+  if (!options.replace && registered.has(asset)) {
+   log(`Skipping already registered asset: ${asset}`);
+   return false;
+  }
+  return true;
+ });
+ const prepared = new Map();
+ const preflightErrors = [];
+ for (const {file} of pending) {
+  try {
+   prepared.set(file, await prepareGLB(file));
+  } catch (error) {
+   preflightErrors.push(error.message);
+  }
+ }
+ if (preflightErrors.length) throw new Error(`Batch GLB preflight failed:\n${preflightErrors.join('\n')}`);
  const results=[],errors=[];
- for(const {asset,file} of batch){
-  try{results.push(await importOne(root,asset,file,options,log));}
+ for(const {asset,file} of pending){
+  try{results.push(await importOne(root,asset,file,options,log,cloudReference,prepared.get(file)));}
   catch(error){errors.push(`${asset}: ${error.message}`);}
  }
  if(errors.length)throw new Error(errors.join('\n'));
@@ -260,17 +313,17 @@ if (require.main === module) (async () => {
  const {positionals, values} = parseArgs({allowPositionals: true, options: {
   collision: {type: 'string'}, native: {type: 'string'}, name: {type: 'string'},
   'prepare-only': {type: 'string'}, 'asset-id': {type: 'string'}, operation: {type: 'string'},
-  download: {type: 'boolean'},'auto-collision':{type:'boolean'},recursive:{type:'boolean'},'asset-prefix':{type:'string'},...autoOptions,
+  download: {type: 'boolean'},replace:{type:'boolean'},'auto-collision':{type:'boolean'},recursive:{type:'boolean'},'asset-prefix':{type:'string'},...autoOptions,
  }});
  const root=path.resolve(__dirname,'..');
  if(positionals.length===1){
   if(!(await fs.stat(positionals[0])).isDirectory())throw new Error('Single-file imports require ASSET_PATH SOURCE.glb');
   return importDirectory(root,positionals[0],values);
  }
- if (positionals.length !== 2) throw new Error('Usage: node tools/import-glb.js ASSET_PATH SOURCE.glb [--auto-collision | --collision COLLISION.glb] [--native MODEL.rbxm | --prepare-only VISUAL.glb | --asset-id ID | --operation ID] [--download]');
+ if (positionals.length !== 2) throw new Error('Usage: node tools/import-glb.js ASSET_PATH SOURCE.glb [--auto-collision | --collision COLLISION.glb] [--native MODEL.rbxm | --prepare-only VISUAL.glb | --asset-id ID | --operation ID] [--download] [--replace]');
  if (['native','prepare-only','asset-id','operation'].filter(key => values[key]).length > 1) throw new Error('Choose one import or resume option');
  if (values.download && (values.native || values['prepare-only'])) throw new Error('--download requires a Roblox cloud import');
  await importGlb(root, ...positionals, values);
 })().catch(error => {console.error(error.message);process.exitCode = 1;});
 
-module.exports = {importGlb, importDirectory, cloudModel, cloudReference, cloudAssetId, request};
+module.exports = {importGlb, importDirectory, cloudModel, cloudReference, cloudAssetId, request, prepareGLB};

@@ -344,11 +344,57 @@ local function active(runtime,entry)
  return false
 end
 
-function Goals.event(runtime,event)
+local occupancyStateFields={"occupied","present","satisfied","contested","hasOccupants","status","progress","controlTime","completions",
+ "requiredZones","requiredParticipants","duration"}
+
+function Goals.event(runtime,event,metrics)
  for _,entry in runtime.entries do
   local monitor=event.kind=="OccupancySample" and entry.goal.kind=="ZoneOccupancy" and entry.state.status=="Complete"
-  if entry.handler.event and (monitor or active(runtime,entry)) then entry.handler.event(runtime.ctx,entry.goal,entry.state,event,entry.subject) end
+  if entry.handler.event and (monitor or active(runtime,entry)) then
+   local track=metrics and event.kind=="OccupancySample" and entry.goal.kind=="ZoneOccupancy"
+   local before
+   local started
+   if track then
+    before=table.create(#occupancyStateFields)
+    for i,name in occupancyStateFields do before[i]=entry.state[name] end
+    started=os.clock()
+   end
+   entry.handler.event(runtime.ctx,entry.goal,entry.state,event,entry.subject,metrics)
+   if track then
+    metrics.objectiveGoalEvaluations+=1
+    metrics.objectiveGoalSeconds+=os.clock()-started
+    for i,name in occupancyStateFields do
+     if before[i]~=entry.state[name] then
+      metrics.objectiveGoalStateChanges+=1
+      break
+     end
+    end
+   end
+  end
  end
+end
+
+-- Each objective merges overlaps only among its own bound checkpoint stages.
+-- A participant may have more than one independently assigned route objective.
+function Goals.checkpointVolumeGroups(runtime,participant,volumes)
+ local team
+ for _,slot in runtime.ctx.config.participants do if slot.id==participant then team=slot.team;break end end
+ local groups={}
+ for _,entry in runtime.entries do
+  if entry.goal.kind~="ReachCheckpoints" then continue end
+  local subject=entry.subject
+  if (subject.kind=="Participant" and subject.id~=participant) or (subject.kind=="Team" and subject.id~=team) then continue end
+  local keys={}
+  for _,id in entry.goal.objectives do
+   for _,key in entry.state.routes[id] or {} do keys[key]=true end
+  end
+  local group={goal=entry.goal.id,volumes={}}
+  for _,volume in volumes do
+   if keys[volume.key or volume.id] then table.insert(group.volumes,volume) end
+  end
+  if #group.volumes>0 then table.insert(groups,group) end
+ end
+ return groups
 end
 
 function Goals.checkpointAttempt(runtime,participant)

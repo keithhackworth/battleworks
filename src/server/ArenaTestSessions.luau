@@ -1,6 +1,7 @@
 local Checkpoints=require(script.Parent.ArenaCheckpoints)
 local Goals=require(script.Parent.ArenaGoals)
 local Zones=require(script.Parent.ArenaScoringZones)
+local ContactRuntime=require(script.Parent.AssetContactRuntime)
 local Destruction=require(script.Parent.ArenaDestruction)
 -- Local editor authorization, admission, and diagnostics are host concerns.
 -- Private/public hosts can use the same Match engine without these policies.
@@ -8,11 +9,25 @@ local Data=require(game.ReplicatedStorage.Shared.ArenaData)
 local Setup=require(script.Parent.ArenaMatchSetup)
 local Match=require(script.Parent.ArenaMatch)
 local DamagePolicy=require(game.ReplicatedStorage.Shared.ArenaDamagePolicy)
+local Teams=require(game.ReplicatedStorage.Shared.ArenaTeams)
 local Sessions={}
 Sessions.__index=Sessions
 
+local failureStages={
+ Initialized="initializing the test",Preparing="preparing the test",LoadingWorld="loading the world",
+ Deploying="deploying the tanks",Countdown="waiting for the test to start",Active="running the test",
+ RoundComplete="finishing the round",RoundReset="resetting the round",
+}
+
 function Sessions.new(options)
  return setmetatable({options=options,matches={},operations={},pendingEvents={},pendingDepartures={}},Sessions)
+end
+
+function Sessions:teamIdentity(tank)
+ local match=tank.arenaMatchId and self.matches[tank.arenaMatchId]
+ local team=tank.arenaTeam
+ if match and team and match.config.teams[team] then return team,Teams.name(match.config.teamNames,team) end
+ return nil,nil
 end
 
 function Sessions:optionsFor(service,actor,developer,input)
@@ -31,6 +46,16 @@ function Sessions:view(match,actor,developer)
  local possession=developer and match.config.testPossession and host and host:possession(actor)
  local view=match:view(actor,possession and possession.id)
  if possession then view.possession=possession end
+ local failure=match.executionFailure
+ if developer and actor==match.config.hostUserId and match.config.classification=="EditorTest" and failure and view.results then
+  local detail=failure.detail
+  while true do
+   local cleaned,count=detail:gsub("^[^\n]-:%d+:%s*","",1)
+   if count==0 then break end
+   detail=cleaned
+  end
+  view.results.reason="Test failed while "..(failureStages[failure.state] or "finishing the test")..". "..detail
+ end
  return view
 end
 
@@ -109,7 +134,7 @@ function Sessions:cancelParticipant(actor,reason)
  if match and not match.terminal then match:cancel(reason) end
 end
 
-function Sessions:step(dt)
+function Sessions:step(dt,metrics)
  for actor in self.pendingDepartures do
   local match=self:matchFor(actor)
   if not match or not match.busy then
@@ -117,16 +142,24 @@ function Sessions:step(dt)
    self:depart(actor)
   end
  end
- self:flushEvents()
+ self:flushEvents(metrics)
  for _,match in self.matches do
   if match.config.testPossession and not match.terminal and self.options.possessionHost then
    self.options.possessionHost:updatePossession(match.config.hostUserId)
   end
+  local started=if metrics then os.clock() else nil
+  local previousMetrics=match.diagnosticMetrics
+  if metrics then match.diagnosticMetrics=metrics end
   match:step(dt)
+  match.diagnosticMetrics=previousMetrics
+  if metrics then
+   metrics.matchSteps+=1
+   metrics.matchStepSeconds+=os.clock()-started
+  end
  end
 end
 
-function Sessions:flushEvents()
+function Sessions:flushEvents(metrics,deferEvaluation)
  local pending=self.pendingEvents
  self.pendingEvents={}
  local groups={}
@@ -136,7 +169,12 @@ function Sessions:flushEvents()
  end
  for id,events in groups do
   local match=self.matches[id]
-  if match then match:emitBatch(events) end
+  if match then match:emitBatch(events,metrics,deferEvaluation) end
+ end
+ if not deferEvaluation then
+  for _,match in self.matches do
+   if match.pendingEventEvaluation then match:emitBatch({},metrics) end
+  end
  end
 end
 
@@ -280,65 +318,163 @@ function Sessions:checkpoints(tank,from,to)
  local match=self.matches[tank.arenaMatchId]
  if not match or match.state~="Active" or not from or tank.state.health<=0 then return end
  if match.race and not match.race:authorized(tank.arenaParticipant) then return end
- if not match.checkpointVolumes then match.checkpointVolumes=Checkpoints.compile(match.config) end
+ if not match.checkpointVolumes then
+  match.checkpointVolumes=Checkpoints.compile(match.config)
+  if match.host.checkpointTrace then
+   local volumes={}
+   local names=Checkpoints.names(match.config)
+   for _,volume in match.checkpointVolumes do
+    table.insert(volumes,{id=volume.id,name=names[volume.key],stage=volume.key,
+     center={volume.center.X,volume.center.Y,volume.center.Z},
+     size={2*volume.half.X,2*volume.half.Y,2*volume.half.Z}})
+   end
+   match:record("CheckpointVolumes",{volumes=volumes,routes=Checkpoints.routes(match.config)})
+  end
+ end
  if #match.checkpointVolumes==0 then return end
  local previous=tank.arenaCheckpointPosition
  if tank.arenaCheckpointRun and (tank.arenaCheckpointRun~=match.run or tank.arenaCheckpointRound~=match.round
   or tank.arenaCheckpointLife~=tank.arenaLife) then previous=nil;from=to end
  tank.arenaCheckpointRun,tank.arenaCheckpointRound,tank.arenaCheckpointLife=match.run,match.round,tank.arenaLife
  tank.arenaCheckpointPosition=to
+ if not previous and match.host.checkpointTrace then
+  match:record("CheckpointFirstSample",{participant=tank.arenaParticipant,life=tank.arenaLife,position={from.X,from.Y,from.Z}})
+ end
  if previous and (from-previous).Magnitude>.05 then
-  self:queueEvent(match.config.id,"CheckpointProgressReset",tank.arenaParticipant,{reason="Teleport"})
+  self:queueEvent(match.config.id,"CheckpointProgressReset",tank.arenaParticipant,{reason="Teleport",distance=(from-previous).Magnitude})
   return
  end
  if match.race then match.race:sample(tank.arenaParticipant,to) end
- if from==to then return end
  local offset=Vector3.new(0,.5,0)
+ if not previous and not match.race then
+  local occupied={}
+  for _,volume in match.checkpointVolumes do
+   local key=volume.key or volume.id
+   if Checkpoints.contains(volume,from+offset,0) and not table.find(occupied,key) then table.insert(occupied,key) end
+  end
+  if #occupied>0 then self:queueEvent(match.config.id,"CheckpointStarted",tank.arenaParticipant,{checkpoints=occupied}) end
+ end
+ if from==to then return end
+ if match.host.checkpointTrace then
+  for _,volume in match.checkpointVolumes do
+   local horizontalFrom=Vector3.new(from.X,volume.center.Y,from.Z)
+   local horizontalTo=Vector3.new(to.X,volume.center.Y,to.Z)
+   if Checkpoints.entry(volume,horizontalFrom,horizontalTo) and not Checkpoints.entry(volume,from+offset,to+offset) then
+    match:record("CheckpointHeightMiss",{participant=tank.arenaParticipant,checkpoint=volume.id,
+     fromY=from.Y+offset.Y,toY=to.Y+offset.Y,bottom=volume.center.Y-volume.half.Y,top=volume.center.Y+volume.half.Y})
+   end
+  end
+ end
  local exited=Checkpoints.exits(match.checkpointVolumes,from+offset,to+offset)
  if #exited>0 then self:queueEvent(match.config.id,"CheckpointExited",tank.arenaParticipant,{checkpoints=exited}) end
- for _,ids in Checkpoints.contacts(match.checkpointVolumes,from+offset,to+offset) do
-  match.checkpointContact=(match.checkpointContact or 0)+1
-  local racing
+ match.checkpointVolumeGroups=match.checkpointVolumeGroups or {}
+ local groups=match.checkpointVolumeGroups[tank.arenaParticipant]
+ if not groups then
+  groups=Goals.checkpointVolumeGroups(match.goals,tank.arenaParticipant,match.checkpointVolumes)
   if match.race then
+   local racing={raceOnly=true,volumes={}}
+   for _,volume in match.checkpointVolumes do
+    if table.find(match.race.route,volume.key or volume.id) then table.insert(racing.volumes,volume) end
+   end
+   table.insert(groups,racing)
+  end
+  match.checkpointVolumeGroups[tank.arenaParticipant]=groups
+ end
+ local contacts={}
+ for index,group in groups do
+  local entries,times=Checkpoints.contacts(group.volumes,from+offset,to+offset)
+  for i,ids in entries do table.insert(contacts,{group=group,order=index,time=times[i],ids=ids}) end
+ end
+ table.sort(contacts,function(a,b) return a.time<b.time or (a.time==b.time and a.order<b.order) end)
+ for _,contact in contacts do
+  match.checkpointContact=(match.checkpointContact or 0)+1
+  local group,ids=contact.group,contact.ids
+  local racing
+  if group.raceOnly then
    racing={}
    local delta=to-from
-   for _,volume in match.checkpointVolumes do
+   for _,volume in group.volumes do
     if table.find(ids,volume.key) and delta.X*volume.sine-delta.Z*volume.cosine>1e-6
      and Checkpoints.entry(volume,from+offset,to+offset) and not table.find(racing,volume.key) then table.insert(racing,volume.key) end
    end
   end
-  self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{checkpoints=ids,raceCheckpoints=racing,contact=match.checkpointContact})
+  self:queueEvent(match.config.id,"CheckpointCrossed",tank.arenaParticipant,{
+   checkpoints=ids,raceCheckpoints=racing,contact=match.checkpointContact,goal=group.goal,raceOnly=group.raceOnly})
  end
 end
 
-function Sessions:scoringZones(tank,from,to,now)
+function Sessions:scoringZones(tank,from,to,now,metrics)
  local match=self.matches[tank.arenaMatchId]
  if not match or match.state~="Active" or not from or tank.state.health<=0 then return end
- if not match.scoringZoneGroups then match.scoringZoneGroups=Zones.compile(match.config) end
- if #match.scoringZoneGroups==0 then return end
+ local started=if metrics then os.clock() else nil
+ if not match.scoringZoneGroups then
+  match.scoringZoneGroups=Zones.compile(match.config)
+  for _,volume in Zones.volumes(match.config,{ScoringZone=true}) do
+   if volume.contactEffects then
+    match.scoringZoneEffects=match.scoringZoneEffects or ContactRuntime.new()
+    match.scoringZoneEffects:addZone(volume,volume.contactEffects,workspace)
+   end
+  end
+ end
+ if #match.scoringZoneGroups==0 and not match.scoringZoneEffects then
+  if metrics then metrics.scoringZoneSeconds+=os.clock()-started end
+  return
+ end
  local state=tank.arenaScoringZones
  local reset=state and (state.run~=match.run or state.round~=match.round or state.deployment~=tank.arenaLife or (from-state.position).Magnitude>.05)
  if not state or reset then
   state={run=match.run,round=match.round,deployment=tank.arenaLife,groups={}}
   tank.arenaScoringZones=state
-  if reset then from=to end
+  if reset then
+   from=to
+   if match.scoringZoneEffects then match.scoringZoneEffects.occupants[tank.state]=nil end
+  end
  end
  state.position=to
+ state.effectFrom=from
  for _,group in match.scoringZoneGroups do
+  if metrics then metrics.scoringZoneEvaluations+=1 end
   local progress=state.groups[group.id] or {}
   state.groups[group.id]=progress
-  local entered,exited=Zones.sample(group,progress,from,to,now)
-  if exited then self:queueEvent(match.config.id,"ZoneExited",tank.arenaParticipant,{goal=group.id}) end
+  local entered,exited,volume=Zones.sample(group,progress,from,to,now,metrics)
+  if exited then
+   if metrics then metrics.scoringZoneEvents+=1 end
+   self:queueEvent(match.config.id,"ZoneExited",tank.arenaParticipant,{goal=group.id})
+  end
   if entered then
+   if metrics then metrics.scoringZoneEvents+=1 end
    match.scoringZoneContact=(match.scoringZoneContact or 0)+1
    self:queueEvent(match.config.id,"ZoneEntered",tank.arenaParticipant,{
     goal=group.id,contact=match.scoringZoneContact,deployment=tank.arenaLife,
+    effectZone=if volume and volume.contactEffects then volume.id else nil,
    })
   end
  end
+ if metrics then metrics.scoringZoneSeconds+=os.clock()-started end
 end
 
-function Sessions:occupancy(tanks,dt,now)
+-- Resolve scoring events first, but defer the match outcome until the entire
+-- simulation step is finished so simultaneous entrants can both score.
+function Sessions:applyScoringZoneEffects(tank,body,now,dt,apply,damageEnabled,metrics)
+ local match=self.matches[tank.arenaMatchId]
+ local runtime=match and match.scoringZoneEffects
+ if not runtime or match.state~="Active" or tank.state.health<=0 then return end
+ self:flushEvents(metrics,true)
+ body.zoneFrom=tank.arenaScoringZones and tank.arenaScoringZones.effectFrom
+ runtime:step(body,tank.arenaTeam,now,dt,function(asset,hit,began,damage)
+  if damage>=tank.state.health then
+   local credit=match.combinedZoneCredits[tank.arenaParticipant]
+   if credit and credit.life==tank.arenaLife and credit.zones[asset.id] then
+    match.contextValue.suppressEnvironmentalCredit(tank.arenaParticipant,tank.arenaLife)
+   end
+  end
+  apply(runtime,asset,hit,began,damage)
+ end,damageEnabled)
+ body.zoneFrom=nil
+end
+
+function Sessions:occupancy(tanks,dt,now,metrics)
+ local started=if metrics then os.clock() else nil
  for id,match in self.matches do
   if match.state~="Active" then continue end
   if not match.occupancyVolumes then
@@ -359,6 +495,7 @@ function Sessions:occupancy(tanks,dt,now)
    end
   end
   if #match.occupancyVolumes==0 then continue end
+  if metrics then metrics.objectiveSamples+=1 end
   local sample={zones={},status={},dt=dt,time=now,serial=(match.occupancySerial or 0)+1}
   match.occupancySerial=sample.serial
   for _,volume in match.occupancyVolumes do sample.zones[volume.id]={} end
@@ -373,11 +510,16 @@ function Sessions:occupancy(tanks,dt,now)
     disconnected=not match.config.testPossession and slot.kind=="Player" and tank.occupant~=slot.userId}
    local position=state.position+Vector3.new(0,.5,0)
    for _,volume in match.occupancyVolumes do
-    if Checkpoints.contains(volume,position,0) then table.insert(sample.zones[volume.id],slot.id) end
+    if metrics then metrics.objectiveZoneQueries+=1 end
+    if Checkpoints.contains(volume,position,0) then
+     table.insert(sample.zones[volume.id],slot.id)
+     if metrics then metrics.objectiveZoneCandidates+=1 end
+    end
    end
   end
   self:queueEvent(id,"OccupancySample",nil,sample)
  end
+ if metrics then metrics.objectiveSamplingSeconds+=os.clock()-started end
 end
 
 function Sessions:assetVisible(tank,record,team,now)

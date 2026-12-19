@@ -56,7 +56,7 @@ for _,yaw in {0,math.rad(37),math.pi/2}do for _,scale in {1,2}do
    levels[math.floor(h*100+.5)]=true
   end
  end
- check(walkable>51 and walkable<107,"the expanded envelope supports inclined faces while wall-like rock faces remain obstacles")
+ check(walkable>51 and walkable<97,"the 55-degree support limit admits inclined faces while rejecting steeper rock walls")
  local count=0;for _ in levels do count+=1 end
  check(count>5,"multiple source terraces retain their different heights")
  if yaw==0 and scale==1 then
@@ -135,10 +135,16 @@ for _,kind in {"Boomer","Rattler"}do
  end
  check(state.position.X>5 and state.position.Y>=1.99,"both tanks drive from one reachable terrace to the next")
 end
--- A steep face is not silently converted into a climbable top.
-local steep=G.faces(G.from({0,0,0},{0,0,0},{10,10,10},1),{{{-.5,-.5,0},{-.5,.5,.1},{.5,-.5,0}}})[1]
-check(G.planeHeight(steep,0,0)==nil,"vertical/steep terrain never becomes drivable support")
-check(not G.canTraverse(steep,Vector3.zero,10),"a genuine tall rock riser remains a blocking obstacle")
+-- Faces beyond the support limit remain blocking risers.
+local bank=G.faces(G.from({0,0,0},{0,0,0},{10,10,17},1),{{{-.5,-.5,0},{-.5,.5,.5},{.5,-.5,0}}})[1]
+check(G.planeHeight(bank,0,0)~=nil,"a 50-degree face can provide support")
+local steep=G.faces(G.from({0,0,0},{0,0,0},{10,10,13.5},1),{{{-.5,-.5,0},{-.5,.5,.5},{.5,-.5,0}}})[1]
+check(G.planeHeight(steep,0,0)==nil,"a face steeper than 55 degrees cannot provide support")
+check(G.support(G.from({0,0,0},{55,0,0},{20,.1,40},1),0,0,100)~=nil
+ and G.support(G.from({0,0,0},{56,0,0},{20,.1,40},1),0,0,100)==nil,
+ "the 55-degree support boundary remains inclusive and rejects steeper surfaces")
+local riser=G.faces(G.from({0,0,0},{0,0,0},{10,10,10},1),{{{-.5,-.5,0},{-.5,.5,0},{.5,-.5,0}}})[1]
+check(G.planeHeight(riser,0,0)==nil and not G.canTraverse(riser,Vector3.zero,10),"an exactly vertical tall riser remains unsupported and blocking")
 local bevel=G.faces(G.from({0,0,0},{0,0,0},{1,1,1},1),{{{-.5,-.5,0},{-.5,.5,.1},{.5,-.5,0}}})[1]
 check(G.canTraverse(bevel,Vector3.zero,10) and not G.support(bevel,0,0,10),"short rock bevels respect the existing step allowance without becoming fake support")
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt

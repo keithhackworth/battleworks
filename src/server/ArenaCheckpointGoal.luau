@@ -101,14 +101,17 @@ function CheckpointGoal.nextMarker(attempt,route,params,names)
 end
 
 function CheckpointGoal.event(ctx,goal,state,event,subject)
- if event.kind~="CheckpointCrossed" and event.kind~="CheckpointProgressReset" and not resetFields[event.kind] then return end
+ local starting=event.kind=="CheckpointStarted"
+ if starting and goal.parameters.repetition~="Alternating" then return end
+ if not starting and event.kind~="CheckpointCrossed" and event.kind~="CheckpointProgressReset" and not resetFields[event.kind] then return end
  local entrant
  for _,slot in ctx.config.participants do if slot.id==event.participant then entrant=slot;break end end
  if not entrant or (subject.kind=="Participant" and entrant.id~=subject.id)
   or (subject.kind=="Team" and entrant.team~=subject.id) then return end
  local params=goal.parameters
  local details=event.details or {}
- local crossed=event.kind=="CheckpointCrossed"
+ if event.kind=="CheckpointCrossed" and (details.raceOnly or (details.goal and details.goal~=goal.id)) then return end
+ local crossed=starting or event.kind=="CheckpointCrossed"
  local reason=if event.kind=="CheckpointProgressReset" then details.reason or "Teleport" else event.kind
  if not crossed and event.kind~="CheckpointProgressReset" and not resetFields[event.kind] then return end
  if crossed and details.contact then
@@ -133,6 +136,7 @@ function CheckpointGoal.event(ctx,goal,state,event,subject)
   local route=state.routes[id]
   if not route or #route<(if params.repetition=="Single" then 1 else 2) then continue end
   local attempt=race.attempts[id] or {progress=0}
+  if starting and (attempt.progress~=0 or not (table.find(contacts,route[1]) or table.find(contacts,route[#route]))) then continue end
   if not crossed then
    attempt=reset(ctx,goal,attempt,route,reason,entrant)
   else

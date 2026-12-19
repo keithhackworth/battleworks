@@ -18,7 +18,7 @@ local function array(value,limit)
  assert(type(value)=="table" and #value<=limit,"World array exceeds its limit")
  for k in value do assert(type(k)=="number" and k%1==0 and k>=1 and k<=#value,"Invalid world array") end
 end
-function Adapter.validate(raw,items,assets)
+function Adapter.validate(raw,items,assets,assetCatalog)
  keys(raw,{schemaVersion=true,id=true,name=true,description=true,settings=true,objects=true,spawns=true,gameplay=true})
  assert(raw.schemaVersion==2,"Expected authoring schema v2")
  assert(type(raw.description)=="string" and #raw.description<=1000,"Description exceeds 1000 characters")
@@ -40,14 +40,22 @@ function Adapter.validate(raw,items,assets)
   keys(object,{id=true,shape=true,name=true,type=true,asset=true,position=true,rotation=true,scale=true,stretch=true,solid=true,destructible=true,hp=true,bounds=true,motion=true,spin=true,regenerates=true,durability=true,regenerationDelay=true,traction=true,transparent=true,tint=true,contactEffects=true,sound=true,attachment=true})
   array(object.position,3);array(object.rotation,3)
   local item=catalog.byPath[object.asset]
-  assert(item and item.id==object.type and item.available,"Asset is not available in this experience")
-  assert((item.model==Shapes.asset)==(object.shape~=nil),"Invalid authored shape")
+  assert(item and item.id==object.type,"Asset is not available in this experience")
   local model,faces,walls
+  if assetCatalog and item.model~=Shapes.asset then
+   model=assetCatalog:prepare(item)
+   assert(model,item.loadError or "Asset is not available in this experience")
+  else
+   assert(item.available,"Asset is not available in this experience")
+  end
+  assert((item.model==Shapes.asset)==(object.shape~=nil),"Invalid authored shape")
   local size
   if object.shape then
    local bounds
    bounds,faces,walls=Shapes.compile(object.shape)
    size=Vector3.new(table.unpack(bounds))
+  elseif model then
+   size=Vector3.new(table.unpack(item.size))
   else
    model=assert(Paths.resolve(assets,item.model),"Native asset unavailable")
    local _
@@ -60,11 +68,12 @@ function Adapter.validate(raw,items,assets)
    item.stretchable=Placement.stretchPart(model)~=nil and not item.zone
    item.resizeAxes=Placement.resizeAxes(model,item.resizeAxes)
   end
-  if item.collider and item.collider.fit=="mesh" then item.collider.boxes=Fit.profile(model) end
+  if not assetCatalog and item.collider and item.collider.fit=="mesh" then item.collider.boxes=Fit.profile(model) end
   if item.collider and not faces then Visual.checkFaceProfile(size,item.collider)end
   Document.checkEntry(raw,catalog,object)
   if object.stretch and item.resizeAxes then Placement.checkResizeSize(model,object.scale,object.stretch) end
   local spec={id=object.id,name=object.name,shape=object.shape,bounds=object.bounds,asset=item.model,source=item.source,template=item.model,
+   objectType=if object.shape then "DrawnShape" else (item.category or "Asset"),assetId=object.type,assetPath=object.asset,assetSource=item.source,
    position=Vector3.new(table.unpack(object.position)),rotation=Vector3.new(table.unpack(object.rotation)),scale=object.scale,stretch=object.stretch,resizeAxes=item.resizeAxes,motion=object.motion,spin=object.spin,traction=object.traction,transparent=object.transparent,tint=object.tint,contactEffects=object.contactEffects,sound=object.sound,attachment=object.attachment}
   if object.shape and object.shape.followTerrain then
    spec.terrainSettings=settings

@@ -22,6 +22,9 @@ check(legacyCatalog.byPath[water.model]==water and legacyCatalog.byType[water.id
 local s=State.new(Document.fresh());s.snap=false
 local one=s:add(a,{10.25,0,-30.75});local two=s:add(b,{-30.1,0,-15.6})
 check(one~=two and s:find(one).asset=="Trees/Oak" and s:find(two).asset=="Decorations/Oak","each placement creates an independent instance with full asset identity")
+check(s:find(two).solid and not State.defaultSolid({model="Decorations/VisualOnly"})
+ and not State.defaultSolid({model="Builtin/Zone",zone=true,collider={}}),
+ "collider-backed assets default to solid while visual-only assets and zones remain non-solid")
 check(s:find(one).position[1]==10.25,"free placement has no forced snapping")
 s:select(one);s:duplicate();local three=s:nextId()
 check(#s.document.objects==3 and s.document.objects[3].id~=one,"duplicate is a distinct object")
@@ -36,7 +39,10 @@ for step=1,15 do
 end
 check(#s.past==history and s:find(one).position[3]==base.position[3],"continuous axis drag changes only chosen axis and creates no per-frame history")
 s:record(before);check(#s.past==history+1,"gesture commits one history transaction")
-s:undo();check(s:find(one).position[1]==base.position[1],"undo restores exact free coordinates")
+s:undo();check(s:find(two).solid and not State.defaultSolid({model="Decorations/VisualOnly"})
+ and not State.defaultSolid({model="Builtin/Zone",zone=true,collider={}}),
+ "collider-backed assets default to solid while visual-only assets and zones remain non-solid")
+check(s:find(one).position[1]==base.position[1],"undo restores exact free coordinates")
 s:redo();check(math.abs(s:find(one).position[1]-base.position[1]-1.5)<1e-6,"redo restores committed drag")
 local snapped=Math.transform(base,"Move",Vector3.zero,Vector3.new(.8,0,.8),true,2)
 check(snapped.position[1]%2==0 and snapped.position[3]%2==0,"optional grid snapping uses configured grid")

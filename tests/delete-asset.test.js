@@ -101,3 +101,37 @@ test('built-ins, standalone assets and cloud assets use the same hide list',asyn
  await fs.access(path.join(root,'worlds/pond.json'));
  assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(registry,'utf8'))),['local','cloud']);
 });
+
+test('unregister mode removes cloud bindings and rebuilds the catalog while preserving source',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'bw-delete-unregister-'));
+ t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ for(const dir of ['assets/roblox','GLBs/coaster','worlds'])await fs.mkdir(path.join(root,dir),{recursive:true});
+ const source=path.join(root,'GLBs/coaster/hill-end.glb');
+ const registry=path.join(root,'worlds/roblox-assets.json');
+ const reference={assetId:'456',creatorId:'123',creatorType:'User'};
+ const binding={cloud:{model:'Coaster/Flume/straight-hill-end-fixed',source:'GLBs/coaster/hill-end.glb',cloudModel:reference}};
+ await fs.writeFile(source,'source fixture');
+ await fs.writeFile(registry,JSON.stringify(binding));
+ const hiddenFile=path.join(root,'assets/hidden-editor-assets.model.json');
+ await fs.writeFile(hiddenFile,JSON.stringify({ClassName:'StringValue',Properties:{Value:JSON.stringify(['Coaster/Flume/straight-hill-end-fixed'])}}));
+ await fs.writeFile(path.join(root,'worlds/asset-collision-generation.json'),'{"enabled":false}');
+ await buildEditorCatalog(root);
+ const log=[];
+ const asset='Coaster/Flume/straight-hill-end-fixed';
+ await deleteAsset(root,asset,{unregister:true},message=>log.push(message));
+ assert.deepEqual(JSON.parse(await fs.readFile(registry,'utf8')),binding);
+ assert.ok(log.some(message=>message.includes('Preview only')));
+ await deleteAsset(root,asset,{apply:true,unregister:true},()=>{});
+ assert.deepEqual(JSON.parse(await fs.readFile(registry,'utf8')), {});
+ assert.deepEqual(await readHiddenAssets(root),[]);
+ const catalogFiles=['assets/editor-catalog.model.json','assets/asset-index.model.json'];
+ for(const file of catalogFiles){
+  assert.ok(!JSON.stringify(JSON.parse(await fs.readFile(path.join(root,file),'utf8'))).includes(asset),`${file} no longer contains the unregistered asset`);
+ }
+ try{
+  const report=JSON.parse(await fs.readFile(path.join(root,'assets/collision-report.json'),'utf8'));
+  assert.ok(!JSON.stringify(report).includes(asset));
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ assert.ok(!(await catalog(root)).some(item=>item.model===asset));
+ assert.equal(await fs.readFile(source,'utf8'),'source fixture');
+});

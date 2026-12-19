@@ -102,7 +102,11 @@ function Compatibility.evaluate(registry,mode,worldId,world,formatId,options)
   or ((not private or #world.metadata.formats>0) and not table.find(world.metadata.formats,formatId)) then
   return finish("incompatible","Team format is not supported by both the game mode and world")
  end
- for _,object in world.document.objects do
+ local contactSources=table.clone(world.document.objects)
+ for _,marker in Markers.list(world.document) do
+  if marker.kind=="ScoringZone" and (not marker.modeId or marker.modeId==mode.id) then table.insert(contactSources,marker) end
+ end
+ for _,object in contactSources do
   local contact=object.contactEffects
   if contact and (contact.points or 0)>0 and not (format.teams and format.teams[contact.scoreTeam]) then
    diagnose({code="contactTeam",entity=object.id,current=contact.scoreTeam})

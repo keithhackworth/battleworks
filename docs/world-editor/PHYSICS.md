@@ -29,7 +29,7 @@ Linked sections are entered by stable IDs. Validation rejects missing links, lin
 
 ## Contact Effects
 
-Contact Effects are per-instance data for ordinary placed assets and drawn shapes. They may configure:
+Contact Effects are per-instance data for ordinary placed assets, drawn shapes, and scoring-zone markers. Scoring-zone contacts use their logical gameplay volume and the existing Contact Effects runtime; their non-solid geometry supports both absolute and terrain-relative positioning. They may configure:
 
 - damage behavior and amount (fixed points or a percentage of maximum health);
 - entry or periodic timing, with an impact-speed threshold;
@@ -38,7 +38,7 @@ Contact Effects are per-instance data for ordinary placed assets and drawn shape
 - score repetition;
 - optional catalog sound and contact flash.
 
-A solid asset uses fitted physical contact and may also detect tank overlap. A non-solid asset uses a trigger following its authored bounds. `No response` makes an authored hazard pass-through; disabling damage does not remove the other effects. Omitted settings preserve existing asset behavior. Contact edits participate in undo, duplication, save, and export.
+A solid asset uses fitted physical contact and may also detect tank overlap. A non-solid asset uses a trigger following its authored bounds. `No response` makes an authored hazard pass-through; disabling damage does not remove the other effects. Omitted settings preserve existing asset and scoring-zone behavior. Contact edits participate in undo, duplication, save, and export. For scoring-zone effects, the authoritative entry goal is processed before contact damage or force, and outcome evaluation waits for the full simulation step.
 
 ## Verification
 

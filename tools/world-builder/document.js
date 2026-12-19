@@ -46,14 +46,14 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   RaceRecovery:{properties:{checkpointId:null,elevation:[-2000,2000,false,true]}},
   GroundLabel:{properties:{text:"text",labelWidth:[1,200],labelDepth:[1,200]}},
   ConfigurationZone:{properties:{zoneWidth:[4,200],zoneDepth:[4,200]}},
-  ScoringZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
-  OccupancyZone:{properties:{width:[1,1000],depth:[1,1000],height:[1,500],bottomOffset:[-1000,1000]}},
+  ScoringZone:{properties:{width:[1,2000],depth:[1,2000],height:[1,500],bottomOffset:[-1000,1000]}},
+  OccupancyZone:{properties:{width:[1,2000],depth:[1,2000],height:[1,500],bottomOffset:[-1000,1000]}},
   ObjectiveZone:{team:false,group:false,properties:{radius:[1,100]}},
  };
  for(const kind of ["ScoringZone","OccupancyZone","ObjectiveZone"]) {
-  Object.assign(markerTypes[kind].properties,{pitch:[-360,360,false,true],roll:[-360,360,false,true]});
+  Object.assign(markerTypes[kind].properties,{pitch:[-360,360,false,true],roll:[-360,360,false,true],verticalMode:"verticalMode"});
  }
- Object.assign(markerTypes.ObjectiveZone.properties,{width:[1,1000,false,true],height:[1,500,false,true],depth:[1,1000,false,true]});
+ Object.assign(markerTypes.ObjectiveZone.properties,{width:[1,2000,false,true],height:[1,500,false,true],depth:[1,2000,false,true],bottomOffset:[-1000,1000,false,true]});
  for(const definition of Object.values(markerTypes))definition.properties.elevation=[-2000,2000,false,true];
  const unique=(entry,at)=>{
   arenaId(entry.id,at+'.id');
@@ -66,9 +66,13 @@ function validateGameplay(gameplay,ids,objects,width,depth){
  const objectIds=new Set(objects.map(object=>object.id));
  for(const [index,marker] of (gameplay.markers||[]).entries()){
   const at='gameplay.markers['+index+']';
-  keys(marker,['id','name','kind','heading','position','team','group','modeId','capacity','properties'],at);
+  keys(marker,['id','name','kind','heading','position','team','group','modeId','capacity','properties','contactEffects'],at);
   const definition=Object.hasOwn(markerTypes,marker.kind)&&markerTypes[marker.kind];
   if(!definition)fail(at,'unsupported gameplay marker');
+  if(own(marker,'contactEffects')){
+   if(marker.kind!=='ScoringZone')fail(at,'Contact Effects require a scoring zone');
+   try{ContactEffects.validate(marker.contactEffects);}catch(error){fail(at+'.contactEffects',error.message);}
+  }
   unique(marker,at);
   if(own(marker,"name"))instanceName(marker.name,at);
   vector(marker.position,3,-2000,2000,at+'.position');
@@ -89,6 +93,7 @@ function validateGameplay(gameplay,ids,objects,width,depth){
   const props=Array.isArray(marker.properties)&&marker.properties.length===0?{}:marker.properties;
   keys(props,Object.keys(definition.properties),at+'.properties');
   for(const [field,format] of Object.entries(definition.properties)){
+   if(format==="verticalMode"){if(own(props,field)&&!["Absolute","TerrainRelative"].includes(props[field]))fail(at,"invalid zone vertical positioning");continue;}
    if(format==="text"){if(typeof props[field]!=="string"||Buffer.byteLength(props[field])>120||/[\x00-\x1f\x7f]/.test(props[field]))fail(at,"invalid marker text");continue;}
    if(format===null){if(own(props,field))arenaId(props[field],at+'.'+field);continue;}
    const [min,max,integer,optional]=format;

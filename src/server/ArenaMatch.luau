@@ -1,4 +1,5 @@
 local ContactEffects=require(game.ReplicatedStorage.Shared.AssetContactEffects)
+local Markers=require(game.ReplicatedStorage.Shared.GameplayMarkers)
 local Records=require(script.Parent.ArenaRecords)
 local Goals=require(script.Parent.ArenaGoals)
 -- Match execution owns no Roblox players, storage, or workspace. Its host owns
@@ -21,7 +22,7 @@ local participantKinds={Player=true,Bunny=true,Stationary=true}
 local events={
  ParticipantSpawned=true,ItemCollected=true,ObjectiveCaptured=true,TankDamaged=true,TankDestroyed=true,TankRespawned=true,PlayerEliminated=true,
  AssetDamaged=true,AssetDestroyed=true,AssetRestored=true,DamageRejected=true,ObjectiveCompleted=true,OccupancySample=true,CheckpointExited=true,ZoneEntered=true,ZoneExited=true,
- RaceEarlyInput=true,AssetContacted=true,CheckpointCrossed=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
+ RaceEarlyInput=true,AssetContacted=true,CheckpointCrossed=true,CheckpointStarted=true,CheckpointProgressReset=true,RaceCompleted=true,ScoreChanged=true,RoundCompleted=true,
 }
 Match.events=table.freeze(events)
 
@@ -106,9 +107,17 @@ function Match.new(input,runtime,host)
 end
 
 function Match:record(kind,detail)
+ if self.diagnosticMetrics then self.diagnosticMetrics.matchHistoryWrites+=1 end
  local history=self.history
  if #history>=64 then table.remove(history,1) end
  table.insert(history,{kind=kind,detail=immutable(detail),time=self.elapsed,round=self.round})
+ if self.host.checkpointTrace and (kind:sub(1,10)=="Checkpoint" or kind=="ScoreChanged") then
+  local ok,reason=pcall(self.host.checkpointTrace,kind,detail,self.elapsed,self.round)
+  if not ok and not self.checkpointTraceFailure then
+   self.checkpointTraceFailure=true
+   warn("[BattleWorks Arena checkpoints] Trace formatting failed: "..tostring(reason))
+  end
+ end
 end
 
 function Match:transition(state)
@@ -132,6 +141,7 @@ function Match.forViewer(view,actor)
  local filtered=table.clone(view)
  filtered.viewers=nil
  filtered.raceViewer=viewer and viewer.id or nil
+ filtered.viewerTeam=not view.individual and viewer and viewer.team or nil
  local function visibleRace(race)
   if not race or not race.rows then return race end
   local reading=table.clone(race)
@@ -207,6 +217,11 @@ function Match:context()
   end,
   checkpointAttempt=function(id) return Goals.checkpointAttempt(selfMatch.goals,id) end,
   suppressEnvironmentalCredit=function(id,life) selfMatch.zoneSuppression[id]=life end,
+  recordZoneCredit=function(id,life,zone)
+   local record=selfMatch.combinedZoneCredits[id]
+   if not record or record.life~=life then record={life=life,zones={}};selfMatch.combinedZoneCredits[id]=record end
+   record.zones[zone]=true
+  end,
   environmentalCreditSuppressed=function(id,life) return life~=nil and selfMatch.zoneSuppression[id]==life end,
   newCheckpointAttempt=function()
    selfMatch.checkpointAttemptSerial=(selfMatch.checkpointAttemptSerial or 0)+1
@@ -214,7 +229,7 @@ function Match:context()
   end,
   goalEvent=function(event)
    RewardActivity.event(selfMatch.rewardActivity,selfMatch.config,event)
-   Goals.event(selfMatch.goals,event)
+   Goals.event(selfMatch.goals,event,selfMatch.diagnosticMetrics)
   end,
   note=function(kind,details) selfMatch:record(kind,details) end,
   respawn=function(id)
@@ -236,12 +251,17 @@ function Match:context()
   view=function() return selfMatch:view() end,
   scores=function(individual) return table.clone(if individual and next(selfMatch.config.teams) then selfMatch.individualScores else selfMatch.scores) end,
   score=function(id,delta,reason,individual)
+   local started=if selfMatch.diagnosticMetrics then os.clock() else nil
    local scores=if individual and next(selfMatch.config.teams) then selfMatch.individualScores else selfMatch.scores
    assert(selfMatch.state=="Active" and scores[id]~=nil and Data.finite(delta),"Invalid Arena score update")
    local value=scores[id]+delta
    assert(Data.finite(value),"Arena score exceeds numeric bounds")
    scores[id]=value
    selfMatch:record("ScoreChanged",{subject=id,team=if individual then nil else id,delta=delta,score=value,reason=reason})
+   if selfMatch.diagnosticMetrics then
+    selfMatch.diagnosticMetrics.scoreUpdates+=1
+    selfMatch.diagnosticMetrics.scoreUpdateSeconds+=os.clock()-started
+   end
   end,
   present=function(data) selfMatch.presentation=immutable(data) end,
   status=function(id,status)
@@ -320,8 +340,10 @@ function Match:finish(result,cancelled)
  self.cleanupFailed=not runtimeOK or not hostOK
  if not runtimeOK then self:record("Error",tostring(runtimeError)) end
  if not hostOK then self:record("Error",tostring(hostError)) end
- self.goals,self.zoneSuppression,self.assetContactCredits,self.race=nil,nil,nil,nil
- self.occupancyVolumes,self.checkpointVolumes,self.scoringZoneGroups=nil,nil,nil
+ self.goals,self.zoneSuppression,self.assetContactCredits,self.combinedZoneCredits,self.race=nil,nil,nil,nil,nil
+ if self.scoringZoneEffects then self.scoringZoneEffects:reset();self.scoringZoneEffects=nil end
+ self.pendingEventEvaluation=nil
+ self.occupancyVolumes,self.checkpointVolumes,self.checkpointVolumeGroups,self.scoringZoneGroups=nil,nil,nil,nil
  self:transition("Results")
  return true
 end
@@ -331,7 +353,9 @@ function Match:guard(callback)
  self.busy=true
  local ok,result=pcall(callback)
  if not ok and self.run>0 and not self.terminal then
-  self:record("Error",tostring(result))
+  local detail=tostring(result)
+  self:record("Error",detail)
+  self.executionFailure={state=self.state,detail=detail}
   self:finish({reason="Match execution failed"},true)
  end
  self.busy=false
@@ -342,6 +366,8 @@ end
 function Match:beginRound()
  self.round+=1
  self.assetContactCredits={}
+ self.combinedZoneCredits={}
+ if self.scoringZoneEffects then self.scoringZoneEffects:reset() end
  self.zoneSuppression={}
  self.roundElapsed=0
  local seconds=if self.race then self.config.rules.raceCountdown else self:hook("countdown",self.round) or 0
@@ -356,7 +382,9 @@ local function initialize(self)
   self.run+=1
   self.elapsed,self.roundElapsed,self.round,self.activeElapsed=0,0,0,0
   self.history,self.roundResults,self.scores,self.participantStatus,self.individualScores={},{},{},{},{}
+  self.checkpointTraceFailure=nil
   self.terminal,self.cleanupFailed,self.results,self.presentation=false,false,nil,nil
+  self.executionFailure=nil
  self.visibleAssets,self.nextAssetObservation=nil,nil
  self.rewardActivity=RewardActivity.new(self.config.participants);self.rewardPlan=nil
   for team in self.config.teams do self.scores[team]=0 end
@@ -464,6 +492,11 @@ function Match:assetContact(event)
   for _,object in self.config.world.document.objects or {} do
    if object.contactEffects then self.assetContacts[object.id]=ContactEffects.validate(object.contactEffects) end
   end
+  for _,marker in Markers.list(self.config.world.document) do
+   if marker.kind=="ScoringZone" and marker.contactEffects and (not marker.modeId or marker.modeId==self.config.mode.id) then
+    self.assetContacts[marker.id]=ContactEffects.validate(marker.contactEffects)
+   end
+  end
  end
  local config=self.assetContacts[details.assetId]
  if not config then return end
@@ -486,9 +519,11 @@ end
 
 -- The host passes this scoped ingress only to trusted simulation producers.
 -- A delayed event from a prior run or round cannot score in a replacement.
-function Match:emitBatch(envelopes)
+function Match:emitBatch(envelopes,metrics,deferEvaluation)
  if self.state~="Active" or self.pendingTestOutcome then return false end
- return self:guard(function()
+ local previousMetrics=self.diagnosticMetrics
+ if metrics then self.diagnosticMetrics=metrics end
+ local accepted=self:guard(function()
   local accepted=false
   for _,envelope in envelopes do
    if type(envelope)~="table" or envelope.matchId~=self.config.id or envelope.run~=self.run
@@ -505,13 +540,20 @@ function Match:emitBatch(envelopes)
     end
    else
     if event.kind~="OccupancySample" then self:record(event.kind,event);self:hook("event",event) end
-    Goals.event(self.goals,event)
+    Goals.event(self.goals,event,self.diagnosticMetrics)
    end
    accepted=true
   end
-  if accepted then self:evaluate() end
+  if deferEvaluation then
+   if accepted then self.pendingEventEvaluation=true end
+  elseif accepted or self.pendingEventEvaluation then
+   self.pendingEventEvaluation=nil
+   self:evaluate()
+  end
   return accepted
  end)
+ self.diagnosticMetrics=previousMetrics
+ return accepted
 end
 
 function Match:emit(envelope)

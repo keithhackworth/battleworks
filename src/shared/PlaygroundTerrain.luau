@@ -105,7 +105,8 @@ function T.inCourse(data,position,margin)
  end
  return false
 end
-function T.sample(data,x,z)
+function T.sample(data,x,z,stats)
+ if stats then stats.terrainSampleQueries+=1 end
  for _,r in data.regions do if inside(r,x,z)then return r.y+(z-r.z0)*r.slope,r end end
  return T.Depth,nil
 end
@@ -131,14 +132,14 @@ function T.safe(data,p,radius,allowBridge)
  if not region or (region.name=="Bridge" and not allowBridge) or not inside(region,p.X,p.Z,radius or 4)then return false end
  return math.abs(p.Y-y)<2
 end
-function T.pose(data,position,yaw,shape)
+function T.pose(data,position,yaw,shape,stats)
  -- Footprint contacts retain support across tiny joins but not across open
  -- ravine space. A candidate plane needs at least half the chassis contacts.
  local samples={};local s,c=math.sin(yaw),math.cos(yaw)
  for _,a in {-1,0,1}do for _,b in {-1,0,1}do
   local x=position.X+c*a*shape.ContactWidth/2-s*b*shape.ContactLength/2
   local z=position.Z-s*a*shape.ContactWidth/2-c*b*shape.ContactLength/2
-  local h,r=T.sample(data,x,z);table.insert(samples,{h=h,r=r,z=z})
+  local h,r=T.sample(data,x,z,stats);table.insert(samples,{h=h,r=r,z=z})
  end end
  local best,bestRegion=T.Depth,nil
  for _,v in samples do if v.r then

@@ -12,6 +12,19 @@ assert(View.scoreText({raceViewer="pilot",scores={alpha=0,bravo=2},
  =="Team A  0   •   Team B  2   •   Your points  1")
 assert(View.scoreText({individual=true,raceViewer="pilot",scores={pilot=0,other=2}})=="Your score  0")
 
+local ownView=Match.forViewer({viewers={["101"]={id="pilot",team="bravo"}},scores={alpha=0,bravo=2},teamNames={alpha="Ice",bravo="Fire"}},101)
+assert(ownView.viewerTeam=="bravo" and View.scoreText(ownView)=="YOUR TEAM · Fire  2   •   Ice  0")
+assert(View.scoreText(ownView,true):find("#FFD082",1,true))
+assert(Match.forViewer({individual=true,viewers={["101"]={id="pilot",team="bravo"}}},101).viewerTeam==nil)
+local scoreBar={AbsoluteSize=Vector2.new(520,30),FindFirstChild=function()return nil end}
+ownView.state="Active"
+assert(View.updateScoreBar(scoreBar,ownView)==0 and scoreBar.Visible and scoreBar.RichText)
+scoreBar.AbsoluteSize=Vector2.new(160,30)
+assert(View.updateScoreBar(scoreBar,ownView)>0 and scoreBar.TextWrapped and scoreBar.Text:find("YOUR TEAM",1,true))
+assert(View.updateScoreBar(scoreBar,{individual=true,state="Active",raceViewer="pilot",scores={pilot=3}})==0
+ and not scoreBar.RichText and not scoreBar.TextWrapped and scoreBar.Text=="Your score  3")
+
+
 local calls={}
 local function note(value) table.insert(calls,value) end
 local runtime={

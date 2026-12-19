@@ -61,6 +61,7 @@ function Goal.event(ctx,goal,state,event,subject)
  state.completions=state.progress
  if (goal.endsMatch or params.completeGoal) and state.progress>=(params.finishCount or 1) then state.status="Complete" end
  if params.points~=0 then ctx.score(recipient,params.points,goal.name,params.recipient=="Individual") end
+ if params.points~=0 and details.effectZone and ctx.recordZoneCredit then ctx.recordZoneCredit(entrant.id,details.deployment,details.effectZone) end
  if params.suppressEnvironmentalCredit and ctx.suppressEnvironmentalCredit then ctx.suppressEnvironmentalCredit(entrant.id,details.deployment) end
  if params.resetCheckpoint then ctx.goalEvent({kind="CheckpointProgressReset",participant=entrant.id,details={reason="Zone"}}) end
  ctx.note("ZoneEntryCredited",{goal=goal.id,participant=entrant.id,recipient=recipient,points=params.points})

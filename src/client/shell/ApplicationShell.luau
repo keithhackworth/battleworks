@@ -48,13 +48,17 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
  end
  context.playWorld=self.playWorld
  if options.joinArenaTest then
-  context.playArenaTest=function()
+  context.playArenaTest=function(onAdmission)
    if session.mode~="Menu" then return false end
-   self.playtest={arenaTest=true}
+   self.playtest={arenaTest=true,onAdmission=onAdmission}
    return options.joinArenaTest()
   end
  end
  context.home=function()
+  if self.playtest and self.playtest.onAdmission then
+   self.playtest.onAdmission(false,"Arena test cancelled.")
+   self.playtest=nil
+  end
   if options.onHome and options.onHome() then return end
   self.playtest=nil
   self.manager:show(homeScreen)
@@ -96,12 +100,20 @@ function Shell.new(playerGui,arena,session,gameplay,presenter,editorAssets,world
    if mode~="Battle" then self.manager:get(homeScreen):setStatus(if mode=="Joining" then "Starting experiment…" else message) end
    return
   end
-  if mode=="Battle" then self.manager:show("Battle")
-  elseif mode=="Joining" then self.manager:show("Lobby")
+  if mode=="Battle" then
+   self.manager:show("Battle")
+   local onAdmission=self.playtest and self.playtest.onAdmission
+   if onAdmission then
+    self.playtest.onAdmission=nil
+    onAdmission(true)
+   end
+  elseif mode=="Joining" then
+   if not (self.playtest and self.playtest.onAdmission) then self.manager:show("Lobby") end
   elseif self.playtest then
    local draft=self.playtest;self.playtest=nil
+   if draft.onAdmission then draft.onAdmission(false,message) end
    self.manager:show("WorldEditor",draft)
-   if message then self.manager:get("WorldEditor").view:message(message) end
+   if message and not draft.onAdmission then self.manager:get("WorldEditor").view:message(message) end
   elseif self.manager.current=="Battle" then self.manager:show("MainMenu") end
   self.manager:get("Lobby"):setStatus(mode=="Joining",message)
  end

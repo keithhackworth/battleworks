@@ -1,3 +1,4 @@
+local Teams=require(script.Parent.ArenaTeams)
 local Opponents=require(script.Parent.WorldGameOpponents)
 -- World-authored games compile to the same trusted definition as legacy modes.
 local Data=require(script.Parent.ArenaData)
@@ -10,8 +11,7 @@ Config.runtime="team_deathmatch"
 Config.markerCapabilities={RaceCheckpoint="Checkpoint",RaceFinish="Finish",ScoringZone="ScoringZone",OccupancyZone="OccupancyZone",ObjectiveZone="Destination"}
 
 function Config.teamName(game,team)
- local names=game.teamNames or {}
- return names[team] or (if team=="alpha" then "Team A" elseif team=="bravo" then "Team B" else team)
+ return Teams.name(game.teamNames,team)
 end
 
 function Config.makeMode(game, defaults)

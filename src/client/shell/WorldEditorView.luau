@@ -228,7 +228,7 @@ function View.new(context)
  self.tools.Select=button(toolbar,"Select","Select / Navigate")
  self.tools.Resize=button(toolbar,"Resize","Resize")
  self.terrainTools={}
- for _,name in {"Raise","Lower","Smooth","Flatten"} do
+ for _,name in {"No Change","Raise","Lower","Smooth","Flatten"} do
   self.terrainTools[name]=button(toolbar,"Terrain"..name,name)
  end
  self.repeatPlacement=button(pane,"RepeatPlacement","Mode · Single")
@@ -298,7 +298,9 @@ end
 function View:showTerrainPreferences(brush)
  for _,group in {self.terrainTools,self.surfaceTools} do
   for name,control in group do
-   Skin.select(control,name==brush.operation)
+   local materialOnly=name=="No Change" and
+    (brush.operation==brush.material or (brush.operation=="None" and brush.sculpt==name))
+   Skin.select(control,name==brush.operation or materialOnly)
    Skin.remember(control,name==brush.material or name==brush.sculpt)
   end
  end
@@ -406,7 +408,7 @@ function View:selection(entry,item)
   self.assetTraction.Text=if entry.traction~=nil then tostring(entry.traction) else ""
  end
  local authored=entry and entry.contactEffects
- self.contactToggle.Visible=entry~=nil and Document.canSetContactEffects(item)
+ self.contactToggle.Visible=entry~=nil and (entry.kind=="ScoringZone" or Document.canSetContactEffects(item))
  self.contactToggle.Text=if authored then "Contact Effects: On" else "Contact Effects: Off"
  local config=authored and ContactEffects.validate(authored)
  local damage=config and config.damage~="None" and config.damage~="Destroy"

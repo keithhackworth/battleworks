@@ -4,7 +4,7 @@ Forest/rocks-ramp now has an explicit `faces` collision profile in `worlds/asset
 
 ## What is generated
 
-`node tools/build-editor-catalog.js` reads the original GLB binary vertex/index buffers, applies scene-node transforms and normalizes upward triangles into the source mesh bounds. The actual asset has 107 upward faces, of which 51 satisfy the existing 45-degree walkable limit. Horizontal terraces preserve their individual heights. This produces trusted catalog metadata only: it never converts or rewrites the imported Roblox Model, its textures, geometry or native bundle. It does not build a place.
+`node tools/build-editor-catalog.js` reads the original GLB binary vertex/index buffers, applies scene-node transforms and normalizes upward triangles into the source mesh bounds. The actual asset has 107 upward source faces; the runtime applies the shared 55-degree support limit to decide which faces may suspend a tank. Horizontal terraces preserve their individual heights. This produces trusted catalog metadata only: it never converts or rewrites the imported Roblox Model, its textures, geometry or native bundle. It does not build a place.
 
 The offline reader supports static uncompressed GLB v2 triangle primitives, float VEC3 positions, unsigned indices, interleaved accessors and scene-node matrix/TRS transforms. It rejects unsupported compression, sparse accessors, skins, morphs, invalid buffers and excessive face counts. Binary/accessor conventions follow the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html).
 

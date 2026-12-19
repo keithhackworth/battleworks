@@ -8,6 +8,10 @@ local Data=require(Shared.ArenaData)
 local Draft=require(Shared.WorldGameOpponents)
 local Compatibility=require(script.Parent.BWProgramCompatibility)
 
+local Loadout=require(script.Parent.OwnedLoadout)
+local Assemblies=require(Shared.VehicleAssemblies)
+local BusLimits=require(Shared.ArenaBusLimits)
+
 local Opponents={}
 
 local function resolvePackage(record,package)
@@ -23,21 +27,72 @@ local function resolvePackage(record,package)
  return assembly,vehicle,hardware
 end
 
-function Opponents.library(record,packageIds)
+local function packageTanks(record,package)
+ local tanks={}
+ if package.kind=="Collection" then
+  for _,id in package.members.tanks do
+   local resolved=Loadout.resolve(record,id,nil,true)
+   if resolved then
+    local tank=Loadout.snapshot(resolved,{})
+    tank.source=nil
+    table.insert(tanks,{tank=tank,vehicle=resolved.vehicle,hardware=resolved.hardware,revision=resolved.saved.revision,collectionRevision=package.revision})
+   end
+  end
+ else
+  local assembly,vehicle,hardware,issue=resolvePackage(record,package)
+  if not assembly then return tanks,issue end
+  if (vehicle.Chassis.VisualClass or Classes.Order[1])~=package.class then return tanks,"Refresh the saved class for tank package "..package.name.."." end
+  local paint=Paint.effective({colorOverrides=package.paint or nil,inheritFleet=package.inheritFleet},record.appearanceDefaults)
+  table.insert(tanks,{tank={model=package.model,name=package.name,assembly=Components.encodeAssembly(assembly),hardware=hardware,paint=Data.copy(paint)},
+   vehicle=vehicle,hardware=hardware,revision=package.revision})
+ end
+ return tanks
+end
+
+local function stockTanks(rules,classes)
+ local tanks={}
+ for _,class in classes or {"Bunny"} do
+  for _,model in {"Boomer","Rattler"} do
+   local base=Assemblies[model]
+   local weapon=if rules.equipment=="CannonOnly" then "weapon.cannon" elseif rules.equipment=="GatlingOnly" then "weapon.gatling" else base.Weapon
+   local assembly=if class=="Bunny" then table.clone(base) else Components.classAssembly(class,base.Mobility,weapon)
+   assembly.Weapon=weapon
+   local vehicle=Components.resolve(assembly)
+   local hardware=BusLimits.fitStock(Hardware.default(vehicle.Computer.Tier,vehicle),rules)
+   table.insert(tanks,{tank={model=model,name=if class=="Bunny" then model else class.." / "..model,
+    assembly=Components.encodeAssembly(assembly),hardware=hardware},vehicle=vehicle,hardware=hardware})
+  end
+ end
+ return tanks
+end
+
+function Opponents.library(record,packageIds,stockRules,allowedClasses)
  local packages,programs={},{}
  for id,package in record.tankPackages or {} do
-  if package.kind~="Collection" then table.insert(packages,{id=id,name=package.name,class=package.class}) end
+  if package.kind=="Collection" then
+   local classes={}
+   for _,candidate in packageTanks(record,package) do
+    local class=candidate.vehicle.Chassis.VisualClass
+    if not table.find(classes,class) then table.insert(classes,class) end
+   end
+   table.insert(packages,{id=id,name=package.name,classes=classes,collection=true})
+  else
+   table.insert(packages,{id=id,name=package.name,class=package.class,classes={package.class}})
+  end
  end
- local configurations={}
- for _,id in packageIds or {} do
-  local package=record.tankPackages and record.tankPackages[id]
-  if not package or package.kind=="Collection" then continue end
-  local _,vehicle,hardware=resolvePackage(record,package)
-  if hardware then table.insert(configurations,{vehicle=vehicle,hardware=hardware}) end
+ local configurations=if stockRules then stockTanks(stockRules,allowedClasses) else {}
+ if not stockRules then
+  for _,id in packageIds or {} do
+   local package=record.tankPackages and record.tankPackages[id]
+   if not package then continue end
+   for _,candidate in packageTanks(record,package) do
+    if not allowedClasses or table.find(allowedClasses,candidate.vehicle.Chassis.VisualClass) then table.insert(configurations,candidate) end
+   end
+  end
  end
  for id,program in record.programLibrary or {} do
   local item={id=id,name=program.name}
-  if packageIds then
+  if packageIds or stockRules then
    local parsed=Compatibility.parse(program.source)
    item.compatible=false
    if parsed then
@@ -46,7 +101,8 @@ function Opponents.library(record,packageIds)
     end
    end
    item.reason=if not parsed then "Fix the program syntax in the BW Program Library."
-    elseif #configurations==0 then "Choose a valid tank package first."
+    elseif stockRules then "No stock tank supports this program."
+    elseif #configurations==0 then "No compatible tank configuration is available."
     else "No selected tank package supports this program."
   end
   table.insert(programs,item)
@@ -82,19 +138,34 @@ function Opponents.compile(draft,record,mode,runtime,formats)
   result.programs[id]={name=program.name,source=program.source,revision=program.revision}
  end
  local seen={}
- for _,id in draft.packages do
-  local package=record.tankPackages and record.tankPackages[id]
-  assert(package and package.kind~="Collection","A selected tank package is unavailable. Remove it or choose another package.")
-  local assembly,vehicle,hardware,issue=resolvePackage(record,package)
-  assert(assembly,issue)
+ local candidates={}
+ local usesStock=Draft.usesStock(draft)
+ if usesStock then
+  if draft.policy=="Stock" then result.policy="Random" end
+  if draft.policy=="Fixed" then result.class=result.classes[1] end
+  candidates=stockTanks(mode.rules,result.classes)
+ else
+  for _,id in draft.packages do
+   local package=record.tankPackages and record.tankPackages[id]
+   assert(package,"A selected tank package is unavailable. Remove it or choose another package.")
+   local entries,issue=packageTanks(record,package)
+   local count=0
+   for _,candidate in entries do
+    local class=candidate.vehicle.Chassis.VisualClass or Classes.Order[1]
+    if table.find(result.classes,class) then
+     table.insert(candidates,candidate);count+=1
+    end
+   end
+   assert(count>0,issue or "Remove "..package.name.." or choose a tank class policy that includes its available tanks.")
+  end
+ end
+ for _,candidate in candidates do
+  local tank,vehicle,hardware=candidate.tank,candidate.vehicle,candidate.hardware
   local class=vehicle.Chassis.VisualClass or Classes.Order[1]
-  assert(class==package.class,"Refresh the saved class for tank package "..package.name..".")
-  assert(table.find(result.classes,class),"Remove "..package.name.." or choose a tank class policy that uses "..class..".")
-  local paint=Paint.effective({colorOverrides=package.paint or nil,inheritFleet=package.inheritFleet},record.appearanceDefaults)
-  local tank={model=package.model,name=package.name,assembly=Components.encodeAssembly(assembly),hardware=hardware,paint=Data.copy(paint)}
   local allowed,reason=true,nil
   if runtime and runtime.validateTank then allowed,reason=runtime.validateTank(tank,mode,mode.rules,{kind="Bunny"}) end
-  assert(allowed,package.name..": "..(reason or "Choose equipment compatible with this game."))
+  if not allowed and usesStock then continue end
+  assert(allowed,tank.name..": "..(reason or "Choose equipment compatible with this game."))
   local programs={}
   for _,programId in draft.programs do
    if Compatibility.validate(parsed[programId],vehicle,hardware).ok then
@@ -102,15 +173,16 @@ function Opponents.compile(draft,record,mode,runtime,formats)
     seen[programId]=true
    end
   end
-  assert(#programs>0,"Choose a BW program compatible with "..package.name.."’s processor, devices and bus settings.")
+  if #programs==0 and usesStock then continue end
+  assert(#programs>0,"Choose a BW program compatible with "..tank.name.."’s processor, devices and bus settings.")
   result.tanks[class]=result.tanks[class] or {}
-  table.insert(result.tanks[class],{tank=tank,programs=programs,revision=package.revision})
+  table.insert(result.tanks[class],{tank=tank,programs=programs,revision=candidate.revision,collectionRevision=candidate.collectionRevision})
  end
- for _,class in result.classes do assert(result.tanks[class],"Select a compatible tank package for "..class..".") end
+ for _,class in result.classes do assert(result.tanks[class],if usesStock then "Choose a BW program compatible with a stock "..class.." tank." else "Select a compatible tank package for "..class..".") end
  if draft.fallback and (draft.policy=="Minimum" or draft.policy=="Maximum") then
   assert(result.tanks[draft.fallback],"Select a tank package for fallback class "..draft.fallback..".")
  end
- for id,program in result.programs do assert(seen[id],"The BW program "..program.name.." is incompatible with all selected tank packages.") end
+ for id,program in result.programs do assert(seen[id],"The BW program "..program.name..(if usesStock then " is incompatible with the stock tanks." else " is incompatible with all selected tank packages.")) end
  return result
 end
 

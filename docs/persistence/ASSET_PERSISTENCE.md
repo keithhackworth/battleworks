@@ -18,11 +18,31 @@ node tools/import-glb.js Forest/rope_bridge GLBs/forest/rope_bridge.glb --prepar
 
 # Package an existing Studio model export without uploading again.
 node tools/import-glb.js Forest/rope_bridge GLBs/forest/rope_bridge.glb --native /path/to/rope_bridge.rbxm
+
+# Import every GLB in a directory tree, including packs with shared external textures.
+node tools/import-glb.js GLBs/winter --auto-collision --recursive --asset-prefix Winter
 ```
+
+Directory imports preflight local external image and buffer dependencies relative
+to each source GLB before any Roblox upload. For flattened files in
+`GLBs/coaster/`, a missing `Textures/colormap.png` is also resolved from the
+matching `Models/GLB format/Textures/colormap.png` entry in
+`GLBs/kenney_coaster-kit.zip`. Dependencies are embedded in memory before
+collision generation and upload; original source files are left untouched, and
+persisted collision-enabled GLBs are self-contained. Already registered
+asset paths are skipped. Pass `--replace` to upload and register them again; this
+does not replace a native model already exported under `assets/roblox`.
+For Kenney-style packs, the importer drops the `GLB format` packaging directory
+and uses paths beneath it, so `Models/GLB format/wreath.glb` registers as
+`Winter/wreath`.
+If generated faces exceed the supported profile limit and the asset has no
+authored collision or snap helpers, import continues with native mesh sampling.
 
 For a cloud retry, reuse the original inputs with `--operation ID` or `--asset-id ID` from the command output. Both avoid a duplicate upload. `--download` opts in to packaging an RBXM/RBXMX through Asset Delivery and requires its separate `legacy-asset:manage` scope. [Roblox Asset Delivery authentication](https://devforum.roblox.com/t/creator-action-required-new-asset-delivery-api-endpoints-for-community-tools/3574403)
 
-When the command reports **Registered**, sync Rojo and restart Play. The report shows `delivery: "roblox"` for an asset-ID reference. The server loads the model once per session under its catalog path, checks the experience owner and collision bounds, and strips non-visual instances before publishing it to the editor. The registered ID points at the current Roblox model version. Studio Output reports moderation, permission, or geometry failures if loading is rejected. Save the World Editor placement separately.
+When the command reports **Registered**, sync Rojo and restart Play. The report shows `delivery: "roblox"` for an asset-ID reference. The server loads the model once per session under its catalog path, checks the experience owner and collision bounds, and strips non-visual instances before publishing it to the editor. A version recorded by the native collision audit pins the model to the geometry that was checked. An asset without an audit record uses its current Roblox model version. See the [native collision audit](../assets/NATIVE_COLLISION_VERIFICATION.md). Studio Output reports moderation, permission, or geometry failures if loading is rejected. Save the World Editor placement separately.
+
+Imports that derive collision from the source geometry queue a native orientation check for cloud models. The check compares surface positions and slopes before applying one mapping to collision and snap geometry. Existing imports become eligible when the catalog is rebuilt. The import command reports pending or unresolved alignment after registration.
 
 Native exports remain supported. If you save an RBXM directly in the repository, rebuild the catalog with `node tools/build-editor-catalog.js`. If live sync cannot apply the native mesh references, open a fresh Rojo build.
 
@@ -37,6 +57,22 @@ node tools/delete-asset.js "/Builtin/Shallow water" --apply
 The command lists and counts repository worlds that reference the asset by world ID. It accepts built-in and imported assets, and allows case differences when the path is unambiguous. Use `--apply` to hide the asset. If any repository worlds use it, type `y` to confirm or press Enter to cancel.
 
 Hiding preserves all asset files, collision data, and saved placements. Hosted worlds are outside the count and their placements are preserved too. Sync Rojo and restart Play to refresh the in-game picker. To make an asset visible again, remove its canonical path from the JSON list in the `Value` field of `assets/hidden-editor-assets.model.json`.
+
+To remove an imported cloud model from the BattleWorks registry and regenerate
+the editor catalog without deleting its Roblox asset or local source files, use
+`--unregister`. This also removes any hidden-list entry for that path. Existing
+world placements are preserved, but will no longer resolve to that asset.
+
+```sh
+# Preview registry removal.
+node tools/delete-asset.js Coaster/Flume/straight-hill-end-fixed --unregister
+
+# Remove it from the BattleWorks registry and rebuild the editor catalog.
+node tools/delete-asset.js Coaster/Flume/straight-hill-end-fixed --unregister --apply
+```
+
+If repository worlds reference the asset, the command requires interactive
+confirmation before unregistering it.
 
 ## Why the imports disappeared
 

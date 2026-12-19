@@ -92,6 +92,17 @@ do
  assert(match.individualScores.pilot==1)
 end
 
+-- Each driver earns team points by alternating endpoints independently.
+do
+ local match,cross=make({checkpoint({repetition="Alternating",direction="Both",points=1,attribution="Team",completeGoal=false})})
+ cross("pilot","a");cross("wing","b");cross("rear","a")
+ assert(match.scores.alpha==0)
+ cross("pilot","b");cross("pilot","b");cross("rear","b");cross("wing","a")
+ assert(match.scores.alpha==3,"Each teammate scores independently, once per crossing")
+ cross("rear","a");cross("wing","a");cross("pilot","a")
+ assert(match.scores.alpha==5,"Each scored endpoint starts only that driver's return leg")
+end
+
 -- B. A surviving fall credits the opposing team, invalidates the attempt,
 -- and suppresses environmental destruction credit for the same deployment.
 do

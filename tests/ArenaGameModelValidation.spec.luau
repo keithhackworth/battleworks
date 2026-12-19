@@ -114,6 +114,13 @@ for _,raw in examples do
  local draft=Authoring.load(raw)
  local worldId=draft.global.id
  draft.global.gameplay.sourceIdentity=worldId
+ for _,marker in draft.global.gameplay.markers or {} do
+  if marker.id=="ravine_floor" then
+   marker.properties.verticalMode="TerrainRelative"
+   marker.properties.bottomOffset=-2
+   marker.contactEffects={damage="Destroy",force="None"}
+  end
+ end
  assert(store:save(1,draft,0,id()).revision==1)
  local saved=assert(store:load(1,worldId)).document
  assert(#saved.games==#draft.games)
@@ -142,6 +149,13 @@ for _,raw in examples do
   local selected=private:selection(official,{host=1,world={kind="Game",id=pointer.id,version=pointer.version},
    mode={id=game.id,version=pointer.version},format=format},{})
   assert(selected.version==pointer.version)
+  if game.id=="ravine_top_bottom" then
+   local source=official:getPublished("game",pointer.id,pointer.version).value.document
+   local zone
+   for _,marker in source.gameplay.markers do if marker.id=="ravine_floor" then zone=marker end end
+   assert(zone and zone.properties.verticalMode=="TerrainRelative" and zone.properties.bottomOffset==-2
+    and zone.contactEffects.damage=="Destroy","published snapshot pins the terrain-relative combined zone")
+  end
   local playlist=if individual then "no_teams" else format
   public.options.playlistAllows=function(_,ref)return ref.game==pointer.id end
   local maps=public.selection:mapCandidates(playlist,#participants,false,false,function()return 0 end)

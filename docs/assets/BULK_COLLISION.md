@@ -22,13 +22,11 @@ This remains an approximation: underside sampling and each triangle's constant p
 
 `assets/collision-report.json` lists the selected source, face/wall counts, fallback reason and native model availability for each asset. The CLI prints a summary and fallback reasons.
 
-Current native bundle: **60 imported models processed, 59 GLB face profiles and one native-sampling fallback**. Forest/character-archer is skinned and is unsupported by the static source reader, so it uses the existing native mesh sampler. The report also contains the old registered rope-fence reference whose native model is missing; this registration is preserved and remains unavailable. It is not silently rebound to a different fence.
-
-Missing source files, unsupported encodings/skin data and profile budgets select native mesh sampling with an explicit report entry. If source/native dimensions disagree at runtime, publication logs the asset and reason and uses native sampling rather than hiding the model. Player-world validation still uses the authoritative published catalog and rejects client-supplied collision claims. A native sampler failure retains its existing conservative full-box fallback and warning.
+See the [native collision audit and current inventory](NATIVE_COLLISION_VERIFICATION.md) for startup behavior, verification status, and the Studio procedure for recording aligned profiles. The report identifies missing source files, unsupported encodings and skin data, profile budgets and unavailable native models. Native sampling remains the existing fallback for eligible profiles. A native sampler failure retains its existing conservative full-box fallback and warning.
 
 ## Catalog size
 
-Bulk geometry exceeds Roblox's [200,000-character StringValue limit](https://create.roblox.com/docs/reference/engine/classes/StringValue). Catalogs now retain the existing StringValue root and use bounded numbered child strings when needed. Source packaging, server publication, server world validation and the client editor all use the same codec; small catalogs remain compatible. Chunks preserve Unicode boundaries, and clients wait briefly for missing replicated chunks rather than decoding a partial catalog. The current catalog uses 15 chunks. Collision data stays in catalog metadata, not player save documents.
+Bulk geometry exceeds Roblox's [200,000-character StringValue limit](https://create.roblox.com/docs/reference/engine/classes/StringValue). Catalogs now retain the existing StringValue root and use bounded numbered child strings when needed. Source packaging, server publication, server world validation and the client editor all use the same codec; small catalogs remain compatible. Chunks preserve Unicode boundaries, and clients wait briefly for missing replicated chunks rather than decoding a partial catalog. Collision data stays in catalog metadata, not player save documents.
 
 ## Validation
 
@@ -56,6 +54,6 @@ No game/place build is needed; only metadata is regenerated.
    ```
 
    Choose a new output file each time. The preparer strips the collider mesh references and preserves the visual hierarchy and transforms. Import the generated copy into Studio, then export the native model under the matching asset name in `assets/roblox`. Keep the original mixed GLB as the catalog's source.
-4. Run `node tools/build-editor-catalog.js`, sync with Rojo, and restart Play. Enable **Solid** on the bridge placement. The collision report marks the profile with `explicitCollision: true`.
+4. Run `node tools/build-editor-catalog.js`, sync with Rojo, and restart Play. Confirm the new bridge placement shows **Collision: SOLID**. The collision report marks the profile with `explicitCollision: true`.
 
 For these assets, tank movement and ground support use the explicit slabs. Decorative ropes remain available to the existing projectile and scanner queries. Each slab uses its own underside faces, and the profile keeps separate surface triangles and walls. Invalid explicit profiles fail catalog generation. A native export that still contains a `COLLISION_` node is rejected so the proxy cannot appear as scenery. GLBs without named collision meshes continue through the regular profile and fallback paths.

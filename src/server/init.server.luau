@@ -4,7 +4,8 @@ local RunService = game:GetService("RunService")
 local studio=RunService:IsStudio()
 local profileBegin=debug.profilebegin or function()end
 local profileEnd=debug.profileend or function()end
-local function startup(stage) if RunService:IsStudio() then print("[BattleWorks startup/server] "..stage) end end
+local startupAt=os.clock()
+local function startup(stage) if studio then print(string.format("[BattleWorks startup/server] +%.3fs %s",os.clock()-startupAt,stage)) end end
 startup("server started")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared.TankConfig)
@@ -32,6 +33,7 @@ local ManualScanner=require(script.ManualScanner)
 local DamageEffects = require(Shared.DamageEffects)
 local Simulation = require(Shared.TankSimulation)
 local MovementTelemetry = require(Shared.MovementTelemetry)
+local MovementDiagnostics=require(Shared.MovementDiagnostics)
 local Components = require(Shared.VehicleComponents)
 local TurretRecoil = require(Shared.TurretRecoil)
 local RattlerRecoil = require(Shared.RattlerRecoil)
@@ -187,10 +189,20 @@ local editorPreview=workspace:FindFirstChild("BattleWorksEditorPreview"); if edi
 local arena = Instance.new("Folder")
 arena.Name = "Arena"; arena.Parent = workspace
 local editorMetadata=if not isLab and studioConfiguration then studioConfiguration:FindFirstChild("EditorAssetCatalog") else nil
+local assetCatalog
 if editorMetadata then
- startup("publishing editor asset library")
- local ok,reason=pcall(function() require(script.EditorAssetCatalog).publish(storage,ReplicatedStorage,editorMetadata,game:GetService("HttpService")) end)
- if ok then startup("editor asset library ready") else warn("BattleWorks editor library unavailable: "..tostring(reason)) end
+ local ok,result=pcall(function()
+  return require(script.EditorAssetCatalog).open(storage,editorMetadata,game:GetService("HttpService"))
+ end)
+ if ok then
+  assetCatalog=result;startup("editor catalog metadata ready")
+  if studio and workspace:GetAttribute("BattleWorksBenchmarkEagerCatalog")==true then
+   startup("eager catalog benchmark started")
+   local library,reason=assetCatalog:publishTemplates(ReplicatedStorage)
+   if not library then warn("BattleWorks eager catalog benchmark failed: "..tostring(reason)) end
+   startup("eager catalog benchmark finished")
+  end
+ else warn("BattleWorks editor library unavailable: "..tostring(result)) end
 end
 local function stageWorld(specs,settings,sandboxDocument)
  local candidate=require(script.WorldObjects).new(storage:FindFirstChild("BattleWorksAssets"),storage:FindFirstChild("BattleWorksBuiltinAssets"))
@@ -199,6 +211,7 @@ local function stageWorld(specs,settings,sandboxDocument)
   local models,err=require(Shared.ModelPlacement).placeMany(storage:FindFirstChild("BattleWorksAssets"),specs,staging,function(model,spec) candidate:add(model,spec) end)
   assert(models,err)
   candidate:stepMotion(0)
+  candidate:buildSpatialIndex()
   local bodies=candidate:obstacles()
   if settings.sandboxOwner then
    candidate:sandboxHazards(bodies)
@@ -221,14 +234,15 @@ end
 local publishedWorld=if studioConfiguration then studioConfiguration:FindFirstChild("PublishedWorld") else nil
 local productionWorld=if not RunService:IsStudio() and publishedWorld and publishedWorld:IsA("StringValue") and publishedWorld.Value~="" then publishedWorld.Value else nil
 if not isLab and not playgroundLaunch and (studio or productionWorld) then
- local selection=require(script.StudioWorldSelector).start(RunService,storage,arena,nil,productionWorld)
+ local selection=require(script.StudioWorldSelector).start(RunService,storage,arena,nil,productionWorld,assetCatalog)
  singleModelWorld=selection.active.profile=="single-model"
  worldObjects=selection.objects
  worldSettings=selection.active.settings
  editablePlayground=isRoyale and selection.active.id=="playground"
  if worldSettings then mapSize=Vector2.new(worldSettings.width,worldSettings.depth) end
 end
-local starterPlayground=isRoyale and not isLab and not singleModelWorld and not worldSettings and editorMetadata
+startup("startup world selection finished")
+local starterPlayground=isRoyale and not isLab and not singleModelWorld and not worldSettings and assetCatalog
 if playgroundLaunch or starterPlayground then
  local ok,reason=pcall(function()
   local http=game:GetService("HttpService")
@@ -242,9 +256,8 @@ if playgroundLaunch or starterPlayground then
   else
    raw=require(Shared.PlaygroundWorld).new()
   end
-  local library=assert(ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets"),"Editor asset library unavailable")
-  local items=require(Shared.CatalogData).decode(library:FindFirstChild("Catalog"),http)
-  local document,specs,settings=require(script.PlayerWorldDocument).validate(raw,items,storage:FindFirstChild("BattleWorksAssets"))
+  assert(assetCatalog,"Editor asset library unavailable")
+  local document,specs,settings=require(script.PlayerWorldDocument).validate(raw,assetCatalog.entries,storage:FindFirstChild("BattleWorksAssets"),assetCatalog)
   WorldSettings.ready(settings)
   settings.labelAuthor=playgroundLaunch and playgroundLaunch.owner
   local candidate,staging=stageWorld(specs,settings)
@@ -258,6 +271,7 @@ if playgroundLaunch or starterPlayground then
   if playgroundLaunch then arena:SetAttribute("PlaygroundLoadFailed",true) end
  end
 end
+startup("active world assets ready")
 -- The imported-asset world uses ground/boundaries and registered model placements.
 -- Normal arena creation, including weather and terrain, is unchanged.
 if singleModelWorld or isLab then weather="Normal" end
@@ -1846,7 +1860,7 @@ local function rebuildPlayerArena(id,name,poolCount)
   royale:resetPool(poolCount or #royale.slots,"public:")
  end
 end
-local function installPlayerWorld(player,document,specs,settings,action)
+local function installPlayerWorld(player,document,specs,settings,action,collisionDiagnostics)
  assert(not isLab,"Saved worlds cannot replace an Innovation Lab experiment.")
  assert(action=="ArenaTest" or action=="ArenaTestReset" or not (playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active),
   "An Arena editor test has reserved this battlefield.")
@@ -1862,9 +1876,33 @@ local function installPlayerWorld(player,document,specs,settings,action)
  settings.sandboxOwner=if sandbox then player.UserId else nil
  if sandbox then settings.sandboxStarts=WorldSettings.sandboxStarts(document) end
  settings.disableConfigurationZones=(sandbox and not training) or action=="ArenaTest" or action=="ArenaTestReset"
+ local arenaTest=action=="ArenaTest" or action=="ArenaTestReset"
+ local zoneEffects={}
+ if not arenaTest then
+  local markers=require(Shared.GameplayMarkers)
+  local geometry=require(Shared.GameplayZoneGeometry)
+  local effects=require(Shared.AssetContactEffects)
+  for _,marker in markers.list(document) do
+   if marker.kind=="ScoringZone" and marker.contactEffects and (not marker.modeId or marker.modeId==settings.sandboxGameId) then
+    local volume=geometry.volume(marker,document.settings)
+    local config=effects.validate(marker.contactEffects)
+    table.insert(zoneEffects,{volume=volume,config=config})
+    if sandbox and config.damage~="None" and (config.damage=="Destroy" or config.amount>0) then
+     settings.sandboxZoneHazards=settings.sandboxZoneHazards or {}
+     table.insert(settings.sandboxZoneHazards,volume)
+    end
+   end
+  end
+ end
  local candidate,staging=stageWorld(specs,settings,if sandbox then document else nil)
- if action=="ArenaTest" or action=="ArenaTestReset" then
+ if arenaTest then
   candidate.matchId=assert(playerWorlds.arenaHost.active).config.id
+ else
+  -- Contact-only scoring markers work in sandbox without physical blocks.
+  for _,effect in zoneEffects do
+   candidate.contactRuntime=candidate.contactRuntime or require(script.AssetContactRuntime).new()
+   candidate.contactRuntime:addZone(effect.volume,effect.config,staging:FindFirstChild("WorldScenery"))
+  end
  end
  if (sandbox or (isRoyale and (action=="Play" or action=="ArenaTest"))) and not normalArena then
   normalArena={objects=worldObjects,settings=worldSettings,singleModel=singleModelWorld,
@@ -1890,6 +1928,23 @@ local function installPlayerWorld(player,document,specs,settings,action)
  worldObjects=candidate;worldSettings=settings;singleModelWorld=true;weather="Normal";editablePlayground=isRoyale
  mapSize=Vector2.new(settings.width,settings.depth)
  rebuildPlayerArena(document.id,document.name,if (sandbox and not training) or action=="ArenaTest" or action=="ArenaTestReset" then 0 else nil)
+ if studio and (action=="ArenaTest" or action=="ArenaTestReset") then
+  local active=playerWorlds and playerWorlds.arenaHost and playerWorlds.arenaHost.active
+  local config=active and active.config
+  local reportContext=collisionDiagnostics or (config and config.world and config.world.collisionDiagnostics)
+  if not reportContext then
+   warn("[BattleWorks world collision] Arena Test report context missing; using installed world identity")
+   local mode=config and config.mode
+   reportContext={
+    worldId=document.id,worldName=document.name,
+    gameId=if mode then "mode:"..mode.id else "unknown",gameName=mode and mode.name or "unknown",
+    globalObjectCount=#(document.objects or {}),resolvedObjectCount=#(specs or {}),
+    markerCount=#(document.gameplay and document.gameplay.markers or {}),
+    objectiveCount=#(document.gameplay and document.gameplay.objectives or {}),
+   }
+  end
+  require(script.WorldCollisionDiagnostics).report(reportContext,specs,worldObjects)
+ end
 end
 restoreTrainingGrounds=function()
  if not normalArena then return true end
@@ -1918,14 +1973,13 @@ if editorMetadata then
  local worldRemote=Instance.new("RemoteFunction");worldRemote.Name="PlayerWorlds"
  local ok,reason=pcall(function()
   local http=game:GetService("HttpService")
-  local library=ReplicatedStorage:FindFirstChild("BattleWorksEditorAssets")
-  assert(library,"Editor asset library unavailable")
+  assert(assetCatalog,"Editor asset library unavailable")
   local context=require(script.WorldTestContext).resolve(RunService,game,studioConfiguration)
   local studio=context.studio
   local teleport=if not studio then game:GetService("TeleportService") else nil
   playerWorlds=require(script.PlayerWorldService).new({
    studio=studio,reserved=context.reserved,testHost=context.testHost,playground=isRoyale and not isLab,activePlayground=if editablePlayground then playgroundLaunch else nil,
-   placeId=game.PlaceId,http=http,items=require(Shared.CatalogData).decode(library:FindFirstChild("Catalog"),http),assets=storage:FindFirstChild("BattleWorksAssets"),
+   placeId=game.PlaceId,http=http,items=assetCatalog.entries,assetCatalog=assetCatalog,assets=storage:FindFirstChild("BattleWorksAssets"),
    store=require(script.PlayerWorldStorage).create(http,studioConfiguration,studio,context),
    isPresent=function(player) return sessions[player.UserId]~=nil end,
    inBattle=function(player) return battles[player.UserId]~=nil end,
@@ -1946,6 +2000,11 @@ if editorMetadata then
  worldRemote.OnServerInvoke=function(player,action,payload)
   if action=="ArenaPermissions" and RunService:IsStudio() then
    print("[BattleWorks Arena/server] PlayerWorlds received ArenaPermissions",player.UserId,"world service ready",playerWorlds~=nil)
+  end
+  if action=="EditorAssets" then
+   if not assetCatalog or not sessions[player.UserId] then return {ok=false,message="Editor asset library unavailable."} end
+   local library,reason=assetCatalog:publishTemplates(ReplicatedStorage)
+   return {ok=library~=nil,message=reason}
   end
   if not playerWorlds then return {ok=false,message="Saved worlds are unavailable in this place build."} end
   if type(action)=="string" and action:sub(1,5)=="Arena" then
@@ -2257,16 +2316,17 @@ arena:SetAttribute("BuildRevision",RoyaleConfig.Revision);arena:SetAttribute("St
 arena:SetAttribute("StartupPublicTanks",publicCount);arena:SetAttribute("StartupAutoTanks",autoCount)
 print(string.format("[BattleWorks ready] revision=%s mode=%s layout=%s world=%s size=%dx%d publicTanks=%d autoTanks=%d",RoyaleConfig.Revision,gameMode,layout,tostring(arena:GetAttribute("WorldId")or"default"),mapSize.X,mapSize.Y,publicCount,autoCount))
 startup("arena and battle services ready")
-local function platformTerrainBlocked(state,body)
- return Simulation.platformTerrainBlocked(state,body,environment)
+if studio and assetCatalog then assetCatalog:report("gameplay") end
+local function platformTerrainBlocked(state,body,stats)
+ return Simulation.platformTerrainBlocked(state,body,environment,stats)
 end
 local function soundGroundHeight(point)
  if math.abs(point.X)>mapSize.X/2 or math.abs(point.Z)>mapSize.Y/2 then return nil end
  return Environment.terrainHeight(environment,point)
 end
-local function platformUnder(body)
+local function platformUnder(body,stats)
  local state=body.state
- local height,_,_,_,_,_,platform=Environment.pose(environment,state.position,state.yaw,Components.get(state).Chassis)
+ local height,_,_,_,_,_,platform=Environment.pose(environment,state.position,state.yaw,Components.get(state).Chassis,stats)
  return if math.abs(state.position.Y-height-(state.groundPlaneY or 0))<.05 then platform else nil
 end
 local function regenerationBlocked(record)
@@ -2282,8 +2342,9 @@ local function regenerationBlocked(record)
 end
 local accumulator, snapshotClock = 0, 0
 RunService.Heartbeat:Connect(function(dt)
+ local detailMetrics=if diagnostics then diagnostics:newDetails() else nil
  if settlement then settlement:tick(os.time()) end
- if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1)) end
+ if playerWorlds and playerWorlds.arenaTests then playerWorlds.arenaTests:step(math.min(dt,.1),detailMetrics) end
  if playerWorlds and playerWorlds.arenaPrivate then playerWorlds.arenaPrivate:step() end
  if playerWorlds and playerWorlds.arenaPublic then playerWorlds.arenaPublic:step() end
  if playerWorlds and playerWorlds.arenaCoordinator then playerWorlds.arenaCoordinator:tick() end
@@ -2382,11 +2443,14 @@ RunService.Heartbeat:Connect(function(dt)
         local physicsStarted=if diagnostics then os.clock() else 0
         profileBegin("BattleWorks.TankSimulation")
         local contactBodies={}
+        local tankProcessingTimes={}
         local effects=worldObjects and worldObjects.contactRuntime
         local arenaTests=playerWorlds and playerWorlds.arenaTests
         if effects then effects:begin() end
-        local contactObstacles=table.clone(VehicleContacts.obstacles(environment,mapSize))
-        if worldObjects then for _,body in worldObjects:obstacles() do table.insert(contactObstacles,body) end end
+        local contactStats=if diagnostics then {accumulate=true} else nil
+        local movementDiagnosticsEnabled=MovementDiagnostics.enabled(studio,workspace:GetAttribute("BattleWorksMovementDiagnostics"))
+        local contactObstacles=table.clone(VehicleContacts.obstacles(environment,mapSize,nil,contactStats))
+        if worldObjects and detailMetrics then detailMetrics.staticObstacleBodies+=worldObjects:spatialBodyCount() end
         for p,target in targets do
             if target.health>0 then table.insert(contactObstacles,VehicleContacts.box(target.collisionId,p.Position,p.Size.X/2,p.Size.Z/2,-p.Size.Y/2,p.Size.Y/2)) end
         end
@@ -2394,8 +2458,11 @@ RunService.Heartbeat:Connect(function(dt)
 			local command=tank.tickCommand
 			tank.state.groundPlaneY=floor.Position.Y+floor.Size.Y/2
             if not tank.raceLocked and not tank.state.waitingForSpawn and not tank.state.publicRetired then
+                MovementDiagnostics.begin(tank.state,id,movementDiagnosticsEnabled)
+                local tankStarted=if diagnostics then os.clock() else nil
                 local beforeContactVelocity=effects and tank.state.linearVelocity
-                local platform=Simulation.step(tank.state, command, Config.Step, mapSize, environment,true)
+                local platform=Simulation.step(tank.state, command, Config.Step, mapSize, environment,true,detailMetrics)
+                if diagnostics then tankProcessingTimes[id]=os.clock()-tankStarted end
                 local body=VehicleContacts.body(id,tank.state,Components.get(tank.state).Chassis)
                 body.platform=platform
                 local rules=tank.arenaMatchId and arenaTests and arenaTests:gameplayRules(tank.arenaMatchId)
@@ -2421,15 +2488,23 @@ RunService.Heartbeat:Connect(function(dt)
         local solverStarted=if diagnostics then os.clock() else 0
         profileBegin("BattleWorks.VehicleContacts")
         if worldObjects and #worldObjects.moving>0 then
-         worldObjects:solveContacts(contactBodies,contactObstacles,Config.Step,platformTerrainBlocked,platformUnder)
+         worldObjects:solveContacts(contactBodies,contactObstacles,Config.Step,platformTerrainBlocked,platformUnder,contactStats,true)
         else
-         VehicleContacts.solve(contactBodies,contactObstacles,Config.Step)
+         VehicleContacts.solve(contactBodies,contactObstacles,Config.Step,contactStats,nil,nil,worldObjects)
         end
         profileEnd()
+        if detailMetrics and contactStats then
+         diagnostics:addContactStats(detailMetrics,contactStats)
+        end
         local solverTime=if diagnostics then os.clock()-solverStarted else 0
         for _,record in contactBodies do
+            local tankStarted=if diagnostics then os.clock() else nil
             local tank=tanks[record.id]
-            Simulation.reconcileGround(tank.state,environment,record.carryVelocity~=nil)
+            Simulation.reconcileGround(tank.state,environment,record.carryVelocity~=nil,detailMetrics)
+            local movementReport=MovementDiagnostics.finish(tank.state,tank.state.position,record.carryVelocity,Config.Step)
+            if movementReport and MovementDiagnostics.shouldReport(tank.state,movementReport,os.clock(),1) then
+             warn(MovementDiagnostics.format(movementReport))
+            end
             local drowned=Simulation.stepDeepWater(tank.state,environment.terrainSettings,Config.Step,environment)
             -- Authored worlds are walled. This catches tanks that escape the wall solver.
             local outside=tank.arenaMatchId and (math.abs(tank.state.position.X)>mapSize.X/2+1 or math.abs(tank.state.position.Z)>mapSize.Y/2+1)
@@ -2437,7 +2512,7 @@ RunService.Heartbeat:Connect(function(dt)
             local tests=arenaTests
             local rules=record.arenaRules
             if tests and tank.arenaMatchId then
-             tests:scoringZones(tank,tank.state.motionStepStart,tank.state.position,simulationTime)
+             tests:scoringZones(tank,tank.state.motionStepStart,tank.state.position,simulationTime,detailMetrics)
             end
             local checkpointReset=false
             local function contactDamage(amount,source,point)
@@ -2459,6 +2534,18 @@ RunService.Heartbeat:Connect(function(dt)
              end
             end
             local environmentAllowed=not tank.arenaMatchId or (tests and tests:environmentDamage(tank))
+            if tests and tank.arenaMatchId then
+             tests:applyScoringZoneEffects(tank,record,simulationTime,Config.Step,function(runtime,asset,hit,began,damage)
+              local config=asset.config
+              if began then runtime:feedback(asset,hit.point,Debris) end
+              if (began or (config.points>0 and (config.scoreFrequency=="Attempt" or config.scoreFrequency=="Cooldown")))
+               and (config.points>0 or config.checkpointReset) then
+               tests:queueEvent(tank.arenaMatchId,"AssetContacted",tank.arenaParticipant,{assetId=asset.id,began=began,life=tank.arenaLife})
+              end
+              if began and config.checkpointReset then checkpointReset=true end
+              contactDamage(damage,asset.id,hit.point)
+             end,environmentAllowed,detailMetrics)
+            end
             if worldObjects and worldObjects.hasImpactAssets and rules and worldObjects.matchId==tank.arenaMatchId then
              local source={matchId=tank.arenaMatchId,participant=tank.arenaParticipant,team=tank.arenaTeam,source="Collision"}
              tank.nextAssetImpact=tank.nextAssetImpact or {}
@@ -2517,6 +2604,16 @@ RunService.Heartbeat:Connect(function(dt)
             tank.hitbox.CFrame=Simulation.hitboxFrame(tank.state)
             tank.hitbox.CanQuery=tank.state.health>0
             if (environment.configurationZones or (environment.playground and environment.playground.configurationZones)) then syncConfigurationZone(tank) end
+            if diagnostics then
+             tankProcessingTimes[record.id]=(tankProcessingTimes[record.id] or 0)+os.clock()-tankStarted
+            end
+        end
+        if detailMetrics then
+         for _,elapsed in tankProcessingTimes do
+          detailMetrics.tankPhysicsSteps+=1
+          detailMetrics.tankPhysicsSeconds+=elapsed
+          detailMetrics.tankPhysicsMaxSeconds=math.max(detailMetrics.tankPhysicsMaxSeconds,elapsed)
+         end
         end
         if worldObjects and worldObjects.sounds then worldObjects.sounds:step(contactBodies,Config.Step,worldObjects.moving,soundGroundHeight) end
         profileEnd()
@@ -2572,7 +2669,7 @@ RunService.Heartbeat:Connect(function(dt)
   end
 		updateShells(targetClock)
   if arenaTests then
-   arenaTests:occupancy(tanks,Config.Step,simulationTime)
+   arenaTests:occupancy(tanks,Config.Step,simulationTime,detailMetrics)
    arenaTests:observeAssets(tanks,worldObjects,simulationTime)
   end
 		for id, tank in tanks do
@@ -2613,7 +2710,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 
         profileEnd()
-		if arenaTests then arenaTests:flushEvents() end
+		if arenaTests then arenaTests:flushEvents(detailMetrics) end
 		simulationTime+=Config.Step
 		if diagnostics then
 			if not paused then diagnostics.clock+=Config.Step end
@@ -2627,6 +2724,7 @@ RunService.Heartbeat:Connect(function(dt)
 		profileBegin("BattleWorks.Snapshot")
 		snapshotClock %= Config.SnapshotInterval
 		local states = {}
+  local arenaTests=playerWorlds and playerWorlds.arenaTests
 		for id, tank in tanks do
    if tank.assembly then
     if tank.renderAssemblySource~=tank.assembly then
@@ -2634,6 +2732,11 @@ RunService.Heartbeat:Connect(function(dt)
      tank.renderAssembly=Components.encodeAssembly(tank.assembly)
     end
     tank.state.assembly=tank.renderAssembly
+   end
+   if arenaTests then
+    tank.state.arenaTeam,tank.state.arenaTeamName=arenaTests:teamIdentity(tank)
+   else
+    tank.state.arenaTeam,tank.state.arenaTeamName=nil,nil
    end
    states[tostring(id)]=tank.state
   end
@@ -2673,6 +2776,8 @@ RunService.Heartbeat:Connect(function(dt)
 	if diagnostics then
 		local now=os.clock()
 		diagnostics:heartbeat(now,steps,buffered,accumulator,math.max(0,dt-0.1))
+		if worldObjects then worldObjects:drainSpatialStats(detailMetrics) end
+		diagnostics:recordDetails(now,detailMetrics)
 		diagnostics:report(now,tanks)
 	end
 	profileEnd()

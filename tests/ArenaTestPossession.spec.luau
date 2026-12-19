@@ -22,13 +22,15 @@ function service:evaluate(definition,_,world)
 end
 
 local now,created,removed=0,0,0
+local loadedCollisionDiagnostics
 local player={UserId=41}
 local member={player=player,inBattle=true,revision=1}
 local characters={seat=function() end,alive=function()return true end,restore=function()end}
 local royale=Royale.new({count=0,clock=function()return now end,characters=characters,
  select=function()end,notify=function()end})
 royale.members[41]=member
-local host=Host.new({clock=function()return now end,checkAvailable=function()end,load=function()end,
+local host=Host.new({clock=function()return now end,checkAvailable=function()end,
+ load=function(_,_,_,diagnostics)loadedCollisionDiagnostics=diagnostics end,
  restore=function()end,leave=function() member.tank=nil end,remove=function()removed+=1 end,
  unseat=function() member.tank=nil end,
  possess=function(_,tank,manual)
@@ -83,6 +85,7 @@ for index=2,6 do
  local view=cycle(1)
  assert(view.possession.index==index and view.raceViewer=="test_"..index)
  assert(view.possession.team==(if index<=3 then "alpha" else "bravo"))
+ assert(view.viewerTeam==view.possession.team,"scoreboard follows the currently possessed team")
 end
 assert(cycle(1).possession.index==1 and cycle(-1).possession.index==6 and cycle(1).possession.index==1)
 assert(royale:controlled(player,first.id,inputEpoch)==nil,"old input packet rejected after handoff")
@@ -130,6 +133,8 @@ print("Developer roster, team-independent possession, preserved control state, d
 sessions:request(nil,41,true,"ArenaTestReturn",{matchId=started.id})
 local world=Data.copy(input.document)
 world.schemaVersion=2;world.spawns={}
+world.objects={{id="global_cover",name="Global cover",type="fixture_asset",asset="Builtin/fixture",
+ position={0,0,0},rotation={0,0,0},scale=1,solid=true,destructible=false,hp=100}}
 table.remove(world.gameplay.markers);table.remove(world.gameplay.markers)
 local pads={}
 for index=1,3 do
@@ -142,9 +147,21 @@ local authors={authoring={authoringVersion=1,global=world,games={{id="cooperativ
   objectiveRequirements={{id="pads",name="Pads",capability="OccupancyZone",cardinality="Many",minimum=3}},
   goals={{id="hold",name="Hold pads",description="",kind="ZoneOccupancy",scope="TeamA",
    objectives={"pads"},parameters={duration=1,condition="DistinctZones"},endsMatch=true}}},
- bindings={pads=pads}}}},gameId="cooperative",format="teams_3_1",testRoster={tankId="stock:Boomer",behavior="Idle"}}
+ bindings={pads=pads}}}},gameId="cooperative",worldRevision=9,gameRevision=4,
+ format="teams_3_1",testRoster={tankId="stock:Boomer",behavior="Idle"}}
+authors.authoring.games[1].exclusions={"global_cover"}
+authors.authoring.games[1].additions={objects={{id="local_cover",name="Game cover",type="fixture_asset",
+ asset="Builtin/fixture",position={4,0,0},rotation={0,0,0},scale=1,solid=true,destructible=false,hp=100}}}
 local coop=sessions:start(service,41,true,authors)
 local mission=sessions.matches[coop.id]
+assert(loadedCollisionDiagnostics and loadedCollisionDiagnostics.worldId==world.id
+ and loadedCollisionDiagnostics.gameId=="cooperative"
+ and loadedCollisionDiagnostics.worldRevision==9 and loadedCollisionDiagnostics.gameRevision==4
+ and loadedCollisionDiagnostics.globalObjectCount==1
+ and loadedCollisionDiagnostics.gameObjectAdditionIds.local_cover
+ and loadedCollisionDiagnostics.gameObjectExclusionIds[1]=="global_cover"
+ and loadedCollisionDiagnostics.resolvedObjectCount==1,
+ "authored source identity reaches the Studio collision-registration hook")
 assert(#mission.config.participants==4 and mission.config.teams.alpha==3 and mission.config.teams.bravo==1,"cooperative slot sizes")
 royale:seatReplacement(member,assert(host:takeTank(41),tostring(coop.state).." "..tostring(mission.results and mission.results.reason)))
 sessions:step(3)
@@ -191,10 +208,90 @@ end
 local fullRace=Setup.editor(service,sessions.options,41,true,individual)
 assert(fullRace.maxPlayers==3 and #fullRace.participants==3,"the grid uses the configured race roster")
 sessions:request(nil,41,true,"ArenaTestReturn",{matchId=coop.id})
+local Geometry=require("WorldObjectGeometry")
+local deck=Geometry.from({64,8,0},{0,0,5},{32,2,12},1)
+group.properties.elevation=Geometry.support(deck,64,0,math.huge)
+local sloped=require("SpecificTankDeployment").geometry({{id="start_deck",heading=0,box=deck}})
+local Safety=require("ArenaSpawnSafety")
+local originalClear=host.adapter.spawnClear
+host.adapter.spawnClear=function(_,pose)
+ if not pose.elevated then return true end
+ return Safety.clear({tank={assembly=require("VehicleAssemblies").Boomer}},pose,expanded.document.settings,sloped,{})
+end
 local filled=sessions:start(service,41,true,expanded)
 assert(filled.possession.total==8 and host.active.tanks.test_7 and host.active.tanks.test_8)
 assert(host.active.tanks.test_7.state.position.X~=host.active.tanks.test_8.state.position.X)
+for _,id in {"test_7","test_8"} do
+ local position=host.active.tanks[id].state.position
+ assert(math.abs(position.Y-Geometry.support(deck,position.X,position.Z,math.huge))<.001,"deployed tank is placed on its own fitted surface height")
+end
+assert(math.abs(host.active.tanks.test_7.state.position.Y-host.active.tanks.test_8.state.position.Y)>1)
+assert(host:takeTank(41))
+sessions:step(3)
+local slopedMatch=sessions:matchFor(41)
+local dead=host.active.tanks.test_8
+dead.state.health=0
+slopedMatch:emit({matchId=slopedMatch.config.id,run=slopedMatch.run,round=slopedMatch.round,kind="TankDestroyed",participant="test_8",
+ details={life=1,cause="Environment",source="Environment"}})
+sessions:step(.5)
+local replacement=host.active.tanks.test_8
+assert(replacement~=dead,"a destroyed tank can respawn onto the sloped group")
+local respawned=replacement.state.position
+assert(math.abs(respawned.Y-Geometry.support(deck,respawned.X,respawned.Z,math.huge))<.001,"respawn uses the resolved support height too")
+host.adapter.spawnClear=originalClear
 print("Developer tests fill extra spawn group positions and individual starts")
 
 assert(sessions:leaveForQueue(41) and not sessions:matchFor(41) and not host.active,
  "switching to matchmaking cancels and releases a forgotten editor test")
+
+-- The same human-only goal that worked with the configured developer roster
+-- must also work when a quick launch supplies a temporary tank for each team.
+local mountain=Data.copy(authors)
+mountain.testRoster=nil
+mountain.quickTest=true
+mountain.format="one_vs_one"
+local definition=mountain.authoring.games[1].definition
+definition.formats={{teamSizes={1,1}}}
+definition.goalOutcome=nil
+definition.goals[1].scope="EachTeam"
+definition.goals[1].parameters={duration=1,condition="Any",allowBots=false}
+sessions.options.quickTank=function(_,slot)
+ return {name="Quick tank",assembly={Weapon="weapon.cannon"},hardware={},
+  source=if slot.kind=="Bunny" then "stop()" else nil}
+end
+local quickMount=sessions:start(service,41,true,mountain)
+local mountainMatch=sessions:matchFor(41)
+assert(quickMount.state=="Countdown",quickMount.results and quickMount.results.reason)
+local roster=mountainMatch.config.participants
+assert(#roster==2 and roster[1].userId==41 and roster[1].team=="alpha"
+ and roster[2].kind=="Bunny" and roster[2].team=="bravo","quick test has one real player and one temporary opponent")
+local goals=mountainMatch.goals.entries
+assert(#goals==2 and goals[1].state.eligible[roster[1].id] and not goals[1].state.eligible[roster[2].id]
+ and goals[2].state.eligible[roster[2].id] and not goals[2].state.eligible[roster[1].id],
+ "each team objective gets exactly its own eligible tank")
+local ordinary=table.clone(mountainMatch.config)
+ordinary.testPossession=false
+local valid,reason=require("ArenaGoals").checkOccupancy(ordinary)
+assert(not valid and reason:find("has 0",1,true),"the same roster without possession still fails the human-only occupancy check")
+local teamA=assert(host:takeTank(41))
+royale:seatReplacement(member,teamA)
+local switched=sessions:request(nil,41,true,"ArenaTestPossess",{matchId=quickMount.id,direction=1}).match
+assert(switched.possession.team=="bravo" and member.tank.arenaTestBunny,
+ "the editor can actually control the eligible opponent tank and its Bunny behavior is preserved")
+sessions:request(nil,41,true,"ArenaTestReturn",{matchId=quickMount.id})
+
+-- A host exception must identify the failed stage and preserve the cause for the author.
+local createHost=sessions.options.createHost
+sessions.options.createHost=function(config)
+ local callbacks=createHost(config)
+ callbacks.deploy=function() error("Deployment position is obstructed by East Gate") end
+ return callbacks
+end
+local failed=sessions:start(service,41,true,input)
+assert(failed.state=="Results" and failed.results.reason=="Test failed while deploying the tanks. Deployment position is obstructed by East Gate")
+local failedMatch=sessions:matchFor(41)
+assert(failedMatch:view(41).results.reason=="Match execution failed","shared match results do not expose private diagnostics")
+assert(sessions:view(failedMatch,41,false).results.reason=="Match execution failed","non-developer views do not expose private diagnostics")
+assert(sessions:view(failedMatch,42,true).results.reason=="Match execution failed","another developer cannot read the host's private failure")
+sessions:request(nil,41,true,"ArenaTestReturn",{matchId=failed.id})
+assert(not host.active and not sessions:matchFor(41),"failed launch can be cleared and retried")

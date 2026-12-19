@@ -27,7 +27,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight.with-collision.glb",
     "displayName": "straight",
     "cloudModel": {
-      "assetId": "96258417838652",
+      "assetId": "83590374091735",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -37,7 +37,7 @@
     "source": "GLBs/imported/Coaster/Flume/corner-large-ramp.with-collision.glb",
     "displayName": "corner-large-ramp",
     "cloudModel": {
-      "assetId": "98091734206553",
+      "assetId": "99295058925035",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -47,7 +47,7 @@
     "source": "GLBs/imported/Coaster/Flume/corner-large.with-collision.glb",
     "displayName": "corner-large",
     "cloudModel": {
-      "assetId": "74945373490529",
+      "assetId": "84127453364037",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -57,7 +57,7 @@
     "source": "GLBs/imported/Coaster/Flume/corner-small-ramp.with-collision.glb",
     "displayName": "corner-small-ramp",
     "cloudModel": {
-      "assetId": "105281738089077",
+      "assetId": "109467563511677",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -67,7 +67,7 @@
     "source": "GLBs/imported/Coaster/Flume/corner-small.with-collision.glb",
     "displayName": "corner-small",
     "cloudModel": {
-      "assetId": "135776981412331",
+      "assetId": "87256109564834",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -77,7 +77,7 @@
     "source": "GLBs/imported/Coaster/Flume/curve.with-collision.glb",
     "displayName": "curve",
     "cloudModel": {
-      "assetId": "109441781667500",
+      "assetId": "95916817217133",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -87,7 +87,7 @@
     "source": "GLBs/imported/Coaster/Flume/looping.with-collision.glb",
     "displayName": "looping",
     "cloudModel": {
-      "assetId": "71934971470388",
+      "assetId": "102444765615842",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -97,7 +97,7 @@
     "source": "GLBs/imported/Coaster/Flume/segment.with-collision.glb",
     "displayName": "segment",
     "cloudModel": {
-      "assetId": "87661345519739",
+      "assetId": "110148748709713",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -107,7 +107,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-bend-large.with-collision.glb",
     "displayName": "straight-bend-large",
     "cloudModel": {
-      "assetId": "137785106107454",
+      "assetId": "115893477429153",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -117,7 +117,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-bend.with-collision.glb",
     "displayName": "straight-bend",
     "cloudModel": {
-      "assetId": "89022953159253",
+      "assetId": "72761386850191",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -127,7 +127,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-bump-down.with-collision.glb",
     "displayName": "straight-bump-down",
     "cloudModel": {
-      "assetId": "89210265086625",
+      "assetId": "125602475726528",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -137,7 +137,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-bump-up.with-collision.glb",
     "displayName": "straight-bump-up",
     "cloudModel": {
-      "assetId": "80668996419293",
+      "assetId": "131567930753280",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -147,7 +147,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-hill-beginning.with-collision.glb",
     "displayName": "straight-hill-beginning",
     "cloudModel": {
-      "assetId": "132505830546438",
+      "assetId": "125421071523518",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -157,7 +157,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-hill-complete-half.with-collision.glb",
     "displayName": "straight-hill-complete-half",
     "cloudModel": {
-      "assetId": "96940399004520",
+      "assetId": "139301689225181",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -167,7 +167,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-hill-complete.with-collision.glb",
     "displayName": "straight-hill-complete",
     "cloudModel": {
-      "assetId": "135467446802373",
+      "assetId": "92867348976855",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -177,7 +177,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-hill-end.with-collision.glb",
     "displayName": "straight-hill-end",
     "cloudModel": {
-      "assetId": "97245388699026",
+      "assetId": "74372301761942",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -187,7 +187,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-skew-left-side.with-collision.glb",
     "displayName": "straight-skew-left-side",
     "cloudModel": {
-      "assetId": "119356944860430",
+      "assetId": "117082468774176",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -197,7 +197,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-skew-left.with-collision.glb",
     "displayName": "straight-skew-left",
     "cloudModel": {
-      "assetId": "88689346632871",
+      "assetId": "125066323717971",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -207,7 +207,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-skew-right-side.with-collision.glb",
     "displayName": "straight-skew-right-side",
     "cloudModel": {
-      "assetId": "81147141497083",
+      "assetId": "77768059105426",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -217,7 +217,7 @@
     "source": "GLBs/imported/Coaster/Flume/straight-skew-right.with-collision.glb",
     "displayName": "straight-skew-right",
     "cloudModel": {
-      "assetId": "124751227279046",
+      "assetId": "103623283787995",
       "creatorId": "11941550154",
       "creatorType": "User"
     }
@@ -227,7 +227,2687 @@
     "source": "GLBs/imported/Coaster/Flume/track.with-collision.glb",
     "displayName": "track",
     "cloudModel": {
-      "assetId": "138447506854817",
+      "assetId": "101983554927980",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "740702c35f4e54c1": {
+    "model": "Winter/bench",
+    "source": "GLBs/imported/Winter/Models/GLB_format/bench.with-collision.glb",
+    "displayName": "bench",
+    "cloudModel": {
+      "assetId": "98309973611057",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a32dd13c526c259f": {
+    "model": "Winter/bench-short",
+    "source": "GLBs/imported/Winter/Models/GLB_format/bench-short.with-collision.glb",
+    "displayName": "bench-short",
+    "cloudModel": {
+      "assetId": "76718426458882",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "acb2d42571c9d3c4": {
+    "model": "Winter/cabin-corner-bottom",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-corner-bottom.with-collision.glb",
+    "displayName": "cabin-corner-bottom",
+    "cloudModel": {
+      "assetId": "96684496311611",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "560fbe92be227bc1": {
+    "model": "Winter/cabin-corner-logs",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-corner-logs.with-collision.glb",
+    "displayName": "cabin-corner-logs",
+    "cloudModel": {
+      "assetId": "93901038829879",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1562ef7c2e140ac7": {
+    "model": "Winter/cabin-corner",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-corner.with-collision.glb",
+    "displayName": "cabin-corner",
+    "cloudModel": {
+      "assetId": "113317894393950",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8e5ca9258bf98e0c": {
+    "model": "Winter/cabin-door-rotate",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-door-rotate.with-collision.glb",
+    "displayName": "cabin-door-rotate",
+    "cloudModel": {
+      "assetId": "97633604881349",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "db5de97eb1b21ab5": {
+    "model": "Winter/cabin-doorway-center",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-doorway-center.with-collision.glb",
+    "displayName": "cabin-doorway-center",
+    "cloudModel": {
+      "assetId": "139711713134021",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "78f52cec9ab1f58e": {
+    "model": "Winter/cabin-doorway-left",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-doorway-left.with-collision.glb",
+    "displayName": "cabin-doorway-left",
+    "cloudModel": {
+      "assetId": "132688313767688",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0ad5ea44ae72bfa0": {
+    "model": "Winter/cabin-doorway-right",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-doorway-right.with-collision.glb",
+    "displayName": "cabin-doorway-right",
+    "cloudModel": {
+      "assetId": "131581276016159",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8b5a6e4cbac87394": {
+    "model": "Winter/cabin-doorway",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-doorway.with-collision.glb",
+    "displayName": "cabin-doorway",
+    "cloudModel": {
+      "assetId": "115787858607992",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8b7e51857c2a14aa": {
+    "model": "Winter/cabin-fence",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-fence.with-collision.glb",
+    "displayName": "cabin-fence",
+    "cloudModel": {
+      "assetId": "106015627682175",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2b106c07a4651b17": {
+    "model": "Winter/cabin-overhang-door-rotate",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-overhang-door-rotate.with-collision.glb",
+    "displayName": "cabin-overhang-door-rotate",
+    "cloudModel": {
+      "assetId": "84184018647057",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8dca605824db78ff": {
+    "model": "Winter/cabin-overhang-doorway",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-overhang-doorway.with-collision.glb",
+    "displayName": "cabin-overhang-doorway",
+    "cloudModel": {
+      "assetId": "74468006906048",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f7aecd24adff4501": {
+    "model": "Winter/cabin-roof-chimney",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-chimney.with-collision.glb",
+    "displayName": "cabin-roof-chimney",
+    "cloudModel": {
+      "assetId": "122469910821091",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "aaa7410368d5f0b2": {
+    "model": "Winter/cabin-roof-corner",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-corner.with-collision.glb",
+    "displayName": "cabin-roof-corner",
+    "cloudModel": {
+      "assetId": "131141679059259",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e6ca3d885d0b6aef": {
+    "model": "Winter/cabin-roof-dormer",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-dormer.with-collision.glb",
+    "displayName": "cabin-roof-dormer",
+    "cloudModel": {
+      "assetId": "81328650138750",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f0c7693d20abbc5a": {
+    "model": "Winter/cabin-roof-point",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-point.with-collision.glb",
+    "displayName": "cabin-roof-point",
+    "cloudModel": {
+      "assetId": "87294811482168",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "60a0642fecd56176": {
+    "model": "Winter/cabin-roof-snow-chimney",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-snow-chimney.with-collision.glb",
+    "displayName": "cabin-roof-snow-chimney",
+    "cloudModel": {
+      "assetId": "76229143701661",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c39b9f7e7c71afcd": {
+    "model": "Winter/cabin-roof-snow-corner",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-snow-corner.with-collision.glb",
+    "displayName": "cabin-roof-snow-corner",
+    "cloudModel": {
+      "assetId": "116529755930499",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c84f09623ec302cd": {
+    "model": "Winter/cabin-roof-snow-dormer",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-snow-dormer.with-collision.glb",
+    "displayName": "cabin-roof-snow-dormer",
+    "cloudModel": {
+      "assetId": "120727857190478",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "94eff9d3d8dbf0f2": {
+    "model": "Winter/cabin-roof-snow-point",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-snow-point.with-collision.glb",
+    "displayName": "cabin-roof-snow-point",
+    "cloudModel": {
+      "assetId": "114582842729838",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4c34b4a2d10e662e": {
+    "model": "Winter/cabin-roof-snow",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-snow.with-collision.glb",
+    "displayName": "cabin-roof-snow",
+    "cloudModel": {
+      "assetId": "77082920815840",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "de103e4a94f67151": {
+    "model": "Winter/cabin-roof-top",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof-top.with-collision.glb",
+    "displayName": "cabin-roof-top",
+    "cloudModel": {
+      "assetId": "131051424616014",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9528c80151536a67": {
+    "model": "Winter/cabin-roof",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-roof.with-collision.glb",
+    "displayName": "cabin-roof",
+    "cloudModel": {
+      "assetId": "82585400224062",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "309b8fdca5709145": {
+    "model": "Winter/cabin-wall-low",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-wall-low.with-collision.glb",
+    "displayName": "cabin-wall-low",
+    "cloudModel": {
+      "assetId": "129768906388146",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9654cd6ff59128a2": {
+    "model": "Winter/cabin-wall-roof-center",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-wall-roof-center.with-collision.glb",
+    "displayName": "cabin-wall-roof-center",
+    "cloudModel": {
+      "assetId": "135162690019185",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "310285f9adf9c13a": {
+    "model": "Winter/cabin-wall-roof",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-wall-roof.with-collision.glb",
+    "displayName": "cabin-wall-roof",
+    "cloudModel": {
+      "assetId": "107838715902977",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "637aacd09e3dcb8d": {
+    "model": "Winter/cabin-wall-wreath",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-wall-wreath.with-collision.glb",
+    "displayName": "cabin-wall-wreath",
+    "cloudModel": {
+      "assetId": "82916783056080",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "06980ef04af1be54": {
+    "model": "Winter/cabin-wall",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-wall.with-collision.glb",
+    "displayName": "cabin-wall",
+    "cloudModel": {
+      "assetId": "131410664805992",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ddde71b8d1de34dd": {
+    "model": "Winter/cabin-window-a",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-window-a.with-collision.glb",
+    "displayName": "cabin-window-a",
+    "cloudModel": {
+      "assetId": "73091842568160",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "92e02f80ac4e5c72": {
+    "model": "Winter/cabin-window-b",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-window-b.with-collision.glb",
+    "displayName": "cabin-window-b",
+    "cloudModel": {
+      "assetId": "73567822437506",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "20fdc3bb68e87d4d": {
+    "model": "Winter/cabin-window-c",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-window-c.with-collision.glb",
+    "displayName": "cabin-window-c",
+    "cloudModel": {
+      "assetId": "84236735996594",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "366c3578280aaab4": {
+    "model": "Winter/cabin-window-large",
+    "source": "GLBs/imported/Winter/Models/GLB_format/cabin-window-large.with-collision.glb",
+    "displayName": "cabin-window-large",
+    "cloudModel": {
+      "assetId": "116578148043685",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6947c4251ea1c0c5": {
+    "model": "Winter/candy-cane-green",
+    "source": "GLBs/imported/Winter/Models/GLB_format/candy-cane-green.with-collision.glb",
+    "displayName": "candy-cane-green",
+    "cloudModel": {
+      "assetId": "73534483036833",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "16349442f8c0e11e": {
+    "model": "Winter/candy-cane-red",
+    "source": "GLBs/imported/Winter/Models/GLB_format/candy-cane-red.with-collision.glb",
+    "displayName": "candy-cane-red",
+    "cloudModel": {
+      "assetId": "101210152172256",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "001ffa7885d32812": {
+    "model": "Winter/festivus-pole",
+    "source": "GLBs/imported/Winter/Models/GLB_format/festivus-pole.with-collision.glb",
+    "displayName": "festivus-pole",
+    "cloudModel": {
+      "assetId": "131190000823681",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "746a85dba4bfc6db": {
+    "model": "Winter/floor-stone",
+    "source": "GLBs/imported/Winter/Models/GLB_format/floor-stone.with-collision.glb",
+    "displayName": "floor-stone",
+    "cloudModel": {
+      "assetId": "136009944332275",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "87bfe67eafca129c": {
+    "model": "Winter/floor-wood-snow",
+    "source": "GLBs/imported/Winter/Models/GLB_format/floor-wood-snow.with-collision.glb",
+    "displayName": "floor-wood-snow",
+    "cloudModel": {
+      "assetId": "130842630659057",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b9a77b8cba2a4989": {
+    "model": "Winter/floor-wood",
+    "source": "GLBs/imported/Winter/Models/GLB_format/floor-wood.with-collision.glb",
+    "displayName": "floor-wood",
+    "cloudModel": {
+      "assetId": "111519872770226",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a96c892e64de2304": {
+    "model": "Winter/gingerbread-man",
+    "source": "GLBs/imported/Winter/Models/GLB_format/gingerbread-man.with-collision.glb",
+    "displayName": "gingerbread-man",
+    "cloudModel": {
+      "assetId": "76443472135042",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0d61ad1c08f54f1b": {
+    "model": "Winter/gingerbread-woman",
+    "source": "GLBs/imported/Winter/Models/GLB_format/gingerbread-woman.with-collision.glb",
+    "displayName": "gingerbread-woman",
+    "cloudModel": {
+      "assetId": "75202314196891",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "76ead8d8894ce862": {
+    "model": "Winter/hanukkah-dreidel",
+    "source": "GLBs/imported/Winter/Models/GLB_format/hanukkah-dreidel.with-collision.glb",
+    "displayName": "hanukkah-dreidel",
+    "cloudModel": {
+      "assetId": "98624677851455",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9c0dfef3564cf16c": {
+    "model": "Winter/hanukkah-menorah-candles",
+    "source": "GLBs/imported/Winter/Models/GLB_format/hanukkah-menorah-candles.glb",
+    "displayName": "hanukkah-menorah-candles",
+    "cloudModel": {
+      "assetId": "104669501727927",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e9912cb75859cddc": {
+    "model": "Winter/hanukkah-menorah",
+    "source": "GLBs/imported/Winter/Models/GLB_format/hanukkah-menorah.with-collision.glb",
+    "displayName": "hanukkah-menorah",
+    "cloudModel": {
+      "assetId": "94303599116930",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4170414fdbc27096": {
+    "model": "Winter/kwanzaa-kikombe",
+    "source": "GLBs/imported/Winter/Models/GLB_format/kwanzaa-kikombe.with-collision.glb",
+    "displayName": "kwanzaa-kikombe",
+    "cloudModel": {
+      "assetId": "131276358000078",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "98abf7ed551f24d2": {
+    "model": "Winter/kwanzaa-kinara-alternative",
+    "source": "GLBs/imported/Winter/Models/GLB_format/kwanzaa-kinara-alternative.with-collision.glb",
+    "displayName": "kwanzaa-kinara-alternative",
+    "cloudModel": {
+      "assetId": "116982011425200",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "55f03068c7b366c5": {
+    "model": "Winter/kwanzaa-kinara",
+    "source": "GLBs/imported/Winter/Models/GLB_format/kwanzaa-kinara.with-collision.glb",
+    "displayName": "kwanzaa-kinara",
+    "cloudModel": {
+      "assetId": "82337023736313",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e309b364cc9d7c57": {
+    "model": "Winter/lantern-hanging",
+    "source": "GLBs/imported/Winter/Models/GLB_format/lantern-hanging.with-collision.glb",
+    "displayName": "lantern-hanging",
+    "cloudModel": {
+      "assetId": "96021099878255",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "909240c7476674c9": {
+    "model": "Winter/lantern",
+    "source": "GLBs/imported/Winter/Models/GLB_format/lantern.with-collision.glb",
+    "displayName": "lantern",
+    "cloudModel": {
+      "assetId": "128323335864359",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "50f0042b834cfdf3": {
+    "model": "Winter/lights-colored",
+    "source": "GLBs/imported/Winter/Models/GLB_format/lights-colored.with-collision.glb",
+    "displayName": "lights-colored",
+    "cloudModel": {
+      "assetId": "124135655638057",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6858a8b09b8c3228": {
+    "model": "Winter/lights-green",
+    "source": "GLBs/imported/Winter/Models/GLB_format/lights-green.with-collision.glb",
+    "displayName": "lights-green",
+    "cloudModel": {
+      "assetId": "109362369242166",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "abf5b1002d216a6c": {
+    "model": "Winter/lights-red",
+    "source": "GLBs/imported/Winter/Models/GLB_format/lights-red.with-collision.glb",
+    "displayName": "lights-red",
+    "cloudModel": {
+      "assetId": "90854513879232",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b49aa183c6b5a0a6": {
+    "model": "Winter/nutcracker",
+    "source": "GLBs/imported/Winter/Models/GLB_format/nutcracker.with-collision.glb",
+    "displayName": "nutcracker",
+    "cloudModel": {
+      "assetId": "84005279265787",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ec726c8859bb0667": {
+    "model": "Winter/present-a-cube",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-a-cube.with-collision.glb",
+    "displayName": "present-a-cube",
+    "cloudModel": {
+      "assetId": "122193402943632",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "790db8d4be2ef305": {
+    "model": "Winter/present-a-rectangle",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-a-rectangle.with-collision.glb",
+    "displayName": "present-a-rectangle",
+    "cloudModel": {
+      "assetId": "116047334726259",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "579fbfb2a0184395": {
+    "model": "Winter/present-a-round",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-a-round.with-collision.glb",
+    "displayName": "present-a-round",
+    "cloudModel": {
+      "assetId": "83692567826229",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "228d25e5bad2edbf": {
+    "model": "Winter/present-b-cube",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-b-cube.with-collision.glb",
+    "displayName": "present-b-cube",
+    "cloudModel": {
+      "assetId": "74775785996920",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4fdcf7eaea7278cc": {
+    "model": "Winter/present-b-rectangle",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-b-rectangle.with-collision.glb",
+    "displayName": "present-b-rectangle",
+    "cloudModel": {
+      "assetId": "99570728948101",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "aa71a4c0c6269d0a": {
+    "model": "Winter/present-b-round",
+    "source": "GLBs/imported/Winter/Models/GLB_format/present-b-round.with-collision.glb",
+    "displayName": "present-b-round",
+    "cloudModel": {
+      "assetId": "121816641737876",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "5fb8d5de0be2e64f": {
+    "model": "Winter/reindeer",
+    "source": "GLBs/imported/Winter/Models/GLB_format/reindeer.with-collision.glb",
+    "displayName": "reindeer",
+    "cloudModel": {
+      "assetId": "109089004234014",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "51e54e3dd810413b": {
+    "model": "Winter/rocks-large",
+    "source": "GLBs/imported/Winter/Models/GLB_format/rocks-large.glb",
+    "displayName": "rocks-large",
+    "cloudModel": {
+      "assetId": "115397086325797",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "57e74925fbf244e2": {
+    "model": "Winter/rocks-medium",
+    "source": "GLBs/imported/Winter/Models/GLB_format/rocks-medium.with-collision.glb",
+    "displayName": "rocks-medium",
+    "cloudModel": {
+      "assetId": "131680638157810",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "184d14eb3a6b027d": {
+    "model": "Winter/rocks-small",
+    "source": "GLBs/imported/Winter/Models/GLB_format/rocks-small.with-collision.glb",
+    "displayName": "rocks-small",
+    "cloudModel": {
+      "assetId": "124243684251033",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9dc5c941a81b1930": {
+    "model": "Winter/sled-long",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sled-long.with-collision.glb",
+    "displayName": "sled-long",
+    "cloudModel": {
+      "assetId": "134423387468012",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "cfae0197140c3d72": {
+    "model": "Winter/sled",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sled.with-collision.glb",
+    "displayName": "sled",
+    "cloudModel": {
+      "assetId": "140547768059341",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "633ee242cd3a3a86": {
+    "model": "Winter/snow-bunker",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snow-bunker.with-collision.glb",
+    "displayName": "snow-bunker",
+    "cloudModel": {
+      "assetId": "108112856871204",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ce394a2e85daefa9": {
+    "model": "Winter/snow-flat-large",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snow-flat-large.with-collision.glb",
+    "displayName": "snow-flat-large",
+    "cloudModel": {
+      "assetId": "72317005731707",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7dde7dae71ee3847": {
+    "model": "Winter/snow-flat",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snow-flat.with-collision.glb",
+    "displayName": "snow-flat",
+    "cloudModel": {
+      "assetId": "129788676606038",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d70f80c125ed26b7": {
+    "model": "Winter/snow-pile",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snow-pile.with-collision.glb",
+    "displayName": "snow-pile",
+    "cloudModel": {
+      "assetId": "116795643770544",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f670d60024650517": {
+    "model": "Winter/snowflake-a",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snowflake-a.with-collision.glb",
+    "displayName": "snowflake-a",
+    "cloudModel": {
+      "assetId": "127548407543999",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "97fb09fe7e392e35": {
+    "model": "Winter/snowflake-b",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snowflake-b.with-collision.glb",
+    "displayName": "snowflake-b",
+    "cloudModel": {
+      "assetId": "122686510247381",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "78a8eabae9d9df28": {
+    "model": "Winter/snowflake-c",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snowflake-c.with-collision.glb",
+    "displayName": "snowflake-c",
+    "cloudModel": {
+      "assetId": "100517115708949",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "fcd274627d6df70f": {
+    "model": "Winter/snowman-hat",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snowman-hat.with-collision.glb",
+    "displayName": "snowman-hat",
+    "cloudModel": {
+      "assetId": "100546008575530",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ef83508e0a5e4b5e": {
+    "model": "Winter/snowman",
+    "source": "GLBs/imported/Winter/Models/GLB_format/snowman.with-collision.glb",
+    "displayName": "snowman",
+    "cloudModel": {
+      "assetId": "135323934768700",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0869c885e4eb1c98": {
+    "model": "Winter/sock-green-cane",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sock-green-cane.with-collision.glb",
+    "displayName": "sock-green-cane",
+    "cloudModel": {
+      "assetId": "119966727677082",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6f911230d46336c0": {
+    "model": "Winter/sock-green",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sock-green.with-collision.glb",
+    "displayName": "sock-green",
+    "cloudModel": {
+      "assetId": "84353661117601",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "925638031dc20929": {
+    "model": "Winter/sock-red-cane",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sock-red-cane.with-collision.glb",
+    "displayName": "sock-red-cane",
+    "cloudModel": {
+      "assetId": "98515087191099",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "afab43646baa575c": {
+    "model": "Winter/sock-red",
+    "source": "GLBs/imported/Winter/Models/GLB_format/sock-red.with-collision.glb",
+    "displayName": "sock-red",
+    "cloudModel": {
+      "assetId": "94003167154329",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d1aaa9233642f235": {
+    "model": "Winter/train-locomotive",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-locomotive.with-collision.glb",
+    "displayName": "train-locomotive",
+    "cloudModel": {
+      "assetId": "72028048851577",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "51d17065062b6f0f": {
+    "model": "Winter/train-tender",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-tender.with-collision.glb",
+    "displayName": "train-tender",
+    "cloudModel": {
+      "assetId": "104206889152820",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d4526ec47f90812d": {
+    "model": "Winter/train-wagon-flat-short",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-wagon-flat-short.with-collision.glb",
+    "displayName": "train-wagon-flat-short",
+    "cloudModel": {
+      "assetId": "90629694588927",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4c69a508f04c97f2": {
+    "model": "Winter/train-wagon-flat",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-wagon-flat.with-collision.glb",
+    "displayName": "train-wagon-flat",
+    "cloudModel": {
+      "assetId": "117922920118481",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "633a74d4df047bd5": {
+    "model": "Winter/train-wagon-logs",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-wagon-logs.with-collision.glb",
+    "displayName": "train-wagon-logs",
+    "cloudModel": {
+      "assetId": "100807133960873",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "437c3f368b86f570": {
+    "model": "Winter/train-wagon-short",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-wagon-short.with-collision.glb",
+    "displayName": "train-wagon-short",
+    "cloudModel": {
+      "assetId": "93297611039790",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "48594662c03e641c": {
+    "model": "Winter/train-wagon",
+    "source": "GLBs/imported/Winter/Models/GLB_format/train-wagon.with-collision.glb",
+    "displayName": "train-wagon",
+    "cloudModel": {
+      "assetId": "83509686830550",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "267498a6a74182b5": {
+    "model": "Winter/trainset-rail-bend",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-bend.with-collision.glb",
+    "displayName": "trainset-rail-bend",
+    "cloudModel": {
+      "assetId": "134362369915701",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1bf3d09c1dab625b": {
+    "model": "Winter/trainset-rail-corner",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-corner.with-collision.glb",
+    "displayName": "trainset-rail-corner",
+    "cloudModel": {
+      "assetId": "83055729806349",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "607e78a92b4ba187": {
+    "model": "Winter/trainset-rail-detailed-bend",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-detailed-bend.with-collision.glb",
+    "displayName": "trainset-rail-detailed-bend",
+    "cloudModel": {
+      "assetId": "111600946491592",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1e7446fe41d85bbb": {
+    "model": "Winter/trainset-rail-detailed-corner",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-detailed-corner.with-collision.glb",
+    "displayName": "trainset-rail-detailed-corner",
+    "cloudModel": {
+      "assetId": "97651163993847",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "bf265ad39aed854b": {
+    "model": "Winter/trainset-rail-detailed-straight",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-detailed-straight.with-collision.glb",
+    "displayName": "trainset-rail-detailed-straight",
+    "cloudModel": {
+      "assetId": "94153446690766",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "71475de0c3f3c3e9": {
+    "model": "Winter/trainset-rail-straight",
+    "source": "GLBs/imported/Winter/Models/GLB_format/trainset-rail-straight.with-collision.glb",
+    "displayName": "trainset-rail-straight",
+    "cloudModel": {
+      "assetId": "77666978112034",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d2b40c5b58f35e58": {
+    "model": "Winter/tree-decorated-snow",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree-decorated-snow.with-collision.glb",
+    "displayName": "tree-decorated-snow",
+    "cloudModel": {
+      "assetId": "84007850167276",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ac6e3a61397c802c": {
+    "model": "Winter/tree-decorated",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree-decorated.with-collision.glb",
+    "displayName": "tree-decorated",
+    "cloudModel": {
+      "assetId": "131106421084033",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "843008bbae47de25": {
+    "model": "Winter/tree-snow-a",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree-snow-a.with-collision.glb",
+    "displayName": "tree-snow-a",
+    "cloudModel": {
+      "assetId": "83574256051276",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8e7075f156d0e37d": {
+    "model": "Winter/tree-snow-b",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree-snow-b.with-collision.glb",
+    "displayName": "tree-snow-b",
+    "cloudModel": {
+      "assetId": "127595300547604",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a2bc1961b4c974ca": {
+    "model": "Winter/tree-snow-c",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree-snow-c.with-collision.glb",
+    "displayName": "tree-snow-c",
+    "cloudModel": {
+      "assetId": "70724065337957",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7292e7d210ec9c9d": {
+    "model": "Winter/tree",
+    "source": "GLBs/imported/Winter/Models/GLB_format/tree.with-collision.glb",
+    "displayName": "tree",
+    "cloudModel": {
+      "assetId": "99658755152374",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2dac29a868c0f000": {
+    "model": "Winter/wreath-decorated",
+    "source": "GLBs/imported/Winter/Models/GLB_format/wreath-decorated.with-collision.glb",
+    "displayName": "wreath-decorated",
+    "cloudModel": {
+      "assetId": "113754386847212",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d2e37f32db1f04be": {
+    "model": "Winter/wreath",
+    "source": "GLBs/imported/Winter/Models/GLB_format/wreath.with-collision.glb",
+    "displayName": "wreath",
+    "cloudModel": {
+      "assetId": "75817521414200",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7e37139346af26cc": {
+    "model": "Fantasy/balcony-wall-fence",
+    "source": "GLBs/imported/Fantasy/balcony-wall-fence.with-collision.glb",
+    "displayName": "balcony-wall-fence",
+    "cloudModel": {
+      "assetId": "123552957250310",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2a4f8605eab5566d": {
+    "model": "Fantasy/balcony-wall",
+    "source": "GLBs/imported/Fantasy/balcony-wall.with-collision.glb",
+    "displayName": "balcony-wall",
+    "cloudModel": {
+      "assetId": "101882940971953",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "494ea5bcedbc1433": {
+    "model": "Fantasy/banner-green",
+    "source": "GLBs/imported/Fantasy/banner-green.with-collision.glb",
+    "displayName": "banner-green",
+    "cloudModel": {
+      "assetId": "81272699034751",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2867e08bdfe5b7d1": {
+    "model": "Fantasy/banner-red",
+    "source": "GLBs/imported/Fantasy/banner-red.with-collision.glb",
+    "displayName": "banner-red",
+    "cloudModel": {
+      "assetId": "123224545071941",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "41f6fcd08303d9d3": {
+    "model": "Fantasy/blade",
+    "source": "GLBs/imported/Fantasy/blade.with-collision.glb",
+    "displayName": "blade",
+    "cloudModel": {
+      "assetId": "79928870104539",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dca16821ae819719": {
+    "model": "Fantasy/cart-high",
+    "source": "GLBs/imported/Fantasy/cart-high.with-collision.glb",
+    "displayName": "cart-high",
+    "cloudModel": {
+      "assetId": "96458272117164",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "56e9713bbb9718a3": {
+    "model": "Fantasy/cart",
+    "source": "GLBs/imported/Fantasy/cart.with-collision.glb",
+    "displayName": "cart",
+    "cloudModel": {
+      "assetId": "116763024698264",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6fdfb4e02962d688": {
+    "model": "Fantasy/chimney-base",
+    "source": "GLBs/imported/Fantasy/chimney-base.with-collision.glb",
+    "displayName": "chimney-base",
+    "cloudModel": {
+      "assetId": "93296051284001",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9b1db5dee4b11409": {
+    "model": "Fantasy/chimney-top",
+    "source": "GLBs/imported/Fantasy/chimney-top.with-collision.glb",
+    "displayName": "chimney-top",
+    "cloudModel": {
+      "assetId": "100191498555877",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dc2833bfb8e20c92": {
+    "model": "Fantasy/chimney",
+    "source": "GLBs/imported/Fantasy/chimney.with-collision.glb",
+    "displayName": "chimney",
+    "cloudModel": {
+      "assetId": "120689897657426",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a199492788a55141": {
+    "model": "Fantasy/fence-broken",
+    "source": "GLBs/imported/Fantasy/fence-broken.with-collision.glb",
+    "displayName": "fence-broken",
+    "cloudModel": {
+      "assetId": "97966600681471",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "3e6e0ea8f6a109bd": {
+    "model": "Fantasy/fence-curved",
+    "source": "GLBs/imported/Fantasy/fence-curved.with-collision.glb",
+    "displayName": "fence-curved",
+    "cloudModel": {
+      "assetId": "91306190298884",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "735c687f07435d0c": {
+    "model": "Fantasy/fence-gate",
+    "source": "GLBs/imported/Fantasy/fence-gate.with-collision.glb",
+    "displayName": "fence-gate",
+    "cloudModel": {
+      "assetId": "106881519004615",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b07989b923f57260": {
+    "model": "Fantasy/fence",
+    "source": "GLBs/imported/Fantasy/fence.with-collision.glb",
+    "displayName": "fence",
+    "cloudModel": {
+      "assetId": "96762544423230",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6e3d5dd085f6bd1a": {
+    "model": "Fantasy/fountain-center",
+    "source": "GLBs/imported/Fantasy/fountain-center.with-collision.glb",
+    "displayName": "fountain-center",
+    "cloudModel": {
+      "assetId": "108018085284153",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a115eb87ce7b9722": {
+    "model": "Fantasy/fountain-corner-inner-square",
+    "source": "GLBs/imported/Fantasy/fountain-corner-inner-square.with-collision.glb",
+    "displayName": "fountain-corner-inner-square",
+    "cloudModel": {
+      "assetId": "80624552331302",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "5cf9376be8f52ca9": {
+    "model": "Fantasy/fountain-corner-inner",
+    "source": "GLBs/imported/Fantasy/fountain-corner-inner.with-collision.glb",
+    "displayName": "fountain-corner-inner",
+    "cloudModel": {
+      "assetId": "82686754203857",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f85df72b97165f7e": {
+    "model": "Fantasy/fountain-corner",
+    "source": "GLBs/imported/Fantasy/fountain-corner.with-collision.glb",
+    "displayName": "fountain-corner",
+    "cloudModel": {
+      "assetId": "132279700103191",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "04c2461c09753050": {
+    "model": "Fantasy/fountain-curved",
+    "source": "GLBs/imported/Fantasy/fountain-curved.with-collision.glb",
+    "displayName": "fountain-curved",
+    "cloudModel": {
+      "assetId": "121550869319933",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "528ad22511c47c7c": {
+    "model": "Fantasy/fountain-edge",
+    "source": "GLBs/imported/Fantasy/fountain-edge.with-collision.glb",
+    "displayName": "fountain-edge",
+    "cloudModel": {
+      "assetId": "114936934277580",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "aa1dd2cf117d307d": {
+    "model": "Fantasy/fountain-round-detail",
+    "source": "GLBs/imported/Fantasy/fountain-round-detail.glb",
+    "displayName": "fountain-round-detail",
+    "cloudModel": {
+      "assetId": "99514001487908",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "fd67e0ad733bd381": {
+    "model": "Fantasy/fountain-round",
+    "source": "GLBs/imported/Fantasy/fountain-round.with-collision.glb",
+    "displayName": "fountain-round",
+    "cloudModel": {
+      "assetId": "92521387200826",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7da3211efef95370": {
+    "model": "Fantasy/fountain-square-detail",
+    "source": "GLBs/imported/Fantasy/fountain-square-detail.with-collision.glb",
+    "displayName": "fountain-square-detail",
+    "cloudModel": {
+      "assetId": "110375240021412",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8ff556bdcadfb511": {
+    "model": "Fantasy/fountain-square",
+    "source": "GLBs/imported/Fantasy/fountain-square.with-collision.glb",
+    "displayName": "fountain-square",
+    "cloudModel": {
+      "assetId": "133341399652696",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2978ba25f8d590ca": {
+    "model": "Fantasy/hedge-curved",
+    "source": "GLBs/imported/Fantasy/hedge-curved.with-collision.glb",
+    "displayName": "hedge-curved",
+    "cloudModel": {
+      "assetId": "103195195848245",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "45ceb5b6905917da": {
+    "model": "Fantasy/hedge-gate",
+    "source": "GLBs/imported/Fantasy/hedge-gate.with-collision.glb",
+    "displayName": "hedge-gate",
+    "cloudModel": {
+      "assetId": "88182531193461",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1771087ba2db3198": {
+    "model": "Fantasy/hedge-large-curved",
+    "source": "GLBs/imported/Fantasy/hedge-large-curved.with-collision.glb",
+    "displayName": "hedge-large-curved",
+    "cloudModel": {
+      "assetId": "135540793587385",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1eed68d03ae330e9": {
+    "model": "Fantasy/hedge-large-gate",
+    "source": "GLBs/imported/Fantasy/hedge-large-gate.with-collision.glb",
+    "displayName": "hedge-large-gate",
+    "cloudModel": {
+      "assetId": "84181517477039",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0384275462d4484f": {
+    "model": "Fantasy/hedge-large",
+    "source": "GLBs/imported/Fantasy/hedge-large.with-collision.glb",
+    "displayName": "hedge-large",
+    "cloudModel": {
+      "assetId": "127970312844830",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6730b90e4ae4645a": {
+    "model": "Fantasy/hedge",
+    "source": "GLBs/imported/Fantasy/hedge.with-collision.glb",
+    "displayName": "hedge",
+    "cloudModel": {
+      "assetId": "76623601447963",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4809fe830c984932": {
+    "model": "Fantasy/lantern",
+    "source": "GLBs/imported/Fantasy/lantern.with-collision.glb",
+    "displayName": "lantern",
+    "cloudModel": {
+      "assetId": "72623076046787",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "155c35510aa71b4a": {
+    "model": "Fantasy/overhang",
+    "source": "GLBs/imported/Fantasy/overhang.with-collision.glb",
+    "displayName": "overhang",
+    "cloudModel": {
+      "assetId": "78773067712053",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ca7856ecd7384f97": {
+    "model": "Fantasy/pillar-stone",
+    "source": "GLBs/imported/Fantasy/pillar-stone.with-collision.glb",
+    "displayName": "pillar-stone",
+    "cloudModel": {
+      "assetId": "113396522829904",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "276c8d6cca51d3a8": {
+    "model": "Fantasy/pillar-wood",
+    "source": "GLBs/imported/Fantasy/pillar-wood.with-collision.glb",
+    "displayName": "pillar-wood",
+    "cloudModel": {
+      "assetId": "125598294410190",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9d0d00acd79ff0ae": {
+    "model": "Fantasy/planks-half",
+    "source": "GLBs/imported/Fantasy/planks-half.with-collision.glb",
+    "displayName": "planks-half",
+    "cloudModel": {
+      "assetId": "107514836560097",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4745d6c23b9b1bb1": {
+    "model": "Fantasy/planks-opening",
+    "source": "GLBs/imported/Fantasy/planks-opening.with-collision.glb",
+    "displayName": "planks-opening",
+    "cloudModel": {
+      "assetId": "71146895757635",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6fc0110eb2de25a7": {
+    "model": "Fantasy/planks",
+    "source": "GLBs/imported/Fantasy/planks.with-collision.glb",
+    "displayName": "planks",
+    "cloudModel": {
+      "assetId": "98876744475359",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8938ef7dd17f7416": {
+    "model": "Fantasy/poles-horizontal",
+    "source": "GLBs/imported/Fantasy/poles-horizontal.with-collision.glb",
+    "displayName": "poles-horizontal",
+    "cloudModel": {
+      "assetId": "102362995703240",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "edcd255fade41788": {
+    "model": "Fantasy/poles",
+    "source": "GLBs/imported/Fantasy/poles.with-collision.glb",
+    "displayName": "poles",
+    "cloudModel": {
+      "assetId": "140095907897884",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dc846d22b392c0ce": {
+    "model": "Fantasy/road-bend",
+    "source": "GLBs/imported/Fantasy/road-bend.with-collision.glb",
+    "displayName": "road-bend",
+    "cloudModel": {
+      "assetId": "72401370396157",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9f1c0ae84e394d4c": {
+    "model": "Fantasy/road-corner-inner",
+    "source": "GLBs/imported/Fantasy/road-corner-inner.with-collision.glb",
+    "displayName": "road-corner-inner",
+    "cloudModel": {
+      "assetId": "94757753621781",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6dedf5a2da0d4bc6": {
+    "model": "Fantasy/road-corner",
+    "source": "GLBs/imported/Fantasy/road-corner.with-collision.glb",
+    "displayName": "road-corner",
+    "cloudModel": {
+      "assetId": "82983577709412",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "58f679cf602f36f5": {
+    "model": "Fantasy/road-curb-end",
+    "source": "GLBs/imported/Fantasy/road-curb-end.with-collision.glb",
+    "displayName": "road-curb-end",
+    "cloudModel": {
+      "assetId": "122360833830031",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d5e3f6c13a48b320": {
+    "model": "Fantasy/road-curb",
+    "source": "GLBs/imported/Fantasy/road-curb.with-collision.glb",
+    "displayName": "road-curb",
+    "cloudModel": {
+      "assetId": "129502888102220",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "5e3406635f53d9a5": {
+    "model": "Fantasy/road-edge-slope",
+    "source": "GLBs/imported/Fantasy/road-edge-slope.with-collision.glb",
+    "displayName": "road-edge-slope",
+    "cloudModel": {
+      "assetId": "126720836888243",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "10051a073b314263": {
+    "model": "Fantasy/road-edge",
+    "source": "GLBs/imported/Fantasy/road-edge.with-collision.glb",
+    "displayName": "road-edge",
+    "cloudModel": {
+      "assetId": "113342795640874",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8aca7e97941cedfe": {
+    "model": "Fantasy/road-slope",
+    "source": "GLBs/imported/Fantasy/road-slope.with-collision.glb",
+    "displayName": "road-slope",
+    "cloudModel": {
+      "assetId": "121263306662621",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0c028f5e8c1c6d04": {
+    "model": "Fantasy/road",
+    "source": "GLBs/imported/Fantasy/road.with-collision.glb",
+    "displayName": "road",
+    "cloudModel": {
+      "assetId": "140138605087458",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a8161f26c7e9f0bd": {
+    "model": "Fantasy/rock-large",
+    "source": "GLBs/imported/Fantasy/rock-large.with-collision.glb",
+    "displayName": "rock-large",
+    "cloudModel": {
+      "assetId": "121299907238648",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b2a38cc5561ca41b": {
+    "model": "Fantasy/rock-small",
+    "source": "GLBs/imported/Fantasy/rock-small.with-collision.glb",
+    "displayName": "rock-small",
+    "cloudModel": {
+      "assetId": "82759569006351",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6be16ae278e0091f": {
+    "model": "Fantasy/rock-wide",
+    "source": "GLBs/imported/Fantasy/rock-wide.with-collision.glb",
+    "displayName": "rock-wide",
+    "cloudModel": {
+      "assetId": "108887622225754",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c2c8b9d724e902c0": {
+    "model": "Fantasy/roof-corner-inner",
+    "source": "GLBs/imported/Fantasy/roof-corner-inner.with-collision.glb",
+    "displayName": "roof-corner-inner",
+    "cloudModel": {
+      "assetId": "82696586876553",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "201dc9ada949ed18": {
+    "model": "Fantasy/roof-corner-round",
+    "source": "GLBs/imported/Fantasy/roof-corner-round.with-collision.glb",
+    "displayName": "roof-corner-round",
+    "cloudModel": {
+      "assetId": "111387659349407",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6694b4d3e2fd6596": {
+    "model": "Fantasy/roof-corner",
+    "source": "GLBs/imported/Fantasy/roof-corner.with-collision.glb",
+    "displayName": "roof-corner",
+    "cloudModel": {
+      "assetId": "85075233232780",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dc6901a48bdf407e": {
+    "model": "Fantasy/roof-flat",
+    "source": "GLBs/imported/Fantasy/roof-flat.with-collision.glb",
+    "displayName": "roof-flat",
+    "cloudModel": {
+      "assetId": "90148764740734",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "70983977f2b347b3": {
+    "model": "Fantasy/roof-gable-detail",
+    "source": "GLBs/imported/Fantasy/roof-gable-detail.with-collision.glb",
+    "displayName": "roof-gable-detail",
+    "cloudModel": {
+      "assetId": "103436467012654",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e79a03bd3eb5861c": {
+    "model": "Fantasy/roof-gable-end",
+    "source": "GLBs/imported/Fantasy/roof-gable-end.with-collision.glb",
+    "displayName": "roof-gable-end",
+    "cloudModel": {
+      "assetId": "125356372648879",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "928afda4761aa3df": {
+    "model": "Fantasy/roof-gable-top",
+    "source": "GLBs/imported/Fantasy/roof-gable-top.with-collision.glb",
+    "displayName": "roof-gable-top",
+    "cloudModel": {
+      "assetId": "86289507497258",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d36a2ad34b78b2e7": {
+    "model": "Fantasy/roof-gable",
+    "source": "GLBs/imported/Fantasy/roof-gable.with-collision.glb",
+    "displayName": "roof-gable",
+    "cloudModel": {
+      "assetId": "137932279219258",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f911c460c3ecbe80": {
+    "model": "Fantasy/roof-high-corner-round",
+    "source": "GLBs/imported/Fantasy/roof-high-corner-round.with-collision.glb",
+    "displayName": "roof-high-corner-round",
+    "cloudModel": {
+      "assetId": "125366285729548",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "578b07ceb8f8426e": {
+    "model": "Fantasy/roof-high-corner",
+    "source": "GLBs/imported/Fantasy/roof-high-corner.with-collision.glb",
+    "displayName": "roof-high-corner",
+    "cloudModel": {
+      "assetId": "94825283104918",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "71c70c11c0c2a9b3": {
+    "model": "Fantasy/roof-high-cornerinner",
+    "source": "GLBs/imported/Fantasy/roof-high-cornerinner.with-collision.glb",
+    "displayName": "roof-high-cornerinner",
+    "cloudModel": {
+      "assetId": "95036801636409",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "078b5b738ea9ae95": {
+    "model": "Fantasy/roof-high-flat",
+    "source": "GLBs/imported/Fantasy/roof-high-flat.with-collision.glb",
+    "displayName": "roof-high-flat",
+    "cloudModel": {
+      "assetId": "104545020981249",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "fb6b456330e0790e": {
+    "model": "Fantasy/roof-high-gable-detail",
+    "source": "GLBs/imported/Fantasy/roof-high-gable-detail.with-collision.glb",
+    "displayName": "roof-high-gable-detail",
+    "cloudModel": {
+      "assetId": "125663257168025",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8c6a73852c747505": {
+    "model": "Fantasy/roof-high-gable-end",
+    "source": "GLBs/imported/Fantasy/roof-high-gable-end.with-collision.glb",
+    "displayName": "roof-high-gable-end",
+    "cloudModel": {
+      "assetId": "140308819555260",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1ffb63a06e8a107e": {
+    "model": "Fantasy/roof-high-gable-top",
+    "source": "GLBs/imported/Fantasy/roof-high-gable-top.with-collision.glb",
+    "displayName": "roof-high-gable-top",
+    "cloudModel": {
+      "assetId": "102116632009980",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "59747343acee5d39": {
+    "model": "Fantasy/roof-high-gable",
+    "source": "GLBs/imported/Fantasy/roof-high-gable.with-collision.glb",
+    "displayName": "roof-high-gable",
+    "cloudModel": {
+      "assetId": "137688657838297",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "032e57c063203987": {
+    "model": "Fantasy/roof-high-left",
+    "source": "GLBs/imported/Fantasy/roof-high-left.with-collision.glb",
+    "displayName": "roof-high-left",
+    "cloudModel": {
+      "assetId": "76559492110580",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "27a8a117fe69410d": {
+    "model": "Fantasy/roof-high-point",
+    "source": "GLBs/imported/Fantasy/roof-high-point.with-collision.glb",
+    "displayName": "roof-high-point",
+    "cloudModel": {
+      "assetId": "72426349975756",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f777cd76313b30d8": {
+    "model": "Fantasy/roof-high-right",
+    "source": "GLBs/imported/Fantasy/roof-high-right.with-collision.glb",
+    "displayName": "roof-high-right",
+    "cloudModel": {
+      "assetId": "102207886451827",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "276cf118bd8c03a8": {
+    "model": "Fantasy/roof-high-window",
+    "source": "GLBs/imported/Fantasy/roof-high-window.with-collision.glb",
+    "displayName": "roof-high-window",
+    "cloudModel": {
+      "assetId": "74220213746239",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "946ee36c14e18ef1": {
+    "model": "Fantasy/roof-high",
+    "source": "GLBs/imported/Fantasy/roof-high.with-collision.glb",
+    "displayName": "roof-high",
+    "cloudModel": {
+      "assetId": "117319320055141",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c810a63d2922c5c1": {
+    "model": "Fantasy/roof-left",
+    "source": "GLBs/imported/Fantasy/roof-left.with-collision.glb",
+    "displayName": "roof-left",
+    "cloudModel": {
+      "assetId": "89257740782428",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7f0e6d0c90636b23": {
+    "model": "Fantasy/roof-point",
+    "source": "GLBs/imported/Fantasy/roof-point.with-collision.glb",
+    "displayName": "roof-point",
+    "cloudModel": {
+      "assetId": "105553403017077",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "64c3082dd89f7f37": {
+    "model": "Fantasy/roof-right",
+    "source": "GLBs/imported/Fantasy/roof-right.with-collision.glb",
+    "displayName": "roof-right",
+    "cloudModel": {
+      "assetId": "114660080412792",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0744a2abcb593826": {
+    "model": "Fantasy/roof-window",
+    "source": "GLBs/imported/Fantasy/roof-window.with-collision.glb",
+    "displayName": "roof-window",
+    "cloudModel": {
+      "assetId": "120239983148632",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "84587eba4425043d": {
+    "model": "Fantasy/roof",
+    "source": "GLBs/imported/Fantasy/roof.with-collision.glb",
+    "displayName": "roof",
+    "cloudModel": {
+      "assetId": "119118132115327",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "083618aa5242ccf4": {
+    "model": "Fantasy/stairs-full-corner-inner",
+    "source": "GLBs/imported/Fantasy/stairs-full-corner-inner.with-collision.glb",
+    "displayName": "stairs-full-corner-inner",
+    "cloudModel": {
+      "assetId": "94443736917200",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "30fdd1373be28a6f": {
+    "model": "Fantasy/stairs-full-corner-outer",
+    "source": "GLBs/imported/Fantasy/stairs-full-corner-outer.with-collision.glb",
+    "displayName": "stairs-full-corner-outer",
+    "cloudModel": {
+      "assetId": "137213198955457",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4c869534f157835f": {
+    "model": "Fantasy/stairs-full",
+    "source": "GLBs/imported/Fantasy/stairs-full.with-collision.glb",
+    "displayName": "stairs-full",
+    "cloudModel": {
+      "assetId": "82357931082518",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c99d9d38fb2b9b4e": {
+    "model": "Fantasy/stairs-stone-corner",
+    "source": "GLBs/imported/Fantasy/stairs-stone-corner.with-collision.glb",
+    "displayName": "stairs-stone-corner",
+    "cloudModel": {
+      "assetId": "136531389012143",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dbfc6bd4169dd5d7": {
+    "model": "Fantasy/stairs-stone-handrail",
+    "source": "GLBs/imported/Fantasy/stairs-stone-handrail.with-collision.glb",
+    "displayName": "stairs-stone-handrail",
+    "cloudModel": {
+      "assetId": "127076894679260",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "46602ef0bf6b673b": {
+    "model": "Fantasy/stairs-stone-round",
+    "source": "GLBs/imported/Fantasy/stairs-stone-round.with-collision.glb",
+    "displayName": "stairs-stone-round",
+    "cloudModel": {
+      "assetId": "80795545047154",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "44105e20b994be91": {
+    "model": "Fantasy/stairs-stone",
+    "source": "GLBs/imported/Fantasy/stairs-stone.with-collision.glb",
+    "displayName": "stairs-stone",
+    "cloudModel": {
+      "assetId": "94944274346651",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "644ac9b98ed571dd": {
+    "model": "Fantasy/stairs-wide-stone-handrail",
+    "source": "GLBs/imported/Fantasy/stairs-wide-stone-handrail.with-collision.glb",
+    "displayName": "stairs-wide-stone-handrail",
+    "cloudModel": {
+      "assetId": "102366042621097",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "69f331bb7cfbd8f0": {
+    "model": "Fantasy/stairs-wide-stone",
+    "source": "GLBs/imported/Fantasy/stairs-wide-stone.with-collision.glb",
+    "displayName": "stairs-wide-stone",
+    "cloudModel": {
+      "assetId": "114100046009777",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ad714b6686991ecb": {
+    "model": "Fantasy/stairs-wide-wood-handrail",
+    "source": "GLBs/imported/Fantasy/stairs-wide-wood-handrail.with-collision.glb",
+    "displayName": "stairs-wide-wood-handrail",
+    "cloudModel": {
+      "assetId": "89632332668153",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "be55cf2102b47a3b": {
+    "model": "Fantasy/stairs-wide-wood",
+    "source": "GLBs/imported/Fantasy/stairs-wide-wood.with-collision.glb",
+    "displayName": "stairs-wide-wood",
+    "cloudModel": {
+      "assetId": "87097539214911",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "65de35395ea5621c": {
+    "model": "Fantasy/stairs-wood-handrail",
+    "source": "GLBs/imported/Fantasy/stairs-wood-handrail.with-collision.glb",
+    "displayName": "stairs-wood-handrail",
+    "cloudModel": {
+      "assetId": "130964573578097",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0e54865a63225747": {
+    "model": "Fantasy/stairs-wood",
+    "source": "GLBs/imported/Fantasy/stairs-wood.with-collision.glb",
+    "displayName": "stairs-wood",
+    "cloudModel": {
+      "assetId": "78043819155816",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "38ab1652317e600a": {
+    "model": "Fantasy/stall-bench",
+    "source": "GLBs/imported/Fantasy/stall-bench.with-collision.glb",
+    "displayName": "stall-bench",
+    "cloudModel": {
+      "assetId": "85289127011221",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7e5569ce59730b0f": {
+    "model": "Fantasy/stall-green",
+    "source": "GLBs/imported/Fantasy/stall-green.with-collision.glb",
+    "displayName": "stall-green",
+    "cloudModel": {
+      "assetId": "95646933242858",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "18218e9d1006e069": {
+    "model": "Fantasy/stall-red",
+    "source": "GLBs/imported/Fantasy/stall-red.with-collision.glb",
+    "displayName": "stall-red",
+    "cloudModel": {
+      "assetId": "98340561138018",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f60dd35661c5bbbb": {
+    "model": "Fantasy/stall-stool",
+    "source": "GLBs/imported/Fantasy/stall-stool.with-collision.glb",
+    "displayName": "stall-stool",
+    "cloudModel": {
+      "assetId": "125755999105666",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "fcf81a0f4d9d17de": {
+    "model": "Fantasy/stall",
+    "source": "GLBs/imported/Fantasy/stall.with-collision.glb",
+    "displayName": "stall",
+    "cloudModel": {
+      "assetId": "130526492261308",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b5d605836d7993e0": {
+    "model": "Fantasy/tree-crooked",
+    "source": "GLBs/imported/Fantasy/tree-crooked.with-collision.glb",
+    "displayName": "tree-crooked",
+    "cloudModel": {
+      "assetId": "136036711113849",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "54a11cb339dd9ad7": {
+    "model": "Fantasy/tree-high-crooked",
+    "source": "GLBs/imported/Fantasy/tree-high-crooked.with-collision.glb",
+    "displayName": "tree-high-crooked",
+    "cloudModel": {
+      "assetId": "118180884592750",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "64bc088768a2f99c": {
+    "model": "Fantasy/tree-high-round",
+    "source": "GLBs/imported/Fantasy/tree-high-round.with-collision.glb",
+    "displayName": "tree-high-round",
+    "cloudModel": {
+      "assetId": "121555493766638",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "74884927f0ddfd55": {
+    "model": "Fantasy/tree-high",
+    "source": "GLBs/imported/Fantasy/tree-high.with-collision.glb",
+    "displayName": "tree-high",
+    "cloudModel": {
+      "assetId": "110740781001429",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "5d00fb750f88335e": {
+    "model": "Fantasy/tree",
+    "source": "GLBs/imported/Fantasy/tree.with-collision.glb",
+    "displayName": "tree",
+    "cloudModel": {
+      "assetId": "98798748524137",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9962a68d27bd6ec9": {
+    "model": "Fantasy/wall-arch-top-detail",
+    "source": "GLBs/imported/Fantasy/wall-arch-top-detail.with-collision.glb",
+    "displayName": "wall-arch-top-detail",
+    "cloudModel": {
+      "assetId": "76120210134258",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7dc0277112316ab2": {
+    "model": "Fantasy/wall-arch-top",
+    "source": "GLBs/imported/Fantasy/wall-arch-top.with-collision.glb",
+    "displayName": "wall-arch-top",
+    "cloudModel": {
+      "assetId": "137437628439678",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "28275107c60ace24": {
+    "model": "Fantasy/wall-arch",
+    "source": "GLBs/imported/Fantasy/wall-arch.with-collision.glb",
+    "displayName": "wall-arch",
+    "cloudModel": {
+      "assetId": "111548812644436",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7b19edbc7cb0aaa4": {
+    "model": "Fantasy/wall-block-half",
+    "source": "GLBs/imported/Fantasy/wall-block-half.with-collision.glb",
+    "displayName": "wall-block-half",
+    "cloudModel": {
+      "assetId": "93959900880245",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "23b2e7dee6fa66c4": {
+    "model": "Fantasy/wall-block",
+    "source": "GLBs/imported/Fantasy/wall-block.with-collision.glb",
+    "displayName": "wall-block",
+    "cloudModel": {
+      "assetId": "93203635913264",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "cf351be898eb7672": {
+    "model": "Fantasy/wall-broken",
+    "source": "GLBs/imported/Fantasy/wall-broken.with-collision.glb",
+    "displayName": "wall-broken",
+    "cloudModel": {
+      "assetId": "86431094567967",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9b2fa52dbb9f82d7": {
+    "model": "Fantasy/wall-corner-detail",
+    "source": "GLBs/imported/Fantasy/wall-corner-detail.with-collision.glb",
+    "displayName": "wall-corner-detail",
+    "cloudModel": {
+      "assetId": "92119053181271",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c8cb170c5aae5a43": {
+    "model": "Fantasy/wall-corner-diagonal-half",
+    "source": "GLBs/imported/Fantasy/wall-corner-diagonal-half.with-collision.glb",
+    "displayName": "wall-corner-diagonal-half",
+    "cloudModel": {
+      "assetId": "105081563747270",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e8a6fb7a1ebb0d1f": {
+    "model": "Fantasy/wall-corner-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-corner-diagonal.with-collision.glb",
+    "displayName": "wall-corner-diagonal",
+    "cloudModel": {
+      "assetId": "113254653188326",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "098bfcd841a4ad16": {
+    "model": "Fantasy/wall-corner-edge",
+    "source": "GLBs/imported/Fantasy/wall-corner-edge.with-collision.glb",
+    "displayName": "wall-corner-edge",
+    "cloudModel": {
+      "assetId": "102447183808350",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "fa6f0d2778b25337": {
+    "model": "Fantasy/wall-corner",
+    "source": "GLBs/imported/Fantasy/wall-corner.with-collision.glb",
+    "displayName": "wall-corner",
+    "cloudModel": {
+      "assetId": "77499952804481",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "56cf5ed3b39373e1": {
+    "model": "Fantasy/wall-curved",
+    "source": "GLBs/imported/Fantasy/wall-curved.with-collision.glb",
+    "displayName": "wall-curved",
+    "cloudModel": {
+      "assetId": "76031019824961",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6b48b9bb92735596": {
+    "model": "Fantasy/wall-detail-cross",
+    "source": "GLBs/imported/Fantasy/wall-detail-cross.with-collision.glb",
+    "displayName": "wall-detail-cross",
+    "cloudModel": {
+      "assetId": "94710476074450",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e34290301adccbb1": {
+    "model": "Fantasy/wall-detail-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-detail-diagonal.with-collision.glb",
+    "displayName": "wall-detail-diagonal",
+    "cloudModel": {
+      "assetId": "126214597397515",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2fc99ff46902fad6": {
+    "model": "Fantasy/wall-detail-horizontal",
+    "source": "GLBs/imported/Fantasy/wall-detail-horizontal.with-collision.glb",
+    "displayName": "wall-detail-horizontal",
+    "cloudModel": {
+      "assetId": "133749976421595",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "a12544897a938e7b": {
+    "model": "Fantasy/wall-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-diagonal.with-collision.glb",
+    "displayName": "wall-diagonal",
+    "cloudModel": {
+      "assetId": "81192738944619",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "f4d651db79fdf2b1": {
+    "model": "Fantasy/wall-door",
+    "source": "GLBs/imported/Fantasy/wall-door.with-collision.glb",
+    "displayName": "wall-door",
+    "cloudModel": {
+      "assetId": "82733282182325",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d590de286daef653": {
+    "model": "Fantasy/wall-doorway-base",
+    "source": "GLBs/imported/Fantasy/wall-doorway-base.with-collision.glb",
+    "displayName": "wall-doorway-base",
+    "cloudModel": {
+      "assetId": "92175258347148",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "bd7bdf4d1f5a998a": {
+    "model": "Fantasy/wall-doorway-round",
+    "source": "GLBs/imported/Fantasy/wall-doorway-round.with-collision.glb",
+    "displayName": "wall-doorway-round",
+    "cloudModel": {
+      "assetId": "127010398458957",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e0080c585d636692": {
+    "model": "Fantasy/wall-doorway-square-wide-curved",
+    "source": "GLBs/imported/Fantasy/wall-doorway-square-wide-curved.with-collision.glb",
+    "displayName": "wall-doorway-square-wide-curved",
+    "cloudModel": {
+      "assetId": "106482850140876",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "654e6f1192da9270": {
+    "model": "Fantasy/wall-doorway-square-wide",
+    "source": "GLBs/imported/Fantasy/wall-doorway-square-wide.with-collision.glb",
+    "displayName": "wall-doorway-square-wide",
+    "cloudModel": {
+      "assetId": "134498467245187",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4ed54cd31ba108df": {
+    "model": "Fantasy/wall-doorway-square",
+    "source": "GLBs/imported/Fantasy/wall-doorway-square.with-collision.glb",
+    "displayName": "wall-doorway-square",
+    "cloudModel": {
+      "assetId": "81537774004187",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "bf0d421a7450e9ef": {
+    "model": "Fantasy/wall-half",
+    "source": "GLBs/imported/Fantasy/wall-half.with-collision.glb",
+    "displayName": "wall-half",
+    "cloudModel": {
+      "assetId": "132887567127988",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8a72716ee9e6d079": {
+    "model": "Fantasy/wall-rounded",
+    "source": "GLBs/imported/Fantasy/wall-rounded.with-collision.glb",
+    "displayName": "wall-rounded",
+    "cloudModel": {
+      "assetId": "122170034331528",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7e73b504784c9fbc": {
+    "model": "Fantasy/wall-side",
+    "source": "GLBs/imported/Fantasy/wall-side.with-collision.glb",
+    "displayName": "wall-side",
+    "cloudModel": {
+      "assetId": "97329810990242",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "52e1ceb434e79655": {
+    "model": "Fantasy/wall-slope",
+    "source": "GLBs/imported/Fantasy/wall-slope.with-collision.glb",
+    "displayName": "wall-slope",
+    "cloudModel": {
+      "assetId": "120022609094333",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1cdbf733751ccb57": {
+    "model": "Fantasy/wall-window-glass",
+    "source": "GLBs/imported/Fantasy/wall-window-glass.with-collision.glb",
+    "displayName": "wall-window-glass",
+    "cloudModel": {
+      "assetId": "135043537617219",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9da64391e2ecc2c0": {
+    "model": "Fantasy/wall-window-round",
+    "source": "GLBs/imported/Fantasy/wall-window-round.with-collision.glb",
+    "displayName": "wall-window-round",
+    "cloudModel": {
+      "assetId": "125189530774488",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2fff48aa87b1f3db": {
+    "model": "Fantasy/wall-window-shutters",
+    "source": "GLBs/imported/Fantasy/wall-window-shutters.with-collision.glb",
+    "displayName": "wall-window-shutters",
+    "cloudModel": {
+      "assetId": "73648682332688",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "7f839c2f2d82ab84": {
+    "model": "Fantasy/wall-window-small",
+    "source": "GLBs/imported/Fantasy/wall-window-small.with-collision.glb",
+    "displayName": "wall-window-small",
+    "cloudModel": {
+      "assetId": "139376564848274",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "714e3ac9056d3460": {
+    "model": "Fantasy/wall-window-stone",
+    "source": "GLBs/imported/Fantasy/wall-window-stone.with-collision.glb",
+    "displayName": "wall-window-stone",
+    "cloudModel": {
+      "assetId": "77074144052543",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "59dad95cd716af36": {
+    "model": "Fantasy/wall-wood-arch-top-detail",
+    "source": "GLBs/imported/Fantasy/wall-wood-arch-top-detail.with-collision.glb",
+    "displayName": "wall-wood-arch-top-detail",
+    "cloudModel": {
+      "assetId": "106286998884245",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0c1112c2db4872af": {
+    "model": "Fantasy/wall-wood-arch-top",
+    "source": "GLBs/imported/Fantasy/wall-wood-arch-top.with-collision.glb",
+    "displayName": "wall-wood-arch-top",
+    "cloudModel": {
+      "assetId": "77313419047574",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9806c03ad6f7d480": {
+    "model": "Fantasy/wall-wood-arch",
+    "source": "GLBs/imported/Fantasy/wall-wood-arch.with-collision.glb",
+    "displayName": "wall-wood-arch",
+    "cloudModel": {
+      "assetId": "111040131218680",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "3630b1910328bbc7": {
+    "model": "Fantasy/wall-wood-block-half",
+    "source": "GLBs/imported/Fantasy/wall-wood-block-half.with-collision.glb",
+    "displayName": "wall-wood-block-half",
+    "cloudModel": {
+      "assetId": "121468029424036",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "0a6a084ab43c36b9": {
+    "model": "Fantasy/wall-wood-block",
+    "source": "GLBs/imported/Fantasy/wall-wood-block.with-collision.glb",
+    "displayName": "wall-wood-block",
+    "cloudModel": {
+      "assetId": "125212241225304",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "09582d9891c961dd": {
+    "model": "Fantasy/wall-wood-broken",
+    "source": "GLBs/imported/Fantasy/wall-wood-broken.with-collision.glb",
+    "displayName": "wall-wood-broken",
+    "cloudModel": {
+      "assetId": "72296000436408",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "996c503855b36537": {
+    "model": "Fantasy/wall-wood-corner-diagonal-half",
+    "source": "GLBs/imported/Fantasy/wall-wood-corner-diagonal-half.with-collision.glb",
+    "displayName": "wall-wood-corner-diagonal-half",
+    "cloudModel": {
+      "assetId": "101973026334654",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "bf782b1aa8372148": {
+    "model": "Fantasy/wall-wood-corner-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-wood-corner-diagonal.with-collision.glb",
+    "displayName": "wall-wood-corner-diagonal",
+    "cloudModel": {
+      "assetId": "95083284358979",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "57b7b249d741dea2": {
+    "model": "Fantasy/wall-wood-corner-edge",
+    "source": "GLBs/imported/Fantasy/wall-wood-corner-edge.with-collision.glb",
+    "displayName": "wall-wood-corner-edge",
+    "cloudModel": {
+      "assetId": "134740019622083",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "17f90ee5ab0ceb88": {
+    "model": "Fantasy/wall-wood-corner",
+    "source": "GLBs/imported/Fantasy/wall-wood-corner.with-collision.glb",
+    "displayName": "wall-wood-corner",
+    "cloudModel": {
+      "assetId": "82789161956369",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "992f12c1257de791": {
+    "model": "Fantasy/wall-wood-curved",
+    "source": "GLBs/imported/Fantasy/wall-wood-curved.with-collision.glb",
+    "displayName": "wall-wood-curved",
+    "cloudModel": {
+      "assetId": "92513202676321",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "34a7e5776d99372d": {
+    "model": "Fantasy/wall-wood-detail-cross",
+    "source": "GLBs/imported/Fantasy/wall-wood-detail-cross.with-collision.glb",
+    "displayName": "wall-wood-detail-cross",
+    "cloudModel": {
+      "assetId": "80801167079154",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "9b0d02e2e1ba2725": {
+    "model": "Fantasy/wall-wood-detail-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-wood-detail-diagonal.with-collision.glb",
+    "displayName": "wall-wood-detail-diagonal",
+    "cloudModel": {
+      "assetId": "121118499027535",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "2afd1d7df3b5aca7": {
+    "model": "Fantasy/wall-wood-detail-horizontal",
+    "source": "GLBs/imported/Fantasy/wall-wood-detail-horizontal.with-collision.glb",
+    "displayName": "wall-wood-detail-horizontal",
+    "cloudModel": {
+      "assetId": "129200708241822",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1505df84041f293c": {
+    "model": "Fantasy/wall-wood-diagonal",
+    "source": "GLBs/imported/Fantasy/wall-wood-diagonal.with-collision.glb",
+    "displayName": "wall-wood-diagonal",
+    "cloudModel": {
+      "assetId": "117752435334144",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "5264c2526b2fd592": {
+    "model": "Fantasy/wall-wood-door",
+    "source": "GLBs/imported/Fantasy/wall-wood-door.with-collision.glb",
+    "displayName": "wall-wood-door",
+    "cloudModel": {
+      "assetId": "88109673585601",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "272dc854e8488151": {
+    "model": "Fantasy/wall-wood-doorway-base",
+    "source": "GLBs/imported/Fantasy/wall-wood-doorway-base.with-collision.glb",
+    "displayName": "wall-wood-doorway-base",
+    "cloudModel": {
+      "assetId": "84229341276534",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "cda2a6ad9efd08f3": {
+    "model": "Fantasy/wall-wood-doorway-round",
+    "source": "GLBs/imported/Fantasy/wall-wood-doorway-round.with-collision.glb",
+    "displayName": "wall-wood-doorway-round",
+    "cloudModel": {
+      "assetId": "78483580532223",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b219e0f4ac6c783d": {
+    "model": "Fantasy/wall-wood-doorway-square-wide-curved",
+    "source": "GLBs/imported/Fantasy/wall-wood-doorway-square-wide-curved.with-collision.glb",
+    "displayName": "wall-wood-doorway-square-wide-curved",
+    "cloudModel": {
+      "assetId": "102943918198097",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4ba5cc538d48e004": {
+    "model": "Fantasy/wall-wood-doorway-square-wide",
+    "source": "GLBs/imported/Fantasy/wall-wood-doorway-square-wide.with-collision.glb",
+    "displayName": "wall-wood-doorway-square-wide",
+    "cloudModel": {
+      "assetId": "139995260215713",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "1b9076c55b49998b": {
+    "model": "Fantasy/wall-wood-doorway-square",
+    "source": "GLBs/imported/Fantasy/wall-wood-doorway-square.with-collision.glb",
+    "displayName": "wall-wood-doorway-square",
+    "cloudModel": {
+      "assetId": "96088653250724",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "edcf201cf5793677": {
+    "model": "Fantasy/wall-wood-half",
+    "source": "GLBs/imported/Fantasy/wall-wood-half.with-collision.glb",
+    "displayName": "wall-wood-half",
+    "cloudModel": {
+      "assetId": "111153837446949",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8fa8618f21204dd6": {
+    "model": "Fantasy/wall-wood-rounded",
+    "source": "GLBs/imported/Fantasy/wall-wood-rounded.with-collision.glb",
+    "displayName": "wall-wood-rounded",
+    "cloudModel": {
+      "assetId": "76165038861722",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e9755d5c14c82cc9": {
+    "model": "Fantasy/wall-wood-side",
+    "source": "GLBs/imported/Fantasy/wall-wood-side.with-collision.glb",
+    "displayName": "wall-wood-side",
+    "cloudModel": {
+      "assetId": "140586644464966",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "8bd01291fd22be2e": {
+    "model": "Fantasy/wall-wood-slope",
+    "source": "GLBs/imported/Fantasy/wall-wood-slope.with-collision.glb",
+    "displayName": "wall-wood-slope",
+    "cloudModel": {
+      "assetId": "96858202730551",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "dda32a18d68dc5db": {
+    "model": "Fantasy/wall-wood-window-glass",
+    "source": "GLBs/imported/Fantasy/wall-wood-window-glass.with-collision.glb",
+    "displayName": "wall-wood-window-glass",
+    "cloudModel": {
+      "assetId": "104078121282824",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "e32cde8b3fd6c06a": {
+    "model": "Fantasy/wall-wood-window-round",
+    "source": "GLBs/imported/Fantasy/wall-wood-window-round.with-collision.glb",
+    "displayName": "wall-wood-window-round",
+    "cloudModel": {
+      "assetId": "98721531656454",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "b9c0ee17fada3559": {
+    "model": "Fantasy/wall-wood-window-shutters",
+    "source": "GLBs/imported/Fantasy/wall-wood-window-shutters.with-collision.glb",
+    "displayName": "wall-wood-window-shutters",
+    "cloudModel": {
+      "assetId": "112604705281330",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4153625174f7abd6": {
+    "model": "Fantasy/wall-wood-window-small",
+    "source": "GLBs/imported/Fantasy/wall-wood-window-small.with-collision.glb",
+    "displayName": "wall-wood-window-small",
+    "cloudModel": {
+      "assetId": "81167202567922",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ea3ea680805c07e4": {
+    "model": "Fantasy/wall-wood-window-stone",
+    "source": "GLBs/imported/Fantasy/wall-wood-window-stone.with-collision.glb",
+    "displayName": "wall-wood-window-stone",
+    "cloudModel": {
+      "assetId": "70734451422030",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "6723c2aeb26851cc": {
+    "model": "Fantasy/wall-wood",
+    "source": "GLBs/imported/Fantasy/wall-wood.with-collision.glb",
+    "displayName": "wall-wood",
+    "cloudModel": {
+      "assetId": "127821510931229",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "4226518222c4ee0d": {
+    "model": "Fantasy/wall",
+    "source": "GLBs/imported/Fantasy/wall.with-collision.glb",
+    "displayName": "wall",
+    "cloudModel": {
+      "assetId": "98473274049744",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c9056ab457f88e3c": {
+    "model": "Fantasy/watermill-wide",
+    "source": "GLBs/imported/Fantasy/watermill-wide.with-collision.glb",
+    "displayName": "watermill-wide",
+    "cloudModel": {
+      "assetId": "100467457844199",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "c5a765785c9e56a1": {
+    "model": "Fantasy/watermill",
+    "source": "GLBs/imported/Fantasy/watermill.with-collision.glb",
+    "displayName": "watermill",
+    "cloudModel": {
+      "assetId": "109876787978901",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d76848d37acb849a": {
+    "model": "Fantasy/wheel",
+    "source": "GLBs/imported/Fantasy/wheel.with-collision.glb",
+    "displayName": "wheel",
+    "cloudModel": {
+      "assetId": "123039676734759",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "ed7b73778719e992": {
+    "model": "Fantasy/windmill",
+    "source": "GLBs/imported/Fantasy/windmill.with-collision.glb",
+    "displayName": "windmill",
+    "cloudModel": {
+      "assetId": "86180071265236",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "64c339284f8e0d7a": {
+    "model": "Coaster/Flume/cap-back",
+    "source": "GLBs/imported/Coaster/Flume/cap-back.glb",
+    "displayName": "cap-back",
+    "cloudModel": {
+      "assetId": "100594086104076",
+      "creatorId": "11941550154",
+      "creatorType": "User"
+    }
+  },
+  "d57a9fc89f469690": {
+    "model": "Coaster/Flume/cap-front",
+    "source": "GLBs/imported/Coaster/Flume/cap-front.glb",
+    "displayName": "cap-front",
+    "cloudModel": {
+      "assetId": "93128187069892",
       "creatorId": "11941550154",
       "creatorType": "User"
     }

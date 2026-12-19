@@ -1,0 +1,40 @@
+# Native collision preparation and audit
+
+## Startup and placement
+
+The catalog builder extracts support faces, underside heights, walls and snap geometry from the registered GLB sources. In automatic-collision imports, the importer uploads the visual-only GLB and retains the source with its generated collision nodes. Logical paths and Roblox asset IDs remain in `worlds/roblox-assets.json`. The catalog and native path index remain generated files under `assets/`. Source GLBs never enter the runtime placement path.
+
+Previously `EditorAssetCatalog.publish` loaded every cloud model, cloned every available template and probed automatically generated profiles before the server initialized the world. Any corrected profile lived only in that server's published editor metadata. The next session repeated the work. The new startup reads catalog metadata, then prepares the distinct models required by the selected compiled world, Training Grounds, or a saved or published match before mounting its scenery. Prepared model bounds and collision are reused by subsequent placements and validations in the same server. The server prepares and publishes the full template library when the editor opens. The editor waits for publication before showing a placement viewport. The first editor open can still take time to fetch unused cloud models, especially before the audit has run.
+
+A generated verification record contains a fingerprint of the source GLB, extracted collision profile, verification version, and either the packaged RBXM bytes and mount path or the cloud binding. A cloud observation also records the exact Roblox asset version ID used for the probe. A build applies a successful transform to the generated profile and places using that pinned native model version. Audit again to adopt a newer cloud model revision or after changing an independently hosted mesh dependency. Packaged RBXM changes invalidate the record on the next build. Source changes, collision geometry changes and algorithm-version changes also invalidate it. Invalidated or missing observations use the existing live verification path for required models before placement. Matching unresolved observations provide a warning in the catalog and retain the existing source orientation when its bounds are compatible.
+
+The probe checks native bounds and compares near-surface ray hits against each supported upright signed X/Z mapping. A hit counts when its normal is within 25 degrees of the transformed source triangle normal. This helps distinguish opposite slopes when their positions both fall within the ray tolerance. Automatically copied collision profiles and cloud imports with collision inferred from the visual GLB enter this check. Tied mappings count as equivalent only when their transformed support triangles, heights, walls, snap geometry and dimensions agree. Different triangulations may still deserve Studio review. Low coverage means the probe could not establish a fit. It does not establish whether the cause is a pivot mismatch, a non-upright transform, differences in native collision fidelity, or missing geometry. A distinct tie remains unresolved. There is no guessed transform for such results. Explicit authored profiles and existing configured transforms retain their current behavior.
+
+## Run the native audit
+
+1. Run `node tools/build-editor-catalog.js` and sync the place with Rojo. Use a Studio place owned by the same Roblox user or group as the cloud models.
+2. In **Edit** mode, open **View → Command Bar** and run the following. The optional fourth argument can be a path prefix such as `"Winter/"`. Omit it to audit every profile that requests orientation verification.
+
+   ```lua
+   local storage = game:GetService("ServerStorage")
+   require(game:GetService("ServerScriptService").Server.EditorAssetCatalog).audit(
+       storage, storage.BattleWorksStudio.EditorAssetCatalog, game:GetService("HttpService"))
+   ```
+
+   Wait for the audit completion line. Studio writes one `[BattleWorks collision audit]` record per asset to Output. Save the Output or the Studio log locally. Use a fresh log for the synced catalog so the collector can detect stale entries.
+3. Run `node tools/record-collision-verification.js <studio-log-path>`, followed by `node tools/build-editor-catalog.js`. This writes `worlds/native-collision-verification.json` and adds the outcome and reason for each recorded asset to `assets/collision-report.json`. Keep the verification file with the generated catalog. Probe failures such as permissions and cloud availability are reported and left eligible for another run.
+4. Review **ambiguous**, **low-coverage**, and **bounds-mismatch** rows. Overlay the profile and native model at the same pivot, then verify the top, underside and walls at the asset's normal scale. Compare imported MeshParts and source scene transforms, including collision fidelity. Correct the source or native export when they disagree and rerun the audit. Add a documented `nativeProfileAxes` entry only when the correspondence is established and the shape is correct in Studio. Test representative placements and existing saved worlds after syncing the rebuilt catalog.
+
+## Current inventory
+
+`Coaster/Flume/straight-hill-end`, `Coaster/Flume/straight-hill-complete`, and `Coaster/Flume/straight-bend` use a configured longitudinal Z reversal based on their reported high and low ends in the editor. Their snap endpoints are derived from the corrected collision faces. The catalog regression checks that the high end lands at native −Z. Confirm the visual seam and tank support in Studio after syncing.
+
+The checked-in catalog contains 350 imported entries plus 14 builtins. Of the imported entries, 344 have GLB face profiles, six request native sampling, and one legacy binding is unavailable. There are 279 profiles awaiting the native audit, including 97 Winter entries. Sixty face profiles use their source frame and five use configured axes. This build contains zero new Studio-verified alignments. Per-asset status and source-processing failures are in `assets/collision-report.json`.
+
+The earlier cane matches are candidates for correction pending a new audit against their recorded native versions. The reported snowman and sock ties require an equivalence check against the complete collision geometry. The train examples had insufficient or tied ray hits in the supplied logs. Their exact causes require native inspection. Two Winter entries, `hanukkah-menorah-candles` and `rocks-large`, fail the source upward-face count check before orientation verification. `Fantasy/fountain-round-detail` has the same failure. `Forest/character-archer` has skinned source geometry and continues to use native sampling. The existing native sampler emits a warning if its legacy full-box fallback is used.
+
+## Measure Studio startup
+
+Compare the same place, world, Studio version and player count. Record one fresh Studio process and at least two Stop/Play repetitions per configuration. Capture the time from pressing Play to **arena and battle services ready**, plus the elapsed server startup markers for metadata, world selection, active assets and final readiness. The catalog line reports cloud fetch/sanitize, bounds, native alignment, native sampling and probe count. Time the first editor open separately to measure model preparation and replication.
+
+For a controlled eager comparison with the current build, set `workspace:SetAttribute("BattleWorksBenchmarkEagerCatalog", true)` in Edit mode before Play. This performs the full preparation at startup. Clear the attribute and repeat to measure normal deferred preparation. Use the same generated catalog for that comparison. To compare saved verification reuse, repeat after collecting and rebuilding with the Studio audit. An old place can provide an additional historical wall-clock baseline. Native timing, visual and hosted-server acceptance require a real Studio or hosted run. The automated harness checks calls and state transitions without Roblox mesh loading.

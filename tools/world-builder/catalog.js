@@ -54,6 +54,7 @@ async function catalogData(root) {
  });
  for(const entry of exports)if(!known.has(entry.path)&&!used.has(entry.nativePath))imported.push({id:'asset.'+createHash('sha256').update(entry.path).digest('hex').slice(0,16),name:entry.path.split('/').at(-1),category:entry.path.split('/').slice(0,-1).join(' / ')||'Decorations',source:entry.path,model:entry.path,defaultScale:45,size:null,solid:false,destructible:false,hp:100,collider:fitted(entry.path,{widthFraction:1,depthFraction:1,heightFraction:1}),packaged:true});
  const collisionReport=await require('../bulk-collision').generateCollisions(root,imported);
+ await require('../collision-verification').applyVerification(root,imported,exports,collisionReport);
  let resizing={};
  try{resizing=JSON.parse(await fs.readFile(path.join(root,'worlds/asset-resizing.json'),'utf8'));}
  catch(error){if(error.code!=='ENOENT')throw error;}

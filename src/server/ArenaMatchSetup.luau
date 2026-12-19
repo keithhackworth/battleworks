@@ -70,7 +70,8 @@ function Setup.world(service,options,actor,input)
 end
 
 local function resolveAuthored(service,options,input,actor)
- local document,game,issues=Authoring.resolve(input.authoring,input.gameId)
+ local envelope=Authoring.load(input.authoring)
+ local document,game,issues=Authoring.resolve(envelope,input.gameId)
  assert(game,"Choose a game to test")
  local useful={}
  for _,issue in issues do
@@ -81,6 +82,27 @@ local function resolveAuthored(service,options,input,actor)
  end
  assert(#useful==0,"Review unresolved game references: "..table.concat(useful,", "))
  local validated,specs=options.validateWorld(document)
+ local globalObjectIds,gameObjectAdditionIds,gameObjectOverrideIds={},{},{}
+ for _,object in envelope.global.objects or {} do globalObjectIds[object.id]=true end
+ for _,object in game.additions and game.additions.objects or {} do gameObjectAdditionIds[object.id]=true end
+ for _,entry in game.overrides or {} do
+  if globalObjectIds[entry.id] then gameObjectOverrideIds[entry.id]=true end
+ end
+ local gameObjectExclusionIds={}
+ for _,id in game.exclusions or {} do
+  if globalObjectIds[id] then table.insert(gameObjectExclusionIds,id) end
+ end
+ table.sort(gameObjectExclusionIds)
+ local collisionDiagnostics={
+  worldId=validated.id,worldName=validated.name,worldRevision=input.worldRevision,
+  gameId=game.id,gameName=game.name,gameRevision=input.gameRevision,
+  globalObjectCount=#(envelope.global.objects or {}),
+  gameObjectAdditionIds=gameObjectAdditionIds,gameObjectOverrideIds=gameObjectOverrideIds,
+  gameObjectExclusionIds=gameObjectExclusionIds,
+  resolvedObjectCount=#(validated.objects or {}),
+  markerCount=#(validated.gameplay.markers or {}),
+  objectiveCount=#(validated.gameplay.objectives or {}),
+ }
  local mode=service.registry:normalize(WorldGame.prepare(game),true)
  local metadata=Metadata.normalize(nil,validated)
  metadata.objectiveBindings={[mode.id]=game.bindings or {}}
@@ -101,7 +123,7 @@ local function resolveAuthored(service,options,input,actor)
   end
  end
  return {mode=mode,teamNames=game.teamNames,autonomous=autonomous}, {document=validated,metadata=metadata,
-  bodies=specs and MarkerValidation.collisionBoxes(validated,specs)}
+  bodies=specs and MarkerValidation.collisionBoxes(validated,specs),collisionDiagnostics=collisionDiagnostics}
 end
 
 local function verifyDeployment(options,world,mode,format,check,autonomous)
@@ -155,7 +177,8 @@ function Setup.options(service,options,actor,developer,input)
 end
 
 function Setup.editor(service,options,actor,developer,input)
- Data.keys(input,{document=true,authoring=true,gameId=true,mode=true,format=true,rules=true,participants=true,testRoster=true,quickTest=true})
+ Data.keys(input,{document=true,authoring=true,gameId=true,worldRevision=true,gameRevision=true,
+  mode=true,format=true,rules=true,participants=true,testRoster=true,quickTest=true})
  local entry,world
  if input.authoring then entry,world=resolveAuthored(service,options,input,actor)
  else entry=resolveMode(Setup.modes(service,actor,developer),input.mode) end
@@ -291,12 +314,24 @@ function Setup.editor(service,options,actor,developer,input)
   local accepted,reason=options.validateTanks(world,mode,teams,participants,if individualRace then #participants else maxPlayers,compatibility.rules)
   assert(accepted,reason or "The selected tanks cannot deploy")
  end
+ -- Generated test tanks must be genuinely player-possessable to stand in
+ -- for humans on both sides of a team occupancy test.
+ local occupancyPossession=false
+ if quick and next(teams) and not entry.autonomous and #authored==0 then
+  for _,goal in mode.goals or {} do
+   if goal.kind=="ZoneOccupancy" and not goal.parameters.allowBots then
+    occupancyPossession=true
+    break
+   end
+  end
+ end
  local id=options.newId()
  return Match.configuration({
   id=id,classification="EditorTest",hostUserId=actor,format=input.format,
-  world={version=id,document=world.document,metadata=world.metadata},mode=mode,
+  world={version=id,document=world.document,metadata=world.metadata,collisionDiagnostics=world.collisionDiagnostics},mode=mode,
   modeVersion=entry.version or entry.draftRevision,rules=compatibility.rules,objectives=compatibility.objectives,
-  testPossession=testRoster~=nil,testBunny=testRoster~=nil and testRoster.behavior=="Bunny",
+  testPossession=testRoster~=nil or occupancyPossession,
+  testBunny=if testRoster then testRoster.behavior=="Bunny" else nil,
   teams=teams,teamNames=entry.teamNames,minPlayers=format.minPlayers,maxPlayers=maxPlayers,participants=participants,rewardEligible=false,
  }),runtime
 end

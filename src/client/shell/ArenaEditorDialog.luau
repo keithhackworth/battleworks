@@ -91,6 +91,7 @@ function Dialog:hide(force)
  end
  MatchView.destroyMarker(self.raceMarker);self.raceMarker=nil
  if self.testDetailsConnection then self.testDetailsConnection:Disconnect();self.testDetailsConnection=nil end
+ if self.testResizeConnection then self.testResizeConnection:Disconnect();self.testResizeConnection=nil end
  if self.hud then
   self.frame.Parent=self.parent
   self.frame.Size=UDim2.fromScale(1,1);self.frame.Position=UDim2.fromScale(0,0)
@@ -98,6 +99,7 @@ function Dialog:hide(force)
   self.testDetails=nil
   self.frame.BackgroundTransparency=.25
   self.panelLimit.MaxSize=Vector2.new(700,730)
+  self.list.Size=UDim2.new(1,-16,1,-113)
   self.list.Visible=true;self.status.Visible=true;self.close.Visible=true
  end
  return true
@@ -334,16 +336,38 @@ function Dialog:quickFormats(authored,saveAndLaunch)
  end)
 end
 
-function Dialog:startQuickTest(authored,format)
- self:send("ArenaTestStart",{authoring=authored.authoring,gameId=authored.gameId,format=format,quickTest=true},function(response)
-  self:showMatch(response.match,response.developer)
-  if response.match.state~="Results" and self.onTestJoin then self.onTestJoin() end
- end,function(response)
+function Dialog:startQuickTest(authored,format,reportError)
+ local epoch=self.epoch
+ local function returnTest(response)
   pcall(self.request,"ArenaTestReturn",{matchId=response.match.id})
- end)
+ end
+ self:send("ArenaTestStart",{authoring=authored.authoring,gameId=authored.gameId,worldRevision=authored.worldRevision,
+  gameRevision=authored.gameRevision,format=format,quickTest=true},function(response)
+  local match=response.match
+  if match.state=="Results" or not self.onTestJoin then
+   reportError(match.results and match.results.reason or "Arena test could not start.")
+   task.spawn(function() returnTest(response) end)
+   return
+  end
+  self.testing=match.id
+  self.busy=true
+  local function admitted(ok,message)
+   if self.epoch~=epoch or self.testing~=match.id then return end
+   self.busy=false
+   if ok then
+    self:showMatch(match,response.developer)
+    self.frame.Visible=true
+   else
+    self:hide(true)
+    reportError(message or "Arena test could not start.")
+   end
+  end
+  if self.onTestJoin(admitted)==false then admitted(false) end
+ end,returnTest,reportError)
 end
 
 function Dialog:openTest(document,sandbox,friends,authored,saveGame)
+ if self.busy and not self.frame.Visible then return end
  if not self:hide() then return end
  self:clear();self.frame.Visible=true;self.status.Text=""
  self.title.Text="SAVE & PLAY TEST"
@@ -438,7 +462,9 @@ function Dialog:testConfiguration(document,mode,formatId,participants,authored,d
   local selected={}
   for _,id in keys(slots) do table.insert(selected,slots[id]) end
   self:send("ArenaTestStart",{document=if authored then nil else document,mode={id=mode.id,version=mode.version,draftRevision=mode.draftRevision},
-   authoring=authored and authored.authoring,gameId=authored and authored.gameId,format=formatId,rules=rules,participants=selected,
+   authoring=authored and authored.authoring,gameId=authored and authored.gameId,
+   worldRevision=authored and authored.worldRevision,gameRevision=authored and authored.gameRevision,
+   format=formatId,rules=rules,participants=selected,
    testRoster=if roster then {tankId=tanks[selectedTank].tankId,behavior=behavior} else nil},function(response)
     self:showMatch(response.match,response.developer)
     if response.match.state~="Results" and self.onTestJoin then self.onTestJoin() end
@@ -464,9 +490,17 @@ function Dialog:showMatch(match,developer)
  local function resize()
   if not self.hud then return end
   local results=match.state=="Results"
-  self.frame.Size=if results then UDim2.fromScale(1,1) else UDim2.new(.45,0,if expanded then .48 else 0,if expanded then 0 else 40)
   local clockHeight=MatchView.updateScoreBar(self.scoreBar,match) or 0
-  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.new(.55,0,0,78+clockHeight)
+  local viewport=self.hud.AbsoluteSize
+  local top=78+clockHeight
+  local width=math.min(340,math.max(1,viewport.X-2*Style.spacing.sm))
+  local height=math.min(350,math.max(40,viewport.Y-top-Style.spacing.sm))
+  self.frame.Size=if results then UDim2.fromScale(1,1) else UDim2.fromOffset(width,if expanded then height else 40)
+  self.frame.Position=if results then UDim2.fromScale(0,0) else UDim2.new(1,-width,0,top)
+  -- Keep the scrolling contents at their expanded height even when hidden.
+  -- A collapsed frame is shorter than the legacy footer and header offsets.
+  self.list.Size=if results then UDim2.new(1,-16,1,-113)
+   else UDim2.new(1,-16,0,math.max(1,math.floor(height*.94)-113))
   self.frame.BackgroundTransparency=if results then .25 else 1
   self.panelLimit.MaxSize=if results then Vector2.new(700,730) else Vector2.new(340,350)
   self.testDetails.Visible=not results
@@ -478,8 +512,10 @@ function Dialog:showMatch(match,developer)
   self.status.Visible=results or expanded
   self.close.Visible=results or expanded
  end
- resize()
  self:clear()
+ resize()
+ if self.testResizeConnection then self.testResizeConnection:Disconnect();self.testResizeConnection=nil end
+ if self.hud then self.testResizeConnection=self.hud:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize) end
  if self.testDetailsConnection then self.testDetailsConnection:Disconnect();self.testDetailsConnection=nil end
  if self.testDetails then
   self.testDetailsConnection=self.testDetails.Activated:Connect(function()
@@ -496,6 +532,15 @@ function Dialog:showMatch(match,developer)
   self:send("ArenaTestPossess",{matchId=match.id,direction=direction},function(response)
    match=response.match
    update()
+  end)
+ end
+ if developer then
+  self:action("Developer Diagnostics",function()
+   self:send("ArenaTestDiagnostics",{matchId=match.id},function(response)
+    self:clear();self.title.Text="ARENA TEST DIAGNOSTICS"
+    self:action("Back to Test",function() self:showMatch(match,developer) end)
+    self:label(MatchView.diagnostics(response.diagnostics))
+   end)
   end)
  end
  if developer and match.possession then
@@ -531,15 +576,6 @@ function Dialog:showMatch(match,developer)
  self:action("Return to World Editor",function()
   self:send("ArenaTestReturn",{matchId=match.id},function() self.testing=nil;self:hide() end)
  end)
- if developer then
-  self:action("Developer Diagnostics",function()
-   self:send("ArenaTestDiagnostics",{matchId=match.id},function(response)
-    self:clear();self.title.Text="ARENA TEST DIAGNOSTICS"
-    self:action("Back to Test",function() self:showMatch(match,developer) end)
-    self:label(MatchView.diagnostics(response.diagnostics))
-   end)
-  end)
- end
  update=function()
   resize()
   summary.Text=MatchView.summary(match)

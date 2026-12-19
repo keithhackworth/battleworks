@@ -15,17 +15,19 @@ function Deployment.geometry(boxes)
  local obstacles={}
  for _,entry in boxes do
   local box=entry.box
-  table.insert(obstacles,entry.colliderBody or Contacts.box(entry.id,box.position,box.extents.X,box.extents.Z,-box.extents.Y,box.extents.Y,entry.heading))
+  local body=entry.colliderBody or Contacts.box(entry.id,box.position,box.extents.X,box.extents.Z,-box.extents.Y,box.extents.Y,entry.heading)
+  body.surface=box
+  table.insert(obstacles,body)
  end
  return {
   obstacles=function()return table.clone(obstacles)end,
   support=function(_,x,z,max)
-   local best
+   local best,surface
    for _,entry in boxes do
     local y=Geometry.support(entry.box,x,z,max)
-    if y and (not best or y>best) then best=y end
+    if y and (not best or y>best) then best,surface=y,entry.box end
    end
-   return best
+   return best,surface
   end,
  }
 end
@@ -91,8 +93,10 @@ function Deployment.compile(document,modeId,objects)
    local y=elevation or Height.sample(settings.terrain,settings.width,settings.depth,x,z)
    local pose={x=x,y=y,z=z,yaw=-math.rad(marker.heading),elevated=elevation~=nil}
    local tank={assembly=value.assembly,hardware=bus,source=source,name=marker.name or assembly.DisplayName,model=assembly.Id}
-   assert(Safety.clear({tank=tank},pose,settings,objects,occupied),"Tank start is obstructed or lacks safe support")
-   table.insert(occupied,{state=Components.bind({tankType=assembly.Id,health=100,position=Vector3.new(x,y,z)},vehicle)})
+   local clear,resolved=Safety.clear({tank=tank},pose,settings,objects,occupied)
+   assert(clear,"Tank start is obstructed or lacks safe support")
+   pose=resolved or pose
+   table.insert(occupied,{state=Components.bind({tankType=assembly.Id,health=100,position=Vector3.new(x,pose.y,z)},vehicle)})
    return {markerId=marker.id,pose=pose,team=marker.team,tank=tank,controller=value.controller,affiliation=value.affiliation,autoStart=value.autoStart}
   end)
   assert(ok,Markers.label(marker)..": "..tostring(entry))

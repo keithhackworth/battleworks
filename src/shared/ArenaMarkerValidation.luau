@@ -77,27 +77,40 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes,raceSlot
    if raceSlots then x,z=Markers.raceSlotXZ(marker,slot) else x,z=Markers.spawnXZ(marker,slot) end
    local anchor=marker.properties.elevation
    local supporting={}
-   local function supportAt(px,pz)
-    local terrain,dx,dz=Height.sample(field,settings.width,settings.depth,px,pz,true)
-    if not anchor then return terrain,dx,dz,false end
-    local best,support
+   local function fitted(px,pz,maxHeight)
+    local terrain=Height.sample(field,settings.width,settings.depth,px,pz)
+    local best,surface
     for _,body in bodies do
-     local height=Geometry.support(body.box,px,pz,anchor+.5)
-     if height and height>=anchor-.5 and height>=terrain and (not best or height>best) then
-      best,support=height,body
-     end
+     local height=Geometry.support(body.box,px,pz,maxHeight)
+     if height and height>=terrain and (not best or height>best) then best,surface=height,body.box end
     end
-    if not support then return nil end
-    supporting[support]=true
-    local up=support.box.up
-    return best,-up.X/up.Y,-up.Z/up.Y,true
+    return best,surface
+   end
+   local center,centerSurface
+   if anchor then
+    local referenceY,reference=Settings.spawnSurface(fitted,marker.position[1],marker.position[3],anchor)
+    center,centerSurface=Settings.spawnSurface(fitted,x,z,referenceY or anchor,reference)
+    if centerSurface then supporting[centerSurface]=true end
+   else
+    center=Height.sample(field,settings.width,settings.depth,x,z)
+   end
+   local function supportAt(px,pz)
+    if not anchor then
+     local terrain,dx,dz=Height.sample(field,settings.width,settings.depth,px,pz,true)
+     return terrain,dx,dz,false
+    end
+    local height,surface=Settings.spawnSurface(fitted,px,pz,center,centerSurface)
+    if not height then return nil end
+    supporting[surface]=true
+    local up=surface.up
+    return height,-up.X/up.Y,-up.Z/up.Y,true
    end
    local function fail(reason,key,other,required)
     return false,(marker.name or marker.id).." / position "..slot..": "..reason,
      {code="clearance",entity=marker.id,slot=slot,key=key,other=other,required=required,x=x,z=z}
    end
    if math.abs(x)+clearance>settings.width/2 or math.abs(z)+clearance>settings.depth/2 then return fail("move the tank footprint inside the boundary","bounds",nil,{settings.width/2-clearance,settings.depth/2-clearance}) end
-   local y=supportAt(x,z)
+   local y=center
    if not y then return fail("choose an elevation with fitted solid support","elevation") end
    local body=if raceSlots then Contacts.box(marker.id,Vector3.new(x,y,z),halfWidth,halfDepth,0,heightClearance,-math.rad(marker.heading)) else nil
    local cx,cz=math.floor(x/cell),math.floor(z/cell)
@@ -111,25 +124,28 @@ function Validation.teamSpawns(document,markers,vehicles,collisionBoxes,raceSlot
    local key=cx..":"..cz
    positions[key]=positions[key] or {}
    table.insert(positions[key],{id=marker.id,point=Vector2.new(x,z),y=y,body=body})
-   for _,offset in {Vector2.zero,Vector2.new(clearance,0),Vector2.new(-clearance,0),Vector2.new(0,clearance),Vector2.new(0,-clearance)} do
-    local px,pz=x+offset.X,z+offset.Y
-    local elevation,dx,dz,structure=supportAt(px,pz)
-    if not elevation then return fail("provide support under the entire tank footprint","support") end
-    local profile
-    if structure then profile=Materials.fromMaterial("Concrete")
-    elseif field then
-     local material,_,traction=Height.surface(field,settings.width,settings.depth,px,pz)
-     profile=Materials.withPaintTraction(Materials.fromMaterial(material or settings.ground.material),field,traction)
-    end
-    local rating=if profile then Traversal.classify(math.atan(dx),math.atan(dz),profile) else "Easy"
-    for _,vehicle in vehicles do
+   for _,vehicle in vehicles do
+    local offsets=if anchor then Settings.spawnSupportOffsets(vehicle.Chassis,-math.rad(marker.heading))
+     else {Vector2.zero,Vector2.new(clearance,0),Vector2.new(-clearance,0),Vector2.new(0,clearance),Vector2.new(0,-clearance)}
+    for _,offset in offsets do
+     local px,pz=x+offset.X,z+offset.Y
+     if math.abs(px)>settings.width/2 or math.abs(pz)>settings.depth/2 then return fail("move the tank footprint inside the boundary","bounds",nil,{settings.width/2-clearance,settings.depth/2-clearance}) end
+     local elevation,dx,dz,structure=supportAt(px,pz)
+     if not elevation then return fail("provide support under the entire tank footprint","support") end
+     local profile
+     if structure then profile=Materials.fromMaterial("Concrete")
+     elseif field then
+      local material,_,traction=Height.surface(field,settings.width,settings.depth,px,pz)
+      profile=Materials.withPaintTraction(Materials.fromMaterial(material or settings.ground.material),field,traction)
+     end
+     local rating=if profile then Traversal.classify(math.atan(dx),math.atan(dz),profile) else "Easy"
      if Settings.deepWater(settings,Vector3.new(px,elevation,pz),vehicle.Chassis) then return fail("choose shallower water or dry ground","water") end
      if rating=="Impossible" or rating=="Treads" and vehicle.Mobility.Kind~="Tracked" then return fail("choose terrain traversable by the permitted tanks","terrain") end
     end
    end
-   local position=Vector3.new(x,if anchor then math.max(anchor,y)+.001 else y,z)
+   local position=Vector3.new(x,if anchor then y+.001 else y,z)
    for _,body in bodies do
-    if supporting[body] then continue end
+    if supporting[body.box] then continue end
     local blocked=if body.box.points then body.colliderBody and Settings.spawnBlocked(position,body.colliderBody,clearance,anchor~=nil)
      else Geometry.spawnBlocked(body.box,body.heading,{position.X,position.Y,position.Z},clearance)
     if blocked then return fail("tank spawn needs clearance from solid asset "..(body.name or body.id),"blocked",body.id) end

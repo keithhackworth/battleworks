@@ -213,6 +213,12 @@ do
   local pilot=royale.members[102].tank
   local dummy=royale.options.tanks[started.id..":1:1:dummy"]
   check(pilot and dummy and pilot.arenaTeam=="alpha" and dummy.arenaTeam=="bravo","native Deathmatch deploys into both authored team positions")
+  check(started.viewerTeam=="alpha","initial match view identifies the human team")
+  check(pilot.state.arenaTeam=="alpha" and dummy.state.arenaTeam=="bravo","human and autonomous tank render states carry authoritative teams")
+  local reading=royale:reading(royale.members[102])
+  check(reading.arenaTeam=="alpha" and reading.arenaTeamName==pilot.state.arenaTeamName,"initial control message includes the deployed team")
+  advance(10)
+  check(pilot.state.arenaTeam=="alpha" and dummy.state.arenaTeam=="bravo","snapshot refresh preserves both assignments")
   local before=pilot.state.position
   bwRun.OnServerEvent:Fire(second,"while true:\n    fire()",1,pilot.id,pilot.state.controlEpoch)
   advance(30)
@@ -237,6 +243,7 @@ do
   advance(40)
   dummy=royale.options.tanks[dummy.id..":2"]
   check(dummy and dummy.state.health==100 and dummy.kind=="Rattler" and dummy.state.weaponId=="weapon.gatling","native respawn restores the pinned tank and full health")
+  check(dummy.state.arenaTeam=="bravo" and dummy.state.arenaTeamName~=nil,"respawn restores the autonomous tank team identity")
   bwRun.OnServerEvent:Fire(second,"while true:\n    fire()",3,pilot.id,pilot.state.controlEpoch)
   attempts=0
   while controls[102].mode=="Tank" and attempts<1800 do advance(1);attempts+=1 end
@@ -291,6 +298,44 @@ do
   check(asymmetric.state=="Countdown" and capacities.alpha==1 and capacities.bravo==3,
    "the production Arena editor host deploys the ordered 1v3 slots")
   testRequest("ArenaTestReturn",{matchId=asymmetric.id})
+  local combined=require("WorldEditorState").copy(doc)
+  combined.id="terrain_zone_runtime"
+  local heightfield=require("WorldHeightfield")
+  combined.settings.terrain=heightfield.new(combined.settings.width,combined.settings.depth)
+  heightfield.brush(combined.settings.terrain,combined.settings.width,combined.settings.depth,Vector3.zero,"Raise",20,5,1,0,1)
+  local marker=Markers.new("ScoringZone","combined_zone",0,0)
+  marker.properties.verticalMode="TerrainRelative"
+  marker.properties.width=20;marker.properties.depth=20;marker.properties.height=4;marker.properties.bottomOffset=-1
+  marker.contactEffects={damage="Destroy",force="None"}
+  table.insert(combined.gameplay.markers,marker)
+  local game={id="combined_game",name="Combined zone",definition={formats={"one_vs_one"},
+   rules={scoreLimit=0,respawnDelay=3},
+   objectiveRequirements={{id="zone",name="Zone",capability="ScoringZone",cardinality="Many"}},
+   goals={{id="score_zone",name="Score zone",description="",kind="ZoneEntryScoring",scope="Everyone",endsMatch=false,
+    objectives={"zone"},parameters={recipient="OpposingTeam",points=1,repeatPolicy="OnceDeployment"}}}},bindings={zone={marker.id}}}
+  local started=testRequest("ArenaTestStart",{authoring={authoringVersion=1,global=combined,games={game}},gameId=game.id,
+   format="one_vs_one",participants={{id="pilot",userId=102,kind="Player",team="alpha",tankId="stock:Boomer"},
+   {id="dummy",kind="Stationary",team="bravo",tankId="stock:Rattler"}}}).match
+  remote.OnServerEvent:Fire(second,"Join",8,nil,"ArenaEditorTest")
+  advance(185)
+  local falling=royale.members[102].tank
+  check(falling and falling.state.health==100,"combined scoring zone test deploys a living tank")
+  falling.state.position=Vector3.new(0,30,0)
+  falling.state.lift=30
+  require("VehicleMotion").setVelocity(falling.state,Vector3.new(0,-100,0))
+  local attempts=0
+  while falling.state.health>0 and attempts<180 do advance(1);attempts+=1 end
+  check(falling.state.health==0,"the production physics loop destroys a tank falling into a terrain-relative scoring zone")
+  local scored=testRequest("ArenaTestState",{matchId=started.id}).match
+  check(scored.scores.alpha==0 and scored.scores.bravo==1,"the production scoring-zone effect awards exactly one point before destruction")
+  local history=testRequest("ArenaTestDiagnostics",{matchId=started.id}).diagnostics.events
+  local scoreIndex,deathIndex
+  for index,event in history do
+   if event.kind=="ZoneEntryCredited" and event.detail.participant=="pilot" then scoreIndex=index end
+   if event.kind=="TankDestroyed" and event.detail.participant=="pilot" then deathIndex=index end
+  end
+  check(scoreIndex and deathIndex and scoreIndex<deathIndex,"authoritative score precedes the normal tank destruction event")
+  testRequest("ArenaTestReturn",{matchId=started.id})
  end
  ArenaService.roblox=original
  os.clock=baseClock

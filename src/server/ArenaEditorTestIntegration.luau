@@ -20,15 +20,17 @@ local Integration={}
 
 function Integration.install(options)
  local worlds,royale=options.worlds,options.royale
+ local studio=game:GetService("RunService"):IsStudio()
+ if studio then print("[BattleWorks Arena checkpoints] Studio checkpoint diagnostics ready") end
  local host=Host.new({
   clock=os.clock,admissionTimeout=options.admissionTimeout,
   checkAvailable=function()
    assert(options.battlefieldAvailable(),"Return everybody to the menu before starting an Arena test")
   end,
-  load=function(actor,document,reset)
+  load=function(actor,document,reset,collisionDiagnostics)
    local player=assert(options.players:GetPlayerByUserId(actor),"Test host left")
    local canonical,specs,settings=worlds:validate(document)
-   options.installWorld(player,canonical,specs,settings,if reset then "ArenaTestReset" else "ArenaTest")
+   options.installWorld(player,canonical,specs,settings,if reset then "ArenaTestReset" else "ArenaTest",collisionDiagnostics)
   end,
   restore=function() assert(options.restoreWorld()) end,
   spawnClear=options.spawnClear,resetRaceWorld=options.resetRaceWorld,
@@ -187,7 +189,17 @@ function Integration.install(options)
    return nil,"No compatible tank is available for this test slot"
   end,
   newId=function() return "m_"..options.http:GenerateGUID(false) end,
-  createHost=function(config) return host:create(config) end,
+  createHost=function(config)
+   local matchHost=host:create(config)
+   if studio and config.classification=="EditorTest" then
+    print("[BattleWorks Arena checkpoints] Editor test starting",config.id,config.mode.name or config.mode.id)
+    matchHost.checkpointTrace=function(kind,detail,elapsed,round)
+     print(string.format("[BattleWorks Arena checkpoints] %s round %d %.2fs %s %s",
+      config.id,round,elapsed,kind,options.http:JSONEncode(detail)))
+    end
+   end
+   return matchHost
+  end,
   possessionHost=host,
  })
  local setup=table.clone(worlds.arenaTests.options)

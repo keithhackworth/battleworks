@@ -94,7 +94,7 @@ function Definitions.new()
    environmentPoints=rule("Environmental destruction points","integer",1,0,100),
    environmentLastAttacker=rule("Credit last attacker","boolean",false),
    environmentCreditWindow=rule("Last-attacker window","decimal",8,0,60),
-   enemyScore=rule("Enemy destruction points","integer",1,1,100),
+   enemyScore=rule("Enemy destruction points","integer",1,0,100),
    scoreLimit=rule("Score limit (0 for none)","integer",0,0,1000),
    friendlyFire=rule("Friendly fire","boolean",false),
    friendlyPenalty=rule("Friendly destruction penalty","integer",1,0,100),

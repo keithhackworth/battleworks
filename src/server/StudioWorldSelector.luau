@@ -79,7 +79,7 @@ function Selector.resolve(requested,records,isStudio,load)
  result.reason="Unknown world ID '"..requested.."'; using Default Test Arena [default]. Regenerate the Studio catalog to register compiled manifests."
  return result
 end
-function Selector.start(runService,storage,arena,log,productionId)
+function Selector.start(runService,storage,arena,log,productionId,assetCatalog)
  if not runService:IsStudio() and not productionId then return Selector.resolve(nil,{},false) end
  log=log or print
  local prefix=if productionId then "[BattleWorks World]" else "[BattleWorks Studio]"
@@ -93,7 +93,13 @@ function Selector.start(runService,storage,arena,log,productionId)
   local specs=if spec.id then {spec} else spec
   -- Fit source templates once, not every rotated/scaled placement of a rock.
   for _,p in specs do
-   if p.interaction and p.interaction.fit=="mesh" then
+   local item=assetCatalog and assetCatalog.byPath[p.template]
+   if item and not assetCatalog:prepare(item) then return nil,item.loadError end
+   if item and item.checkNativeProfile and p.interaction and p.interaction.fit=="faces" then
+    local collider=item.collider
+    for _,key in {"fit","faces","bases","walls","sourceSize","boxes"} do p.interaction[key]=collider[key] end
+   end
+   if p.interaction and p.interaction.fit=="mesh" and not p.interaction.boxes then
     local template=require(game.ReplicatedStorage.Shared.AssetPaths).resolve(child(storage,"BattleWorksAssets"),p.template)
     if template then p.interaction.boxes=require(script.Parent.MeshCollisionFit).profile(template) end
    end
@@ -110,10 +116,11 @@ function Selector.start(runService,storage,arena,log,productionId)
    placed+=1
    if placed==#specs then
     candidate:stepMotion(0)
+    candidate:buildSpatialIndex()
     if settings then WorldSettings.checkSpawns(settings,candidate:obstacles()) end
    end
   end,child(storage,"BattleWorksBuiltinAssets"))
-  if models then objects=candidate end
+  if models then candidate:buildSpatialIndex();objects=candidate end
   return models,reason
  end)
  result.objects=objects

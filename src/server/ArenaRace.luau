@@ -194,7 +194,7 @@ function Race:event(event,now,ctx)
   elseif details.reason=="Outside" then self:fault(entry,now,ctx,self.rules.raceOnOutside,"Outside the course") end
   return
  end
- if event.kind~="CheckpointCrossed" then return end
+ if event.kind~="CheckpointCrossed" or details.goal then return end
  if details.contact and details.contact<=(entry.lastContact or 0) then return end
  entry.lastContact=details.contact or entry.lastContact
  local contacts=details.raceCheckpoints or details.checkpoints or (details.checkpoint and {details.checkpoint}) or {}

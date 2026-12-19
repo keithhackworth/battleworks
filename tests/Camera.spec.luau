@@ -582,12 +582,29 @@ check(near(live.orbitAzimuth,(defaults.Azimuth-87.5)%360),"horizontal drag rotat
 check(devCamera.Focus.Position==devState.position and near((devCamera.CFrame.Position-devState.position).Magnitude,orbitDistance),"orbit follows the tank at the existing distance")
 local highY=devCamera.CFrame.Position.Y
 local overhead=live.orbitBasis
-live:orbit(Vector2.new(0,-1000))
+live:orbit(Vector2.new(0,-80))
 live:update(devCamera,1/60,devState)
-check(live.orbitElevation==30 and devCamera.CFrame.Position.Y<highY,"upward drag lowers the camera and stops at the lower limit")
+check(live.orbitElevation==30 and devCamera.CFrame.Position.Y<highY,"upward drag lowers the camera")
 local lowGround=Math.groundCorners(live.orbitBasis,live.layout.lens,orbitDistance)
 local overheadGround=Math.groundCorners(overhead,live.layout.lens,orbitDistance)
 check(lowGround[3].Magnitude>overheadGround[3].Magnitude,"lower camera shows farther ground")
+live:orbit(Vector2.new(0,-120))
+live:update(devCamera,1/60,devState)
+check(near(devCamera.CFrame.LookVector.Y,0) and near(devCamera.CFrame.Position.Y-devState.position.Y,4),
+	"horizontal orbit sits at tank height")
+live:orbit(Vector2.new(0,-1000))
+for _, viewport in { Vector2.new(1600,900), Vector2.new(360,640) } do
+	GuiService.fullRect = { Min = Vector2.zero, Max = viewport }
+	GuiService.safeRect = GuiService.fullRect
+	devCamera.ViewportSize = viewport
+	local renderedTank = devState.position + Vector3.new(0,10,0)
+	live:update(devCamera,1/60,devState,renderedTank)
+	local clearance = devCamera.CFrame.Position.Y - renderedTank.Y
+	check(live.orbitElevation==-6 and near(devCamera.CFrame.LookVector.Y,math.sin(math.rad(6))),
+		"low orbit can look slightly upward on desktop and compact viewports")
+	check(clearance>0 and clearance<4 and near(devCamera.Focus.Position.Y-renderedTank.Y,4),
+		"upward orbit follows rendered tank elevation with positive clearance")
+end
 live:orbit(Vector2.new(0,1000))
 check(live.orbitElevation==80,"downward drag raises the camera to the upper limit")
 live:resetOrbit()

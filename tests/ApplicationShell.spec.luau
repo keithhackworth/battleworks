@@ -67,7 +67,9 @@ setmetatable(GuiService,{__newindex=function(self,key,value)
  rawset(self,key,value)
 end})
 local App=require("ApplicationShell")
-local app=App.new(playerGui,workspace,appSession,gameplay,background)
+local app=App.new(playerGui,workspace,appSession,gameplay,background,nil,nil,{
+ joinArenaTest=function() return appSession:join() end,
+})
 local manager=app.manager
 local main=manager:get("MainMenu")
 check(manager.current=="MainMenu" and app.gui.Enabled and not gameplay.active,"application starts in main menu")
@@ -104,6 +106,92 @@ do
  appSession:receive(appSession.requestId,true)
  app.exitBattle()
  check(editor.state.document.id=="destination" and editor.library.revisions.destination==7,"return from published testing opens the played world with its save revision")
+ local dialog=editor.view.arenaDialog
+ dialog.header.ZIndex=1
+ local taskDelay=task.delay
+ task.delay=function() end
+ local returned,startFailure
+ local controls={}
+ local addAction=dialog.action
+ dialog.action=function(self,text,callback)
+  local control=addAction(self,text,callback)
+  controls[text]=control
+  return control
+ end
+ local world=editor.gameContexts:global()
+ local testInput,flush=editor.gameEditor.testInput,editor.library.flush
+ local savedWorld,savedAuthoring=editor.library.saved[world.id],editor.library.authoringSaved[world.id]
+ local authored={authoring={global=world,games={{id="fixture"}}},gameId="fixture"}
+ editor.library.saved[world.id]=world
+ editor.library.authoringSaved[world.id]={document=authored.authoring}
+ editor.gameEditor.testInput=function() return authored end
+ local finishSave
+ editor.library.flush=function(_,callback) finishSave=callback end
+ dialog.request=function(action,payload)
+  if action=="ArenaTestOptions" then
+   return {ok=true,modes={{formats={one_vs_one={eligible=true},two_vs_two={eligible=false}}}}}
+  end
+  if action=="ArenaTestStart" then
+   check(payload.quickTest and payload.format=="one_vs_one","quick test sends the selected format directly")
+   return {ok=true,developer=true,match=if startFailure then {id="quick_test",state="Results",results={reason=startFailure}}
+    else {id="quick_test",state="Active"}}
+  end
+  if action=="ArenaTestDiagnostics" then
+   check(payload.matchId=="quick_test","diagnostics requests the active test")
+   return {ok=true,diagnostics={id="quick_test",state="Active",snapshot="v1",mode={id="fixture"},participants={},events={}}}
+  end
+  if action=="ArenaTestReturn" then returned=payload.matchId;return {ok=true} end
+ end
+ local function start()
+  local context=editor.gameContexts.active
+  editor.gameContexts.active="fixture"
+  editor.view.worlds.Activated:Fire()
+  controls["Test this game"].Activated:Fire()
+  check(controls["1v1"] and not controls["2v2"],"only eligible formats are offered")
+  controls["1v1"].Activated:Fire()
+  check(not dialog.frame.Visible and finishSave and appSession.mode=="Menu",
+   "choosing the format dismisses the picker before the save finishes")
+  finishSave(true)
+  editor.gameContexts.active=context
+ end
+ startFailure="Test failed while deploying the tanks. Deployment position is obstructed by East Gate"
+ start()
+ check(editor.view.statusMessage==startFailure and returned=="quick_test" and appSession.mode=="Menu" and not dialog.frame.Visible,
+  "a failed execution displays the underlying cause in the editor without opening a window")
+ startFailure,returned=nil,nil
+ start()
+ check(manager.current=="WorldEditor" and appSession.mode=="Joining" and not dialog.frame.Visible and not dialog.hud,
+  "quick test waits for admission without an editor modal or lobby")
+ appSession:receive(appSession.requestId,false,"Admission rejected")
+ check(editor.view.statusMessage=="Admission rejected" and returned=="quick_test" and not dialog.frame.Visible and not dialog.testing,
+  "rejected admission reports in the editor and releases the test")
+ start()
+ appSession:receive(appSession.requestId,true)
+ check(manager.current=="Battle" and gameplay.active and dialog.hud and dialog.frame.BackgroundTransparency==1,
+  "quick test enters gameplay before displaying the non-modal test HUD")
+ check(not dialog.list.Visible and dialog.list.Size.Y.Offset>0,"collapsed HUD retains a positive scrolling content height")
+ for _,viewport in {Vector2.new(1920,1080),Vector2.new(1280,720),Vector2.new(844,390),Vector2.new(390,844)} do
+  dialog.hud.AbsoluteSize=viewport
+  dialog.hud:GetPropertyChangedSignal("AbsoluteSize"):Fire()
+  dialog.testDetails.Activated:Fire()
+  check(dialog.list.Visible and dialog.list.Size.Y.Offset>0 and dialog.testDetails.Text=="Collapse","details opens a usable scroll area")
+  check(dialog.frame.Size.X.Offset<=viewport.X and dialog.frame.Position.Y.Offset+dialog.frame.Size.Y.Offset<=viewport.Y,
+   "expanded test HUD fits the safe viewport")
+  check(controls["Developer Diagnostics"].LayoutOrder==1,"developer diagnostics is the first action in expanded details")
+  dialog.testDetails.Activated:Fire()
+  check(not dialog.list.Visible and dialog.testDetails.Text=="Details","details collapses without discarding the scrolling area")
+ end
+ dialog.testDetails.Activated:Fire()
+ controls["Developer Diagnostics"].Activated:Fire()
+ check(dialog.title.Text=="ARENA TEST DIAGNOSTICS" and dialog.list.Visible,"diagnostics opens in the expanded test HUD")
+ controls["Back to Test"].Activated:Fire()
+ check(dialog.title.Text=="ARENA TEST" and not dialog.list.Visible,"back restores the test HUD")
+ app.exitBattle()
+ check(manager.current=="WorldEditor" and not dialog.hud and not dialog.frame.Visible,"return clears the quick test HUD")
+ dialog.action=addAction
+ editor.gameEditor.testInput,editor.library.flush=testInput,flush
+ editor.library.saved[world.id],editor.library.authoringSaved[world.id]=savedWorld,savedAuthoring
+ task.delay=taskDelay
  app.home()
 end
 for _,name in {"Garage","Store","WorldEditor","Preferences","Manuals","BattleHistory"} do

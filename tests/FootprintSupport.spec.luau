@@ -26,6 +26,31 @@ local function step(state,env,command)
  Sim.reconcileGround(state,env)
 end
 do
+ local geometry={
+  box(-5,5,0,10,18,{0,0,4}),
+  box(5,5,0,10,18,{0,0,-4}),
+  box(0,19,0,90,4,{0,49,0}),
+  box(0,1,0,16,20),
+  box(0,100,0,110,110),
+  box(75,5,0,30,25),
+ }
+ local world=environment(geometry).worldObjects
+ world:buildSpatialIndex()
+ local ordered={}
+ for _,record in world.records do table.insert(ordered,record.geometries[1]) end
+ for _,height in {1,5,18,19} do
+  for _,yaw in {0,.5,1.57,2.7} do
+   for _,x in {-15,-9,-.03,0,6,15} do
+    local position=Vector3.new(x,height,.25)
+    local a,b,c=F.solve(ordered,position,yaw,shape)
+    local h,p,r=world:footprintSupport(position,yaw,shape)
+    check((a==nil and h==nil) or (a and h and math.abs(a-h)<1e-9 and math.abs(b-p)<1e-9 and math.abs(c-r)<1e-9),
+     "indexed rotated footprint matches ordered exhaustive support across slopes, seams, edges and levels")
+   end
+  end
+ end
+end
+do
  local deck=box(0,10,0,30,30)
  deck.assetId="bridge"
  local env=environment({deck})
@@ -127,5 +152,9 @@ check(G.canTraverse(box(14,10.2,0,20,20),seamOrigin,7,descending),
  "a 0.2 stud lip remains traversable when approaching from a downward pitch")
 check(not G.canTraverse(box(14,10.4,0,20,20),seamOrigin,7,descending),
  "the seam allowance does not pass a larger lip when the projected step test fails")
+local stepTrace={}
+check(not G.canTraverse(box(14,12,0,20,20),seamOrigin,7,descending,stepTrace)
+ and stepTrace.stepClearanceFailed and stepTrace.maxStep==G.MaxStep,
+ "the optional traversal trace identifies a failed step-clearance check")
 CFrame.new=saveNew;CFrame.Angles=saveAngles;CFrame.lookAt=saveLookAt
 print(string.format("Footprint support regressions passed: %d assertions",count))

@@ -145,9 +145,12 @@ function G.fittedSeam(box,y)
  local e=box.extents
  return math.abs(box.position.Y-e.Y-y)<=G.SeamStep+.001 and e.Y*2<=G.MaxStep+G.SeamStep+.001
 end
-function G.canTraverse(box,position,radius,state)
+function G.canTraverse(box,position,radius,state,trace)
  local e=box.extents;radius=radius or 0
- if e and (math.abs(position.X-box.position.X)>e.X+radius or math.abs(position.Z-box.position.Z)>e.Z+radius) then return false end
+ if e and (math.abs(position.X-box.position.X)>e.X+radius or math.abs(position.Z-box.position.Z)>e.Z+radius) then
+  if trace then trace.reason="outside-primitive" end
+  return false
+ end
  -- A short bevel/riser obeys the same step allowance as a short block. It
  -- still supplies no walkable plane; the adjoining top must support the tank.
  local riser=box.vertices and box.up.Y<G.MinSupportNormal-1e-6
@@ -156,7 +159,10 @@ function G.canTraverse(box,position,radius,state)
   box.position.Y+e.Y,
   math.clamp(position.Z,box.position.Z-e.Z,box.position.Z+e.Z))
   else topPoint(box,position.X,position.Z,true)
- if point and G.fittedSeam(box,position.Y) then return true end
+ if point and G.fittedSeam(box,position.Y) then
+  if trace then trace.reason="fitted-seam";trace.pointY=point.Y;trace.maxStep=G.MaxStep;trace.stepClearanceFailed=false end
+  return true
+ end
  local support=position.Y
  if point and state and state.surface=="Structure" and (state.lift or 0)<.001 then
   -- The nose reaches a platform before the chassis center. Compare that edge
@@ -175,7 +181,18 @@ function G.canTraverse(box,position,radius,state)
  local clearance=support+G.MaxStep
  if state and state.surface=="Structure" and (state.lift or 0)<.001 then
   clearance=math.max(clearance,position.Y+G.SeamStep)
-  if point and G.fittedSeam(box,support) then return true end
+  if point and G.fittedSeam(box,support) then
+   if trace then trace.reason="fitted-seam";trace.pointY=point.Y;trace.clearance=clearance;trace.maxStep=G.MaxStep;trace.stepClearanceFailed=false end
+   return true
+  end
+ end
+ if trace then
+  trace.reason=if point then "step-clearance" else "no-top-point"
+  trace.pointY=point and point.Y
+  trace.support=support
+  trace.clearance=clearance
+  trace.maxStep=G.MaxStep
+  trace.stepClearanceFailed=point~=nil and point.Y>clearance+.001
  end
  return point and point.Y<=clearance+.001
 end

@@ -2,8 +2,8 @@ local Data=require(script.Parent.ArenaData)
 local Classes=require(script.Parent.TankClasses)
 
 local Opponents={}
-Opponents.policies={"Fixed","Minimum","Maximum","Random"}
-Opponents.labels={Fixed="Fixed Class",Minimum="Minimum Player Class",Maximum="Maximum Player Class",Random="Random Eligible Class"}
+Opponents.policies={"Fixed","Minimum","Maximum","Random","Stock"}
+Opponents.labels={Fixed="Fixed Class",Minimum="Minimum Player Class",Maximum="Maximum Player Class",Random="Random Eligible Class",Stock="Random tanks"}
 
 function Opponents.validate(draft)
  Data.keys(draft,{enabled=true,fill=true,minHumans=true,policy=true,class=true,fallback=true,classes=true,packages=true,programs=true})
@@ -24,9 +24,14 @@ function Opponents.validate(draft)
  end
 end
 
+function Opponents.usesStock(draft)
+ return draft.policy=="Stock" or #draft.packages==0
+end
+
 function Opponents.classes(draft)
- if draft.policy=="Fixed" then return if draft.class then {draft.class} else {} end
+ if draft.policy=="Fixed" then return if draft.class then {draft.class} elseif Opponents.usesStock(draft) then {"Bunny"} else {} end
  if draft.policy=="Random" then return draft.classes end
+ if draft.policy=="Stock" then return {"Bunny"} end
  return Classes.Order
 end
 
@@ -38,7 +43,6 @@ function Opponents.issues(draft,capacity,bunny)
   table.insert(issues,"Minimum human players exceeds the format capacity of "..capacity..". Lower it or increase the format capacity.")
  end
  if #draft.programs==0 then table.insert(issues,"Select at least one BW program in Autonomous Opponents.") end
- if #draft.packages==0 then table.insert(issues,"Select at least one eligible tank package in Autonomous Opponents.") end
  if #Opponents.classes(draft)==0 then table.insert(issues,"Select the tank classes for this policy.") end
  if (draft.policy=="Minimum" or draft.policy=="Maximum") and not draft.fallback then
   table.insert(issues,"Select a fallback class for human tanks with no recognized class.")

@@ -67,7 +67,8 @@ end
 function Battlefield:orbit(delta)
 	if delta == Vector2.zero then return end
 	self.orbitAzimuth = ((self.orbitAzimuth or self.config.Azimuth) - delta.X * 0.35) % 360
-	self.orbitElevation = math.clamp((self.orbitElevation or self.config.Elevation) + delta.Y * 0.25, 30, 80)
+	self.orbitElevation = math.clamp((self.orbitElevation or self.config.Elevation) + delta.Y * 0.25,
+		DefaultConfig.MinOrbitElevation, DefaultConfig.MaxOrbitElevation)
 	self.orbitBasis = Math.basis(self.orbitElevation, self.orbitAzimuth)
 end
 function Battlefield:update(camera, _dt, state, renderedPosition)
@@ -126,9 +127,19 @@ function Battlefield:update(camera, _dt, state, renderedPosition)
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfViewMode = Enum.FieldOfViewMode.Vertical
 	camera.FieldOfView = layout.lens.fov
- local focus,offset=self.focus,basis.forward*(-layout.distance)
- if state and state.surface=="Tunnel" then
-  focus=tank+Vector3.new(0,3,0)
+ local inTunnel = state and state.surface == "Tunnel"
+ local focus = if inTunnel then tank else self.focus
+ local distance = layout.distance
+ local pivotHeight = if inTunnel then 3 else 0
+ if self.orbitElevation then
+  local transition = DefaultConfig.LowOrbitTransition
+  local blend = math.clamp(1 - self.orbitElevation / transition, 0, 1)
+  distance += (math.min(distance, DefaultConfig.LowOrbitDistance) - distance) * blend
+  pivotHeight += (DefaultConfig.LowOrbitPivotHeight - pivotHeight) * blend
+ end
+ if pivotHeight > 0 then focus += Vector3.new(0, pivotHeight, 0) end
+ local offset = basis.forward * -distance
+ if inTunnel then
   local arena=workspace:FindFirstChild("Arena")
   local environment=arena and arena:FindFirstChild("Environment")
   local terrain=environment and environment:FindFirstChild("AuthoredTerrain")

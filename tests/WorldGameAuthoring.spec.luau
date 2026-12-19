@@ -38,10 +38,17 @@ local function setup(input,participants)
 end
 
 local bridge,pieces=fixture(1,"Bridges")
+bridge.worldRevision=5;bridge.gameRevision=3
 pieces.teamNames={alpha="Crossers",bravo="Defenders"}
 local teams={{id="pilot",kind="Player",team="alpha",userId=1,tankId="stock:Boomer"},
  {id="guard",kind="Stationary",team="bravo",tankId="stock:Boomer"}}
 local match=setup(bridge,teams)
+local collisionReport=match.config.world.collisionDiagnostics
+assert(collisionReport.worldId==bridge.authoring.global.id and collisionReport.gameId==pieces.id
+ and collisionReport.worldRevision==5 and collisionReport.gameRevision==3
+ and collisionReport.globalObjectCount==#bridge.authoring.global.objects
+ and collisionReport.resolvedObjectCount==#bridge.authoring.global.objects,
+ "named-game collision diagnostics retain resolved identity and source revisions")
 assert(match.config.rules.environmentKills and #match.config.mode.objectiveRequirements==0)
 assert(match:view(1).teamNames.alpha=="Crossers" and match.config.rewardEligible==false)
 pieces.category="Racing"
@@ -690,6 +697,37 @@ do
  draft.policy="Random";draft.classes={"Raptor","Rhino"};draft.packages={"Raptor","Rhino"}
  pool=Opponents.compile(draft,record,mode,nil,formats)
  assert(selected({},zero)=="Raptor" and selected({},high)=="Rhino")
+ -- A collection created in Motor Pool uses the saved configurations of its tank members.
+ record.tanks={}
+ for _,class in {"Raptor","Rhino"} do
+  local package=record.tankPackages[class]
+  record.tanks[class]={name=class.." owned",model=package.model,revision=4,
+   hardware={equipmentBySlot=package.equipment},configuration={bus=package.bus}}
+ end
+ record.tankPackages.collection={kind="Collection",name="My tanks",revision=7,members={tanks={"Raptor","Rhino"},equipment={},programs={}}}
+ local collection=Data.copy(draft);collection.packages={"collection"}
+ local collectionPool=Opponents.compile(collection,record,mode,nil,formats)
+ assert(Opponents.select(collectionPool,{},zero).name=="Raptor owned" and Opponents.select(collectionPool,{},high).name=="Rhino owned")
+ local listed=Opponents.library(record,collection.packages,nil,collection.classes)
+ local found
+ for _,entry in listed.packages do if entry.id=="collection" then found=entry end end
+ assert(found and found.collection and #found.classes==2)
+ local stock=Data.copy(draft);stock.policy="Stock";stock.packages={}
+ local stockMode={rules={bunny=true,equipment="GatlingOnly"}}
+ local stockPool=Opponents.compile(stock,record,stockMode,registry:runtime("team_deathmatch",1),formats)
+ assert(Opponents.select(stockPool,{},zero).model=="Boomer" and Opponents.select(stockPool,{},high).model=="Rattler")
+ assert(Opponents.select(stockPool,{},zero).assembly.Weapon=="weapon.gatling")
+ for _,entry in Opponents.library(record,nil,stockMode.rules).programs do assert(entry.compatible) end
+ stock.policy="Fixed";stock.class=nil
+ local fallback=Opponents.compile(stock,record,stockMode,registry:runtime("team_deathmatch",1),formats)
+ assert(fallback.class=="Bunny" and Opponents.select(fallback,{},zero).model=="Boomer","older fixed drafts with no package use stock Bunny tanks")
+ stock.class="Raptor"
+ local fixed=Opponents.compile(stock,record,stockMode,registry:runtime("team_deathmatch",1),formats)
+ assert(fixed.class=="Raptor" and Components.resolve(Components.decodeAssembly(Opponents.select(fixed,{},zero).assembly)).Chassis.VisualClass=="Raptor")
+ for _,entry in Opponents.library(record,nil,stockMode.rules,{"Raptor"}).programs do assert(entry.compatible) end
+
+ record.tankPackages.collection=nil
+ record.tanks=nil
  local hunt=Data.copy(draft)
  hunt.policy="Fixed";hunt.class="Rhino";hunt.packages={"Rhino"};hunt.programs={"reverse"}
  local huntingPool=Opponents.compile(hunt,record,mode,nil,formats)
@@ -766,6 +804,13 @@ do
  assert(choice.autonomous and choice.formats.individual_2_2.eligible)
  trial.format="individual_2_2"
  trial.participants={{id="pilot",kind="Player",userId=1,tankId="owned_tank"}}
+ local noPackage=Data.copy(trial)
+ noPackage.authoring.games[1].autonomous.packages={}
+ assert(Setup.options(configured,setupOptions,1,false,noPackage)[1].formats.individual_2_2.eligible,"test options accept a BW program with no packages")
+ local stockLaunch=Setup.editor(configured,setupOptions,1,false,noPackage)
+ assert(#stockLaunch.participants==2 and stockLaunch.participants[2].tank.source=="forward(2)"
+  and Components.resolve(Components.decodeAssembly(stockLaunch.participants[2].tank.assembly)).Chassis.VisualClass=="Raptor",
+  "test launch fills seats with a stock tank running the selected BW program")
  local launch,runtime=Setup.editor(configured,setupOptions,1,false,trial)
  assert(speedReading(launch.world.document)==25,"Save & Play terrain feeds movement ratings")
  assert(#launch.participants==2 and launch.participants[2].tank.source=="forward(2)")

@@ -26,7 +26,7 @@ async function generateCollisions(root,items){
   if(item.collisionSource||/\.with-collision\.glb$/i.test(item.source))source=item.source;
   else if(config.sourceFolders?.[segments[0]])source=path.join(config.sourceFolders[segments[0]],...segments.slice(1))+'.glb';
   else if(/\.glb$/i.test(item.source))source=item.source;
-  let profile,reason;
+  let profile,reason,nativeAxes;
   try{
    if(!source)throw new Error('No source GLB mapping; sampling native model');
    const filename=path.resolve(root,source);
@@ -41,10 +41,10 @@ async function generateCollisions(root,items){
     cache.set(key,{extracted,automatic:collisionNodes.length>0&&collisionNodes.every(node=>node.extras?.battleWorksAutoCollision)});
    }
    const {extracted,automatic}=cache.get(key);
-   const axes=config.nativeProfileAxes?.[item.model];
-   profile=alignProfile(extracted,axes);
+   nativeAxes=config.nativeProfileAxes?.[item.model];
+   profile=alignProfile(extracted,nativeAxes);
    if(JSON.stringify(profile).length>170000)throw new Error('Profile exceeds per-asset metadata budget; sampling native model');
-   if(automatic&&!axes)item.checkNativeProfile=true;
+   if(!nativeAxes&&(automatic||(item.cloudModel&&!profile.explicitCollision)))item.checkNativeProfile=true;
   }catch(e){
    if(item.collisionSource||e.explicitCollision||e.explicitSnap||profile?.explicitCollision||profile?.snap)throw new Error(`${item.model} (${source}): ${e.message}`,{cause:e});
    reason=e.message;
@@ -52,7 +52,7 @@ async function generateCollisions(root,items){
   // Geometry is processed regardless of asset category. Preserve author flags,
   // durability, IDs and scale; actual surfaces replace old trunk/outer fractions.
   item.collider={widthFraction:1,heightFraction:1,depthFraction:1,...(profile?{fit:'faces',...profile}:{fit:'mesh'})};
-  report.push({asset:item.model,packaged:!!item.packaged,...(item.cloudModel?{delivery:'roblox',assetId:item.cloudModel.assetId}:{}),source:source?.split(path.sep).join('/'),...(item.collisionSource?{collisionSource:item.collisionSource}:{}),fit:item.collider.fit,faces:profile?.faces.length||0,walls:profile?.walls.length||0,...(profile?.explicitCollision?{explicitCollision:true}:{}),...(reason?{reason}:{})});
+  report.push({asset:item.model,packaged:!!item.packaged,...(item.cloudModel?{delivery:'roblox',assetId:item.cloudModel.assetId}:{}),source:source?.split(path.sep).join('/'),...(item.collisionSource?{collisionSource:item.collisionSource}:{}),fit:item.collider.fit,faces:profile?.faces.length||0,walls:profile?.walls.length||0,...(profile?.explicitCollision?{explicitCollision:true}:{}),...(nativeAxes?{nativeAxes}:{}),...(reason?{reason}:{})});
  }
  return {version:1,assets:report,summary:{processed:report.length,faces:report.filter(i=>i.fit==='faces').length,sampled:report.filter(i=>i.fit==='mesh').length,unavailable:report.filter(i=>!i.packaged&&!i.delivery).length}};
 }

@@ -3,6 +3,7 @@ local Effects=require(Shared.AssetContactEffects)
 local Overlap=require(Shared.WorldSound)
 local Motion=require(Shared.VehicleMotion)
 local SoundBlocks=require(script.Parent.WorldSoundBlocks)
+local ZoneGeometry=require(Shared.GameplayZoneGeometry)
 local Runtime={}
 Runtime.__index=Runtime
 
@@ -13,6 +14,10 @@ end
 function Runtime:add(id,model,frame,size,config,record)
  self.assets[id]={id=id,model=model,relative=model:GetPivot():ToObjectSpace(frame),half=size*.5,
   config=Effects.validate(config),record=record}
+end
+
+function Runtime:addZone(volume,config,parent)
+ self.assets[volume.id]={id=volume.id,volume=volume,model=parent,config=Effects.validate(config)}
 end
 
 function Runtime:feedback(asset,position,debris)
@@ -44,6 +49,7 @@ end
 
 function Runtime:begin()
  for id,asset in self.assets do
+  if asset.volume then continue end
   if asset.model.Parent then asset.before=asset.model:GetPivot()*asset.relative
   else self.assets[id]=nil end
  end
@@ -82,17 +88,33 @@ local function swept(asset,body,dt)
  return {point=point,normal=normal,speed=if inside then math.max(0,relative:Dot(normal)) else relative.Magnitude}
 end
 
+local function zoneHit(asset,body,dt)
+ local state=body.state
+ local from=body.zoneFrom or state.motionStepStart or state.position
+ local to=state.position
+ local fraction=ZoneGeometry.entry(asset.volume,from,to)
+ local inside=ZoneGeometry.contains(asset.volume,to)
+ if not fraction and not inside and not ZoneGeometry.contains(asset.volume,from) then return nil end
+ local point=if fraction then from+(to-from)*fraction else to
+ local normal=ZoneGeometry.normal(asset.volume,point)
+ local velocity=body.effectStartVelocity or state.linearVelocity or Vector3.zero
+ local speed=if fraction then math.max(velocity.Magnitude,(to-from).Magnitude/dt) else math.max(0,-velocity:Dot(normal))
+ return {point=point,normal=normal,speed=speed},inside
+end
+
 function Runtime:step(body,team,now,dt,apply,damageEnabled)
  local state=body.state
  local active=self.occupants[state] or {}
  self.occupants[state]=active
  for id,asset in self.assets do
-  if not asset.before or (asset.record and asset.record.destroyed) or not Effects.accepts(asset.config,team) then
+  if (not asset.volume and not asset.before) or (asset.record and asset.record.destroyed) or not Effects.accepts(asset.config,team) then
    active[id]=nil
    continue
   end
-  local hit=body.effectHits and body.effectHits[id]
-  if not hit then
+  local hit,zoneInside
+  if asset.volume then hit,zoneInside=zoneHit(asset,body,dt)
+  else hit=body.effectHits and body.effectHits[id] end
+  if not hit and not asset.volume then
    if asset.record and asset.record.solid then
     if state.supportAsset==id then
      local point=state.position
@@ -122,6 +144,7 @@ function Runtime:step(body,team,now,dt,apply,damageEnabled)
   local damage=if damageEnabled==false then 0 else Effects.damage(config,tracker,began,now,dt,hit.speed,state.maxHealth or state.health)
   if config.damage=="Destroy" and damage>0 then damage=state.health end
   apply(asset,hit,began,damage)
+  if asset.volume and not zoneInside then active[id]=nil end
   if state.health<=0 then break end
  end
 end

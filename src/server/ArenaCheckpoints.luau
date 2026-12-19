@@ -1,6 +1,7 @@
 local Shared=game.ReplicatedStorage.Shared
 local Markers=require(Shared.GameplayMarkers)
 local Height=require(Shared.WorldHeightfield)
+local ZoneGeometry=require(Shared.GameplayZoneGeometry)
 local Checkpoints={}
 
 local Objectives=require(Shared.ArenaObjectives)
@@ -13,6 +14,12 @@ end
 function Checkpoints.location(settings,marker,id)
  local point,properties=marker.position,marker.properties
  local fields=Markers.types[marker.kind].fields
+ if Markers.terrainRelative(marker) then
+  local center=ZoneGeometry.warp(ZoneGeometry.volume(marker,settings),Vector3.new(point[1],properties.bottomOffset or 0,point[3]))
+  local size=Markers.scoringZoneSize(marker)
+  return {id=id or marker.id,name=marker.name or marker.id,position={x=center.X,y=center.Y,z=center.Z},
+   heading=marker.heading,width=size.X,depth=size.Z,height=size.Y}
+ end
  return {id=id or marker.id,name=marker.name or marker.id,
   position={x=point[1],y=properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,point[1],point[3]),z=point[3]},
   heading=marker.heading,width=properties.width or fields.width and fields.width.default,
@@ -81,40 +88,9 @@ function Checkpoints.compile(config)
  return volumes
 end
 
-local function interval(volume,from,to,padding)
- local function localPoint(point)
-  local p=point-volume.center
-  if volume.right then return Vector3.new(p:Dot(volume.right),p:Dot(volume.up),p:Dot(volume.back)) end
-  local c,s=volume.cosine,volume.sine
-  return Vector3.new(c*p.X+s*p.Z,p.Y,c*p.Z-s*p.X)
- end
- local start=localPoint(from)
- local delta=localPoint(to)-start
- local first,last=0,1
- local inside=true
- for _,axis in {"X","Y","Z"} do
-  local value,direction,edge=start[axis],delta[axis],volume.half[axis]+(padding or 0)
-  if math.abs(value)>edge then inside=false end
-  if math.abs(direction)<1e-8 then
-   if math.abs(value)>edge then return nil end
-  else
-   local a,b=(-edge-value)/direction,(edge-value)/direction
-   first=math.max(first,math.min(a,b))
-   last=math.min(last,math.max(a,b))
-   if first>last then return nil end
-  end
- end
- return first,last,inside
-end
-
-function Checkpoints.contains(volume,point,padding)
- return interval(volume,point,point,padding)~=nil
-end
-
-function Checkpoints.entry(volume,from,to)
- local first,_,inside=interval(volume,from,to)
- return if inside then nil else first
-end
+local interval=ZoneGeometry.boxInterval
+Checkpoints.contains=ZoneGeometry.contains
+Checkpoints.entry=ZoneGeometry.entry
 
 function Checkpoints.exits(volumes,from,to)
  local result,seen={},{}
@@ -134,6 +110,11 @@ function Checkpoints.exits(volumes,from,to)
 end
 
 function Checkpoints.overlap(first,second)
+ if (first.terrainRelative==true)~=(second.terrainRelative==true) then
+  local relative,absolute=if first.terrainRelative then first else second,if first.terrainRelative then second else first
+  local mixed=ZoneGeometry.mixedOverlap(relative,absolute)
+  if mixed~=nil then return mixed end
+ end
  local function axes(volume)
   if volume.right then return {volume.right,volume.up,volume.back} end
   local c,s=volume.cosine,volume.sine
@@ -188,11 +169,14 @@ function Checkpoints.contacts(volumes,from,to)
    if math.abs(hit.first-group.first)<1e-7 and not table.find(group.ids,hit.id) then table.insert(group.ids,hit.id) end
   end
  end
- local entered={}
+ local entered,times={},{}
  for _,contact in contacts do
-  if not contact.inside then table.insert(entered,contact.ids) end
+  if not contact.inside then
+   table.insert(entered,contact.ids)
+   table.insert(times,contact.first)
+  end
  end
- return entered
+ return entered,times
 end
 
 return Checkpoints

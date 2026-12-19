@@ -3,6 +3,7 @@ local Markers=require(Shared.GameplayMarkers)
 local Geometry=require(Shared.WorldObjectGeometry)
 local Height=require(Shared.WorldHeightfield)
 local Volumes=require(script.Parent.ArenaCheckpoints)
+local ZoneGeometry=require(Shared.GameplayZoneGeometry)
 local Zones={}
 
 function Zones.volumes(config,kinds)
@@ -11,6 +12,12 @@ function Zones.volumes(config,kinds)
  local byId={}
  for _,marker in Markers.list(document) do
   if not kinds[marker.kind] or (marker.modeId and marker.modeId~=config.mode.id) then continue end
+  if Markers.isArenaZone(marker) then
+   local volume=ZoneGeometry.volume(marker,settings)
+   volume.contactEffects=marker.contactEffects
+   byId[marker.id]=volume
+   continue
+  end
   local ground=marker.properties.elevation or Height.sample(settings.terrain,settings.width,settings.depth,marker.position[1],marker.position[3])
   local checkpoint=marker.kind=="RaceCheckpoint"
   local half=(if checkpoint then Markers.checkpointSize(marker) else Markers.scoringZoneSize(marker))/2
@@ -46,8 +53,9 @@ function Zones.compile(config)
  return groups
 end
 
-local function inside(group,point,padding)
+local function inside(group,point,padding,metrics)
  for _,volume in group.volumes do
+  if metrics then metrics.scoringZoneQueries+=1 end
   if Volumes.contains(volume,point,padding) then return true end
  end
  return false
@@ -55,26 +63,27 @@ end
 
 -- Each goal treats its bound volumes as one zone. After entry, a tank must
 -- clear a one-stud margin before its outside timer can begin.
-function Zones.sample(group,state,from,to,now)
- if state.armed==nil then state.armed=not inside(group,from,0) end
+function Zones.sample(group,state,from,to,now,metrics)
+ if state.armed==nil then state.armed=not inside(group,from,0,metrics) end
  local previous=state.sampleTime or now
  state.sampleTime=now
- local entry
- if (state.armed or state.outsideSince) and not inside(group,from,0) then
+ local entry,enteredVolume
+ if (state.armed or state.outsideSince) and not inside(group,from,0,metrics) then
   for _,volume in group.volumes do
+   if metrics then metrics.scoringZoneQueries+=1 end
    local fraction=Volumes.entry(volume,from,to)
-   if fraction and (not entry or fraction<entry) then entry=fraction end
+   if fraction and (not entry or fraction<entry) then entry=fraction;enteredVolume=volume end
   end
  end
  local entered=entry~=nil and (state.armed or previous+(now-previous)*entry-state.outsideSince>=group.delay)
  if not entry and state.outsideSince and now-state.outsideSince>=group.delay then state.armed=true end
- if entered or inside(group,to,0) then state.armed=false end
- if inside(group,to,1) or entry~=nil then state.outsideSince=nil
+ if entered or inside(group,to,0,metrics) then state.armed=false end
+ if inside(group,to,1,metrics) or entry~=nil then state.outsideSince=nil
  elseif not state.armed then state.outsideSince=state.outsideSince or now end
- local occupied=inside(group,to,0)
+ local occupied=inside(group,to,0,metrics)
  local exited=state.inside==true and not occupied
  state.inside=occupied
- return entered,exited
+ return entered,exited,enteredVolume
 end
 
 return Zones

@@ -36,10 +36,57 @@ test('real catalog covers every imported model, preserves builtins and reports u
  assert.equal(report.summary.unavailable,report.assets.filter(i=>!i.packaged&&!i.delivery).length);
  for(const node of [model,...model.Children])assert.ok(node.Properties.Value.length<=170000,'every Roblox string is bounded');
 });
+test('reported reversed Flume assets publish their high snap and collision ends at native negative Z',async()=>{
+ const model=JSON.parse(await fs.readFile(path.join(root,'assets/editor-catalog.model.json'),'utf8'));
+ const items=decodeCatalogModel(model);
+ for(const name of ['straight-hill-end','straight-hill-complete','straight-bend']){
+  const item=items.find(i=>i.model===`Coaster/Flume/${name}`);
+  assert.equal(item.collider.fit,'faces');
+  const points=item.collider.faces.flat();
+  const endHeight=sign=>Math.max(...points.filter(point=>sign*point[2]>.45).map(point=>point[1]));
+  assert.ok(endHeight(-1)>.4,name);
+  assert.ok(endHeight(1)<-.2,name);
+ }
+});
 test('catalog chunk packaging round-trips small and large payloads with stable ordered parts',()=>{
  for(const payload of [[{id:'small'}],[{id:'large',value:'é'.repeat(500000)}],[{id:'emoji',value:'😀'.repeat(300000)}]]){
   const model=catalogModel(payload);assert.deepEqual(decodeCatalogModel(model),payload);
   for(const node of [model,...model.Children||[]])assert.ok(node.Properties.Value.length<=170000&&node.Properties.Value.isWellFormed());
  }
  const broken=catalogModel([{x:'x'.repeat(300000)}]);broken.Children.pop();assert.throws(()=>decodeCatalogModel(broken));
+});
+
+test('persisted alignment transforms profiles and invalidates source, native and algorithm changes', async t => {
+ const {applyVerification,artifact,version}=require('../tools/collision-verification');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'bw-collision-verification-'));
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ await fs.mkdir(path.join(dir,'worlds'));
+ const source=path.join(dir,'source.glb'),native=path.join(dir,'native.rbxm');
+ await fs.writeFile(source,'source geometry');
+ await fs.writeFile(native,'native model');
+ const model='Forest/example';
+ const collider={fit:'faces',sourceSize:[1,2,1],faces:[[[.1,0,.1],[.2,0,.1],[.1,0,.2]]],bases:[-.5]};
+ const run=async()=>{
+  const item={model,checkNativeProfile:true,collider};
+  const report={summary:{},assets:[{asset:model,fit:'faces',source:'source.glb'}]};
+  await applyVerification(dir,[item],[{path:model,nativePath:model,file:native}],report);
+  return {item,row:report.assets[0]};
+ };
+ const initial=await run();
+ assert.equal(initial.row.verification,'studio-validation-required');
+ const record={status:'corrected',axes:[-1,2,-3],fingerprint:initial.item.collisionFingerprint,details:'fixture'};
+ const persist=algorithm=>fs.writeFile(path.join(dir,artifact),JSON.stringify({version:algorithm,assets:{[model]:record}}));
+ await persist(version);
+ const prepared=await run();
+ assert.equal(prepared.row.verification,'corrected');
+ assert.deepEqual(prepared.item.collider.faces[0][0],[-.1,0,-.1]);
+ assert.deepEqual(decodeCatalogModel(catalogModel([prepared.item])),[prepared.item]);
+ await fs.writeFile(native,'different native model');
+ assert.equal((await run()).row.verification,'stale');
+ await fs.writeFile(native,'native model');
+ await fs.writeFile(source,'different source geometry');
+ assert.equal((await run()).row.verification,'stale');
+ await fs.writeFile(source,'source geometry');
+ await persist(version-1);
+ assert.equal((await run()).row.verification,'studio-validation-required');
 });

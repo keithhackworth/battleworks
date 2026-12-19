@@ -5,6 +5,19 @@ For a new asset, run:
 
 node tools/import-glb.js Forest/my_asset /path/to/my_asset.glb
 
+-OR- for bulk:
+
+
+node tools/import-glb.js GLBs/winter --auto-collision --recursive --asset-prefix Winter
+
+
+-OR- to re-import an asset:
+
+node tools/import-glb.js Coaster/Flume/straight-hill-end GLBs/coaster/coaster-flume-straight-hill-end.glb --auto-collision --replace
+
+-OR- to delete an asset:
+node tools/delete-asset.js Coaster/Flume/straight-hill-end-fixed --unregister --apply
+
 It accepts embedded COLLISION_ meshes or a separate file via --collision. It
 uploads the visual model, verifies its creator, and rebuilds the catalog.
 After Rojo sync and a Play restart, the server loads the model by ID, strips
@@ -12,5 +25,20 @@ scripts and other non-visual instances, and checks its bounds against the
 collision profile before making it available in the World Editor. Import guide
 (docs/ASSET_PERSISTENCE.md)
 
+
+to include collision walls/platforms:
+
+node tools/import-glb.js Coaster/Flume/straight GLBs/coaster/coaster-flume-straight.glb --auto-collision
+
+
+To bulk by "wildcard" use a loop:
+
+shopt -s nullglob
+for file in GLBs/coaster/coaster-flume-*.glb; do
+  name=${file##*/}
+  name=${name#coaster-flume-}
+  name=${name%.glb}
+  node tools/import-glb.js "Coaster/Flume/$name" "$file" --auto-collision --replace || exit $?
+done
 
 

@@ -87,7 +87,8 @@ function Environment.tunnelFloor(data,x,z,y)
  local tunnels=Environment.tunnels(data)
  if tunnels then return Tunnel.floor(tunnels,x,z,y) end
 end
-function Environment.terrainHeight(data,point)
+function Environment.terrainHeight(data,point,stats)
+ if stats then stats.terrainSampleQueries+=1 end
  local x,z=point.X,point.Z
  local floor=Environment.tunnelFloor(data,x,z,point.Y+.08)
  if floor then return floor end
@@ -96,13 +97,14 @@ function Environment.terrainHeight(data,point)
  if settings then return Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z) end
  return 0
 end
-function Environment.sample(data,x,z,maxHeight)
+function Environment.sample(data,x,z,maxHeight,stats)
+ if stats and not (data.playground and not data.playground.authored) then stats.terrainSampleQueries+=1 end
  if maxHeight then
   local floor,tunnel=Environment.tunnelFloor(data,x,z,maxHeight)
   if tunnel then return floor,"Tunnel",1,nil,tunnel.material end
  end
 	local height,kind,speed=0,if data.weather=="IceWind" then "Ice" else "Grass",1
- if data.playground and not data.playground.authored then return Playground.sample(data.playground,x,z),"Grass",1 end
+ if data.playground and not data.playground.authored then return Playground.sample(data.playground,x,z,stats),"Grass",1 end
  if data.terrainSettings then
   local settings=data.terrainSettings
   height=Heightfield.sample(settings.terrain,settings.width,settings.depth,x,z)
@@ -131,7 +133,7 @@ function Environment.sample(data,x,z,maxHeight)
 		end
 	end
  if data.worldObjects and maxHeight then
-  local h,surface=data.worldObjects:support(x,z,maxHeight)
+	 local h,surface=data.worldObjects:support(x,z,maxHeight,stats)
   if h and h>=height then height=h;kind="Structure";speed=1;supportingSurface=surface;painted=nil end
  end
  local settings=data.terrainSettings
@@ -155,9 +157,9 @@ function Environment.blocked(data,x,z,radius)
 	end
 	return false
 end
-function Environment.pose(data,position,yaw,footprint)
+function Environment.pose(data,position,yaw,footprint,stats)
  local shape=footprint or DefaultFootprint
- if data.playground and not data.playground.authored then return Playground.pose(data.playground,position,yaw,shape)end
+ if data.playground and not data.playground.authored then return Playground.pose(data.playground,position,yaw,shape,stats)end
  local floor,tunnel=Environment.tunnelFloor(data,position.X,position.Z,position.Y+.01)
  if tunnel then
   local s,c=math.sin(yaw),math.cos(yaw)
@@ -166,7 +168,7 @@ function Environment.pose(data,position,yaw,footprint)
  local structural=data.worldObjects and data.worldObjects.footprintSupport
  local structureHeight,structurePitch,structureRoll,structureMaterial,platform,supportAsset
  if structural then
-  structureHeight,structurePitch,structureRoll,structureMaterial,platform,supportAsset=data.worldObjects:footprintSupport(position,yaw,shape)
+  structureHeight,structurePitch,structureRoll,structureMaterial,platform,supportAsset=data.worldObjects:footprintSupport(position,yaw,shape,stats)
  end
  local length,width=shape.ContactLength,shape.ContactWidth
 	local x,z=position.X,position.Z
@@ -179,7 +181,7 @@ function Environment.pose(data,position,yaw,footprint)
  local heights,surfaces={},{}
  local kind,speed,painted
  for i,point in points do
-  local h,k,v,surface,profile=Environment.sample(data,point[1],point[2],maxHeight)
+  local h,k,v,surface,profile=Environment.sample(data,point[1],point[2],maxHeight,stats)
   heights[i]=h;surfaces[i]=surface
   if i==1 then kind=k;speed=v;painted=profile end
  end
@@ -200,7 +202,7 @@ function Environment.pose(data,position,yaw,footprint)
   kind="Structure";speed=1
   for i,point in points do
    local projected=WorldGeometry.planeHeight(reference,point[1],point[2])
-   local h,_,_,surface=Environment.sample(data,point[1],point[2],math.max(maxHeight,projected+WorldGeometry.MaxStep))
+   local h,_,_,surface=Environment.sample(data,point[1],point[2],math.max(maxHeight,projected+WorldGeometry.MaxStep),stats)
    -- A real contact under another part of the footprint can support a track
    -- over a narrow board edge or short join. Once all contacts leave, no
    -- reference survives and ordinary gravity resumes. Overhead structures

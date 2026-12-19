@@ -2,7 +2,10 @@
   "enabled": true,
   "nativeProfileAxes": {
     "Coaster/Flume/corner-large": [-3, 2, -1],
-    "Coaster/Flume/corner-small": [-3, 2, -1]
+    "Coaster/Flume/corner-small": [-3, 2, -1],
+    "Coaster/Flume/straight-hill-end": [1, 2, -3],
+    "Coaster/Flume/straight-hill-complete": [1, 2, -3],
+    "Coaster/Flume/straight-bend": [1, 2, -3]
   },
   "sourceFolders": {
     "Forest": "GLBs/forest",
